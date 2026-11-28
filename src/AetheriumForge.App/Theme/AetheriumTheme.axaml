@@ -1,0 +1,85 @@
+<ResourceDictionary xmlns="https://github.com/avaloniaui"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:sys="using:System">
+  <!--
+    Aetherium Forge design system (IMPLEMENTATION_GUIDE §14 "Design system"). Every colour of the app lives here: views reference these
+    keys with DynamicResource, never hex values. Tuned dark-first; the Light dictionary mirrors every key.
+
+    Naming: Af<Role>Brush. Semantic brushes come in pairs: <Kind>Brush (text, icon, border) and <Kind>SubtleBrush (banner background).
+  -->
+  <ResourceDictionary.ThemeDictionaries>
+    <ResourceDictionary x:Key="Dark">
+      <!-- Surfaces -->
+      <SolidColorBrush x:Key="AfWindowBrush" Color="#FF131217" />
+      <SolidColorBrush x:Key="AfRailBrush" Color="#FF0E0D11" />
+      <SolidColorBrush x:Key="AfCardBrush" Color="#FF1D1B22" />
+      <SolidColorBrush x:Key="AfCardBorderBrush" Color="#FF2C2932" />
+      <SolidColorBrush x:Key="AfRaisedBrush" Color="#FF26232C" />
+      <SolidColorBrush x:Key="AfDividerBrush" Color="#FF2C2932" />
+      <SolidColorBrush x:Key="AfStatusBarBrush" Color="#FF0E0D11" />
+      <!-- Text -->
+      <SolidColorBrush x:Key="AfTextBrush" Color="#FFEDEAF0" />
+      <SolidColorBrush x:Key="AfTextMutedBrush" Color="#FFA29DAA" />
+      <SolidColorBrush x:Key="AfTextOnAccentBrush" Color="#FF1A0D06" />
+      <!-- Ember accent -->
+      <SolidColorBrush x:Key="AfAccentBrush" Color="#FFFF7A3D" />
+      <SolidColorBrush x:Key="AfAccentSubtleBrush" Color="#33FF7A3D" />
+      <!-- Semantic -->
+      <SolidColorBrush x:Key="AfSuccessBrush" Color="#FF4CC38A" />
+      <SolidColorBrush x:Key="AfSuccessSubtleBrush" Color="#264CC38A" />
+      <SolidColorBrush x:Key="AfWarningBrush" Color="#FFF2B33D" />
+      <SolidColorBrush x:Key="AfWarningSubtleBrush" Color="#26F2B33D" />
+      <SolidColorBrush x:Key="AfDangerBrush" Color="#FFF0626A" />
+      <SolidColorBrush x:Key="AfDangerSubtleBrush" Color="#26F0626A" />
+      <SolidColorBrush x:Key="AfInfoBrush" Color="#FF5AA9F0" />
+      <SolidColorBrush x:Key="AfInfoSubtleBrush" Color="#265AA9F0" />
+      <!-- Image viewport (Compare) -->
+      <SolidColorBrush x:Key="AfViewportBrush" Color="#FF0B0A0D" />
+      <SolidColorBrush x:Key="AfSplitLineBrush" Color="#E0FFFFFF" />
+    </ResourceDictionary>
+    <ResourceDictionary x:Key="Light">
+      <SolidColorBrush x:Key="AfWindowBrush" Color="#FFF7F5F2" />
+      <SolidColorBrush x:Key="AfRailBrush" Color="#FFEEEAE5" />
+      <SolidColorBrush x:Key="AfCardBrush" Color="#FFFFFFFF" />
+      <SolidColorBrush x:Key="AfCardBorderBrush" Color="#FFE2DDD6" />
+      <SolidColorBrush x:Key="AfRaisedBrush" Color="#FFF1EDE8" />
+      <SolidColorBrush x:Key="AfDividerBrush" Color="#FFE2DDD6" />
+      <SolidColorBrush x:Key="AfStatusBarBrush" Color="#FFEEEAE5" />
+      <SolidColorBrush x:Key="AfTextBrush" Color="#FF1C1A1F" />
+      <SolidColorBrush x:Key="AfTextMutedBrush" Color="#FF615C68" />
+      <SolidColorBrush x:Key="AfTextOnAccentBrush" Color="#FFFFFFFF" />
+      <SolidColorBrush x:Key="AfAccentBrush" Color="#FFC2410C" />
+      <SolidColorBrush x:Key="AfAccentSubtleBrush" Color="#26C2410C" />
+      <SolidColorBrush x:Key="AfSuccessBrush" Color="#FF1A7F4B" />
+      <SolidColorBrush x:Key="AfSuccessSubtleBrush" Color="#1F1A7F4B" />
+      <SolidColorBrush x:Key="AfWarningBrush" Color="#FF8F5600" />
+      <SolidColorBrush x:Key="AfWarningSubtleBrush" Color="#26D98A00" />
+      <SolidColorBrush x:Key="AfDangerBrush" Color="#FFC42B35" />
+      <SolidColorBrush x:Key="AfDangerSubtleBrush" Color="#1FC42B35" />
+      <SolidColorBrush x:Key="AfInfoBrush" Color="#FF0B63B6" />
+      <SolidColorBrush x:Key="AfInfoSubtleBrush" Color="#1F0B63B6" />
+      <SolidColorBrush x:Key="AfViewportBrush" Color="#FF1B1B1F" />
+      <SolidColorBrush x:Key="AfSplitLineBrush" Color="#E0FFFFFF" />
+    </ResourceDictionary>
+  </ResourceDictionary.ThemeDictionaries>
+
+  <!-- Type ramp: 28 display / 20 title / 15 subtitle / 13 body / 11 caption -->
+  <sys:Double x:Key="AfFontSizeDisplay">28</sys:Double>
+  <sys:Double x:Key="AfFontSizeTitle">20</sys:Double>
+  <sys:Double x:Key="AfFontSizeSubtitle">15</sys:Double>
+  <sys:Double x:Key="AfFontSizeBody">13</sys:Double>
+  <sys:Double x:Key="AfFontSizeCaption">11</sys:Double>
+
+  <!-- Spacing scale: 4 / 8 / 12 / 16 / 24 / 32 -->
+  <sys:Double x:Key="AfSpace1">4</sys:Double>
+  <sys:Double x:Key="AfSpace2">8</sys:Double>
+  <sys:Double x:Key="AfSpace3">12</sys:Double>
+  <sys:Double x:Key="AfSpace4">16</sys:Double>
+  <sys:Double x:Key="AfSpace5">24</sys:Double>
+  <sys:Double x:Key="AfSpace6">32</sys:Double>
+  <Thickness x:Key="AfCardPadding">16</Thickness>
+  <Thickness x:Key="AfBannerPadding">12,8</Thickness>
+  <Thickness x:Key="AfPagePadding">24,16,24,16</Thickness>
+  <CornerRadius x:Key="AfCornerRadius">6</CornerRadius>
+  <CornerRadius x:Key="AfCornerRadiusSmall">3</CornerRadius>
+</ResourceDictionary>

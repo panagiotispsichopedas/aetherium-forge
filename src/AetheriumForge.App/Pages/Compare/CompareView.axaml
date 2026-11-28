@@ -1,6 +1,7 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:compare="using:AetheriumForge.App.Pages.Compare"
+             xmlns:c="using:AetheriumForge.App.Controls"
              x:Class="AetheriumForge.App.Pages.Compare.CompareView"
              x:DataType="compare:CompareViewModel">
   <UserControl.KeyBindings>
@@ -94,17 +95,10 @@
 
     <!-- Centre: before/after -->
     <DockPanel Grid.Row="1" Grid.Column="1">
-      <Border DockPanel.Dock="Top" IsVisible="{Binding HasError}" Background="#33E5484D" BorderBrush="#FFE5484D" BorderThickness="1" CornerRadius="4"
-              Padding="10,6" Margin="0,0,0,6" AutomationProperties.Name="Error">
-        <Grid ColumnDefinitions="*,Auto">
-          <SelectableTextBlock Text="{Binding ErrorMessage}" TextWrapping="Wrap" VerticalAlignment="Center" />
-          <Button Grid.Column="1" Content="Dismiss" Command="{Binding DismissErrorCommand}" Margin="8,0,0,0" VerticalAlignment="Top" />
-        </Grid>
-      </Border>
-      <Border DockPanel.Dock="Top" IsVisible="{Binding IsRunActive}" Background="#33F5A524" BorderBrush="#FFF5A524" BorderThickness="1" CornerRadius="4"
-              Padding="10,6" Margin="0,0,0,6" AutomationProperties.Name="Run active">
-        <TextBlock Text="{Binding RunLockReason}" TextWrapping="Wrap" />
-      </Border>
+      <c:StatusBanner DockPanel.Dock="Top" Kind="Danger" IsVisible="{Binding HasError}" Message="{Binding ErrorMessage}" DismissCommand="{Binding DismissErrorCommand}"
+                      Margin="0,0,0,6" AutomationProperties.Name="Error" />
+      <c:StatusBanner DockPanel.Dock="Top" Kind="Warning" IsVisible="{Binding IsRunActive}" Message="{Binding RunLockReason}"
+                      Margin="0,0,0,6" AutomationProperties.Name="Run active" />
       <Grid DockPanel.Dock="Top" ColumnDefinitions="Auto,Auto,Auto,Auto,Auto,*,Auto" Margin="0,0,0,6">
         <ComboBox ItemsSource="{Binding ChannelModes}" SelectedItem="{Binding Channel}" MinWidth="96" ToolTip.Tip="Channel view" />
         <Button Grid.Column="1" Content="−" Command="{Binding ZoomOutCommand}" AutomationProperties.Name="Zoom out" Margin="8,0,0,0" ToolTip.Tip="Zoom out (mouse wheel)" />
@@ -114,7 +108,7 @@
         <Slider Grid.Column="5" Minimum="0" Maximum="1" Value="{Binding Split}" Margin="8,0" VerticalAlignment="Center"
                 ToolTip.Tip="Split between before (left) and after (right); you can also drag the line" />
         <StackPanel Grid.Column="6" Orientation="Horizontal" Spacing="4">
-          <Border IsVisible="{Binding IsRenderPending}" Background="#33F5A524" CornerRadius="3" Padding="6,2" VerticalAlignment="Center">
+          <Border IsVisible="{Binding IsRenderPending}" Background="{DynamicResource AfWarningSubtleBrush}" CornerRadius="{DynamicResource AfCornerRadiusSmall}" Padding="6,2" VerticalAlignment="Center">
             <TextBlock Text="Preview out of date" FontSize="12" />
           </Border>
           <Button Content="Render" Command="{Binding RenderCommand}" IsVisible="{Binding IsRenderPending}" Classes="accent"
@@ -125,7 +119,7 @@
       </Grid>
       <ProgressBar DockPanel.Dock="Bottom" Minimum="0" Maximum="1" Value="{Binding LoadProgress}" IsVisible="{Binding IsLoading}" Height="4" Margin="0,4,0,0" />
 
-      <Border x:Name="Viewport" ClipToBounds="True" CornerRadius="4" Background="#FF1B1B1F" Cursor="SizeAll">
+      <Border x:Name="Viewport" ClipToBounds="True" CornerRadius="4" Background="{DynamicResource AfViewportBrush}" Cursor="SizeAll">
         <Panel>
           <Panel x:Name="Stage" Width="{Binding DisplayWidth}" Height="{Binding DisplayHeight}" HorizontalAlignment="Center" VerticalAlignment="Center">
             <Panel.RenderTransform>
@@ -137,11 +131,11 @@
                      Width="{Binding DisplayWidth}" Height="{Binding DisplayHeight}" RenderOptions.BitmapInterpolationMode="None" />
             </Border>
             <Canvas>
-              <Rectangle Canvas.Left="{Binding SplitOffset}" Width="2" Height="{Binding DisplayHeight}" Fill="#E0FFFFFF" Cursor="SizeWestEast" Margin="-1,0,0,0" />
+              <Rectangle Canvas.Left="{Binding SplitOffset}" Width="2" Height="{Binding DisplayHeight}" Fill="{DynamicResource AfSplitLineBrush}" Cursor="SizeWestEast" Margin="-1,0,0,0" />
             </Canvas>
           </Panel>
-          <TextBlock Text="Before" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="10,8" Foreground="White" Opacity="0.75" />
-          <TextBlock Text="After" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="10,8" Foreground="White" Opacity="0.75" />
+          <TextBlock Text="Before" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="10,8" Foreground="{DynamicResource AfSplitLineBrush}" Opacity="0.75" />
+          <TextBlock Text="After" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="10,8" Foreground="{DynamicResource AfSplitLineBrush}" Opacity="0.75" />
         </Panel>
       </Border>
     </DockPanel>
@@ -157,10 +151,10 @@
       <ListBox.ItemTemplate>
         <DataTemplate x:DataType="compare:CompareSampleViewModel">
           <StackPanel Width="104" Spacing="2" ToolTip.Tip="{Binding FullPath}">
-            <Border Width="96" Height="96" Background="#FF1B1B1F" CornerRadius="3">
+            <Border Width="96" Height="96" Background="{DynamicResource AfViewportBrush}" CornerRadius="3">
               <Panel>
                 <Image Source="{Binding Thumbnail, Converter={StaticResource Bitmap}}" Stretch="Uniform" />
-                <Ellipse Width="8" Height="8" Fill="#FF4CC38A" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="4"
+                <Ellipse Width="8" Height="8" Fill="{DynamicResource AfSuccessBrush}" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="4"
                          IsVisible="{Binding IsCached}" ToolTip.Tip="Upscale cached: instant preview" />
               </Panel>
             </Border>

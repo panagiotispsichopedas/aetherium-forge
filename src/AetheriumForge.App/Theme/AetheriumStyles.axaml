@@ -1,0 +1,66 @@
+<Styles xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <!--
+    App-wide styles: the Fluent base with the ember accent palettes, the DataGrid theme, the one card style and the type-ramp classes.
+    Resources (brushes, sizes, control themes) are in AetheriumTheme.axaml and AetheriumControls.axaml.
+  -->
+  <FluentTheme>
+    <FluentTheme.Palettes>
+      <ColorPaletteResources x:Key="Dark" Accent="#FFFF7A3D" RegionColor="#FF131217" />
+      <ColorPaletteResources x:Key="Light" Accent="#FFC2410C" RegionColor="#FFF7F5F2" />
+    </FluentTheme.Palettes>
+  </FluentTheme>
+  <StyleInclude Source="avares://Avalonia.Controls.DataGrid/Themes/Fluent.xaml" />
+
+  <!-- The one card style -->
+  <Style Selector="Border.card">
+    <Setter Property="Background" Value="{DynamicResource AfCardBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource AfCardBorderBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="{DynamicResource AfCornerRadius}" />
+    <Setter Property="Padding" Value="{DynamicResource AfCardPadding}" />
+  </Style>
+
+  <!-- Type ramp classes: display 28, title 20, subtitle 15, body 13 (default), caption 11 -->
+  <Style Selector="TextBlock.display">
+    <Setter Property="FontSize" Value="{DynamicResource AfFontSizeDisplay}" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+  </Style>
+  <Style Selector="TextBlock.title">
+    <Setter Property="FontSize" Value="{DynamicResource AfFontSizeTitle}" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+  </Style>
+  <Style Selector="TextBlock.subtitle">
+    <Setter Property="FontSize" Value="{DynamicResource AfFontSizeSubtitle}" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+  </Style>
+  <Style Selector="TextBlock.caption">
+    <Setter Property="FontSize" Value="{DynamicResource AfFontSizeCaption}" />
+    <Setter Property="Foreground" Value="{DynamicResource AfTextMutedBrush}" />
+  </Style>
+  <Style Selector="TextBlock.muted">
+    <Setter Property="Foreground" Value="{DynamicResource AfTextMutedBrush}" />
+  </Style>
+  <Style Selector="TextBlock.danger">
+    <Setter Property="Foreground" Value="{DynamicResource AfDangerBrush}" />
+  </Style>
+  <Style Selector="TextBlock.warning">
+    <Setter Property="Foreground" Value="{DynamicResource AfWarningBrush}" />
+  </Style>
+  <Style Selector="TextBlock.success">
+    <Setter Property="Foreground" Value="{DynamicResource AfSuccessBrush}" />
+  </Style>
+
+  <!-- Destructive buttons: danger text, never the accent fill -->
+  <Style Selector="Button.danger /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Foreground" Value="{DynamicResource AfDangerBrush}" />
+  </Style>
+  <Style Selector="Button.danger:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Foreground" Value="{DynamicResource AfDangerBrush}" />
+  </Style>
+
+  <!-- Window and text defaults -->
+  <Style Selector="Window">
+    <Setter Property="Background" Value="{DynamicResource AfWindowBrush}" />
+  </Style>
+</Styles>

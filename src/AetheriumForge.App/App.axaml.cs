@@ -39,6 +39,9 @@ public sealed partial class App : Application
         {
             _host = AppHost.Build();
             _host.Start();
+
+            // AppSettingsStartup loaded the stored theme while the host started; apply it before the window is created.
+            _host.Services.GetRequiredService<Services.IThemeService>().ApplyCurrent();
             desktop.MainWindow = _host.Services.GetRequiredService<MainWindow>();
             desktop.ShutdownRequested += (_, _) => _host.Dispose();
 

@@ -1,27 +1,34 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:rules="using:AetheriumForge.App.Pages.Rules"
+             xmlns:c="using:AetheriumForge.App.Controls"
              x:Class="AetheriumForge.App.Pages.Rules.RulesView"
              x:DataType="rules:RulesViewModel">
   <DockPanel>
     <!-- Header: title, actions, status -->
     <StackPanel DockPanel.Dock="Top" Spacing="8" Margin="0,0,0,12">
-      <StackPanel Orientation="Horizontal" Spacing="12">
-        <TextBlock Text="Rules" FontSize="24" FontWeight="SemiBold" VerticalAlignment="Center" />
-        <TextBlock Text="● unsaved changes" Foreground="Orange" VerticalAlignment="Center" IsVisible="{Binding IsDirty}" />
-      </StackPanel>
-      <WrapPanel>
-        <Button Content="Apply" Command="{Binding ApplyCommand}" Classes="accent" Margin="0,0,8,4"
-                ToolTip.Tip="Save the rules to the project and update the queued and skipped jobs" />
-        <Button Content="Revert" Command="{Binding RevertCommand}" Margin="0,0,8,4" ToolTip.Tip="Discard unsaved edits" />
-        <Button Content="Reset to defaults" Command="{Binding ResetToDefaultsCommand}" Margin="0,0,8,4" />
-        <Button Content="Import JSON…" Command="{Binding ImportCommand}" Margin="0,0,8,4" />
-        <Button Content="Export JSON…" Command="{Binding ExportCommand}" Margin="0,0,8,4" />
-      </WrapPanel>
-      <TextBlock Text="A run is active: Apply is disabled until it ends." Foreground="Orange" IsVisible="{Binding IsRunActive}" />
-      <TextBlock Text="{Binding ValidationError}" Foreground="IndianRed" TextWrapping="Wrap" IsVisible="{Binding ValidationError, Converter={x:Static ObjectConverters.IsNotNull}}" />
-      <TextBlock Text="{Binding StatusMessage}" Opacity="0.8" TextWrapping="Wrap" IsVisible="{Binding StatusMessage, Converter={x:Static ObjectConverters.IsNotNull}}" />
+      <c:PageHeader Title="Rules" Subtitle="Groups are checked top-down; the first match wins.">
+        <StackPanel Orientation="Horizontal" Spacing="8">
+          <Button Content="Reset to defaults" Command="{Binding ResetToDefaultsCommand}" />
+          <Button Content="Import JSON…" Command="{Binding ImportCommand}" />
+          <Button Content="Export JSON…" Command="{Binding ExportCommand}" />
+        </StackPanel>
+      </c:PageHeader>
+      <c:StatusBanner Kind="Danger" Message="{Binding ValidationError}" IsVisible="{Binding ValidationError, Converter={x:Static ObjectConverters.IsNotNull}}" />
+      <TextBlock Text="{Binding StatusMessage}" Classes="muted" TextWrapping="Wrap" IsVisible="{Binding StatusMessage, Converter={x:Static ObjectConverters.IsNotNull}}" />
     </StackPanel>
+
+    <!-- Actions: the primary action bottom-right. The forging lock banner is shown by the shell. -->
+    <c:ActionBar DockPanel.Dock="Bottom" Margin="0,12,0,0">
+      <c:ActionBar.Leading>
+        <TextBlock Text="● Unsaved changes" Classes="warning" IsVisible="{Binding IsDirty}" />
+      </c:ActionBar.Leading>
+      <StackPanel Orientation="Horizontal" Spacing="8">
+        <Button Content="Revert" Command="{Binding RevertCommand}" ToolTip.Tip="Discard unsaved edits" />
+        <Button Content="Apply" Command="{Binding ApplyCommand}" Classes="accent"
+                ToolTip.Tip="Save the rules to the project and update the queued and skipped jobs" />
+      </StackPanel>
+    </c:ActionBar>
 
     <Grid ColumnDefinitions="260,16,*,16,300">
       <!-- Group list: order matters, the first match wins -->
@@ -38,7 +45,7 @@
           <ListBox.ItemTemplate>
             <DataTemplate x:DataType="rules:RuleGroupViewModel">
               <Grid ColumnDefinitions="Auto,*,Auto">
-                <TextBlock Grid.Column="0" Text="⚠ " Foreground="IndianRed" IsVisible="{Binding HasError}" ToolTip.Tip="{Binding Error}" />
+                <TextBlock Grid.Column="0" Text="⚠ " Classes="danger" IsVisible="{Binding HasError}" ToolTip.Tip="{Binding Error}" />
                 <TextBlock Grid.Column="1" Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
                 <TextBlock Grid.Column="2" Text="{Binding CountText}" Opacity="0.7" Margin="8,0,0,0" />
               </Grid>
@@ -55,7 +62,7 @@
             <ContentControl.ContentTemplate>
               <DataTemplate x:DataType="rules:RuleGroupViewModel">
                 <StackPanel Spacing="10">
-                  <TextBlock Text="{Binding Error}" Foreground="IndianRed" TextWrapping="Wrap" IsVisible="{Binding HasError}" />
+                  <TextBlock Text="{Binding Error}" Classes="danger" TextWrapping="Wrap" IsVisible="{Binding HasError}" />
                   <StackPanel Spacing="4">
                     <TextBlock Text="Name" />
                     <TextBox Text="{Binding Name}" />

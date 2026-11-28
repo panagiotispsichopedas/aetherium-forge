@@ -6,8 +6,15 @@
   <Application.DataTemplates>
     <shell:ViewLocator />
   </Application.DataTemplates>
+  <Application.Resources>
+    <ResourceDictionary>
+      <ResourceDictionary.MergedDictionaries>
+        <ResourceInclude Source="avares://AetheriumForge/Theme/AetheriumTheme.axaml" />
+        <ResourceInclude Source="avares://AetheriumForge/Theme/AetheriumControls.axaml" />
+      </ResourceDictionary.MergedDictionaries>
+    </ResourceDictionary>
+  </Application.Resources>
   <Application.Styles>
-    <FluentTheme />
-    <StyleInclude Source="avares://Avalonia.Controls.DataGrid/Themes/Fluent.xaml" />
+    <StyleInclude Source="avares://AetheriumForge/Theme/AetheriumStyles.axaml" />
   </Application.Styles>
 </Application>

@@ -420,6 +420,11 @@ public sealed partial class ProjectSession : IScanProjectSession, IDisposable
         {
             LogSettingsSaveFailed(_logger, ex, _settings.FilePath);
         }
+        catch (SqliteException ex)
+        {
+            // The settings live in app.db: a locked or damaged database only loses the recent-list update.
+            LogSettingsSaveFailed(_logger, ex, _settings.FilePath);
+        }
     }
 
     private void RaiseChanged() => _postToUi(() => Changed?.Invoke(this, EventArgs.Empty));

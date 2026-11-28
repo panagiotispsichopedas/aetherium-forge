@@ -1,21 +1,177 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:shell="using:AetheriumForge.App.Shell"
+        xmlns:services="using:AetheriumForge.App.Services"
+        xmlns:c="using:AetheriumForge.App.Controls"
         x:Class="AetheriumForge.App.Shell.MainWindow"
         x:DataType="shell:MainWindowViewModel"
+        x:Name="Root"
         Title="Aetherium Forge"
         Icon="avares://AetheriumForge/Assets/aetherium-forge.ico"
-        Width="1280" Height="820" MinWidth="960" MinHeight="600">
+        Width="1320" Height="860" MinWidth="1000" MinHeight="640">
+  <Window.KeyBindings>
+    <KeyBinding Gesture="Ctrl+D1" Command="{Binding GoToStepNumberCommand}" CommandParameter="1" />
+    <KeyBinding Gesture="Ctrl+D2" Command="{Binding GoToStepNumberCommand}" CommandParameter="2" />
+    <KeyBinding Gesture="Ctrl+D3" Command="{Binding GoToStepNumberCommand}" CommandParameter="3" />
+    <KeyBinding Gesture="Ctrl+D4" Command="{Binding GoToStepNumberCommand}" CommandParameter="4" />
+    <KeyBinding Gesture="Ctrl+NumPad1" Command="{Binding GoToStepNumberCommand}" CommandParameter="1" />
+    <KeyBinding Gesture="Ctrl+NumPad2" Command="{Binding GoToStepNumberCommand}" CommandParameter="2" />
+    <KeyBinding Gesture="Ctrl+NumPad3" Command="{Binding GoToStepNumberCommand}" CommandParameter="3" />
+    <KeyBinding Gesture="Ctrl+NumPad4" Command="{Binding GoToStepNumberCommand}" CommandParameter="4" />
+  </Window.KeyBindings>
+
+  <Window.Styles>
+    <!-- Rail entries: a flat button per step; the current one gets the ember marker and a subtle fill (plus bold text, not colour alone). -->
+    <Style Selector="Button.railStep">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="3,0,0,0" />
+      <Setter Property="BorderBrush" Value="Transparent" />
+      <Setter Property="HorizontalAlignment" Value="Stretch" />
+      <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+      <Setter Property="Padding" Value="10,8" />
+      <Setter Property="CornerRadius" Value="{DynamicResource AfCornerRadius}" />
+    </Style>
+    <Style Selector="Button.railStep.current">
+      <Setter Property="Background" Value="{DynamicResource AfAccentSubtleBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource AfAccentBrush}" />
+    </Style>
+    <Style Selector="Button.railStep.current TextBlock.stepTitle">
+      <Setter Property="FontWeight" Value="Bold" />
+    </Style>
+    <Style Selector="Border.badge">
+      <Setter Property="Width" Value="26" />
+      <Setter Property="Height" Value="26" />
+      <Setter Property="CornerRadius" Value="13" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="BorderBrush" Value="{DynamicResource AfCardBorderBrush}" />
+      <Setter Property="Background" Value="{DynamicResource AfRaisedBrush}" />
+    </Style>
+    <Style Selector="Button.railStep.current Border.badge">
+      <Setter Property="Background" Value="{DynamicResource AfAccentBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource AfAccentBrush}" />
+    </Style>
+    <Style Selector="Button.railStep.current Border.badge TextBlock">
+      <Setter Property="Foreground" Value="{DynamicResource AfTextOnAccentBrush}" />
+    </Style>
+  </Window.Styles>
+
   <DockPanel>
-    <Border DockPanel.Dock="Left" Width="190" Padding="8" Background="{DynamicResource SystemControlBackgroundChromeMediumLowBrush}">
+    <!-- Status bar: project, GPU memory, run state -->
+    <Border DockPanel.Dock="Bottom" Background="{DynamicResource AfStatusBarBrush}" BorderBrush="{DynamicResource AfDividerBrush}" BorderThickness="0,1,0,0" Padding="12,4">
+      <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="24">
+        <TextBlock Grid.Column="0" Classes="caption" TextTrimming="CharacterEllipsis"
+                   Text="{Binding Status.ProjectFolder, TargetNullValue='No project open', FallbackValue='No project open'}" />
+        <TextBlock Grid.Column="1" Classes="caption" Text="{Binding Status.GpuMemoryText}" ToolTip.Tip="This app's video memory use / budget on the first GPU" />
+        <TextBlock Grid.Column="2" Classes="caption" Text="{Binding Status.RunText}" />
+      </Grid>
+    </Border>
+
+    <!-- Rail -->
+    <Border DockPanel.Dock="Left" Width="240" Background="{DynamicResource AfRailBrush}" BorderBrush="{DynamicResource AfDividerBrush}" BorderThickness="0,0,1,0" Padding="12">
       <DockPanel>
-        <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Spacing="8" Margin="4,4,4,16">
-          <Image Source="avares://AetheriumForge/Assets/aetherium-forge-256.png" Width="28" Height="28" />
-          <TextBlock Text="Aetherium Forge" FontWeight="SemiBold" VerticalAlignment="Center" />
-        </StackPanel>
-        <ListBox ItemsSource="{Binding Pages}" SelectedItem="{Binding SelectedPage}" />
+        <!-- Brand and menu -->
+        <DockPanel DockPanel.Dock="Top" Margin="4,4,0,12">
+          <Button DockPanel.Dock="Right" Content="☰" Padding="8,4" Background="Transparent" AutomationProperties.Name="Menu" ToolTip.Tip="Menu" IsVisible="{Binding HasThemeSwitch}">
+            <Button.Flyout>
+              <MenuFlyout Placement="BottomEdgeAlignedRight">
+                <MenuItem Header="Theme">
+                  <MenuItem Header="Follow system" ToggleType="Radio" GroupName="theme" IsChecked="{Binding IsThemeSystem, Mode=OneWay}"
+                            Command="{Binding SetThemeCommand}" CommandParameter="{x:Static services:ThemePreference.System}" />
+                  <MenuItem Header="Light" ToggleType="Radio" GroupName="theme" IsChecked="{Binding IsThemeLight, Mode=OneWay}"
+                            Command="{Binding SetThemeCommand}" CommandParameter="{x:Static services:ThemePreference.Light}" />
+                  <MenuItem Header="Dark" ToggleType="Radio" GroupName="theme" IsChecked="{Binding IsThemeDark, Mode=OneWay}"
+                            Command="{Binding SetThemeCommand}" CommandParameter="{x:Static services:ThemePreference.Dark}" />
+                </MenuItem>
+              </MenuFlyout>
+            </Button.Flyout>
+          </Button>
+          <StackPanel Orientation="Horizontal" Spacing="8">
+            <Image Source="avares://AetheriumForge/Assets/aetherium-forge-256.png" Width="28" Height="28" />
+            <TextBlock Text="Aetherium Forge" Classes="subtitle" VerticalAlignment="Center" />
+          </StackPanel>
+        </DockPanel>
+
+        <!-- Project card -->
+        <Border DockPanel.Dock="Top" Classes="card" Padding="12" Margin="0,0,0,12">
+          <StackPanel Spacing="2">
+            <TextBlock Classes="caption" Text="PROJECT" />
+            <TextBlock Text="{Binding Status.ProjectName}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+            <TextBlock Classes="caption" Text="{Binding Status.ProjectFolder}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Status.ProjectFolder}"
+                       IsVisible="{Binding Status.HasProject}" />
+            <TextBlock Classes="muted" Text="{Binding Status.CountsText}" IsVisible="{Binding Status.HasProject}" />
+            <TextBlock Classes="muted" Text="Open or scan a project in step 1." TextWrapping="Wrap" IsVisible="{Binding !Status.HasProject}" />
+          </StackPanel>
+        </Border>
+
+        <!-- Run mini-progress (every page) -->
+        <Button DockPanel.Dock="Bottom" Classes="railStep" Margin="0,8,0,0" Command="{Binding GoToStepCommand}" CommandParameter="{x:Static shell:AppStep.Forge}"
+                AutomationProperties.Name="{Binding Status.RunText, StringFormat='Run: {0}'}" ToolTip.Tip="Open Forge">
+          <StackPanel Spacing="4">
+            <TextBlock Classes="caption" Text="RUN" />
+            <TextBlock Text="{Binding Status.RunText}" TextTrimming="CharacterEllipsis" />
+            <ProgressBar Minimum="0" Maximum="100" Height="6" Value="{Binding Status.RunPercent, TargetNullValue=0, FallbackValue=0}" IsVisible="{Binding Status.IsForging}" />
+          </StackPanel>
+        </Button>
+
+        <!-- Tool: Models & GPU -->
+        <Button DockPanel.Dock="Bottom" Classes="railStep" Classes.current="{Binding Tool.IsCurrent}" Command="{Binding GoToStepCommand}" CommandParameter="{Binding Tool.Step}"
+                AutomationProperties.Name="{Binding Tool.AccessibleName}">
+          <DockPanel>
+            <Border DockPanel.Dock="Left" Classes="badge" Margin="0,0,10,0" VerticalAlignment="Center">
+              <TextBlock Text="{Binding Tool.Number}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+            </Border>
+            <StackPanel>
+              <TextBlock Classes="stepTitle" Text="{Binding Tool.Title}" />
+              <TextBlock Classes="caption" Text="{Binding Tool.StatusText}" TextTrimming="CharacterEllipsis" />
+            </StackPanel>
+          </DockPanel>
+        </Button>
+        <Border DockPanel.Dock="Bottom" Height="1" Background="{DynamicResource AfDividerBrush}" Margin="0,8" />
+
+        <!-- Stepper -->
+        <ItemsControl ItemsSource="{Binding Steps}">
+          <ItemsControl.ItemsPanel>
+            <ItemsPanelTemplate>
+              <StackPanel Spacing="4" />
+            </ItemsPanelTemplate>
+          </ItemsControl.ItemsPanel>
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="shell:StepViewModel">
+              <Button Classes="railStep" Classes.current="{Binding IsCurrent}"
+                      Command="{Binding #Root.((shell:MainWindowViewModel)DataContext).GoToStepCommand, FallbackValue={x:Null}}" CommandParameter="{Binding Step}"
+                      AutomationProperties.Name="{Binding AccessibleName}" ToolTip.Tip="{Binding Shortcut}">
+                <DockPanel>
+                  <Border DockPanel.Dock="Left" Classes="badge" Margin="0,0,10,0" VerticalAlignment="Center">
+                    <TextBlock Text="{Binding Number}" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                  </Border>
+                  <StackPanel>
+                    <TextBlock Classes="stepTitle" Text="{Binding Title}" />
+                    <StackPanel Orientation="Horizontal" Spacing="4">
+                      <TextBlock Classes="caption" Text="{Binding Glyph}" />
+                      <TextBlock Classes="caption" Text="{Binding StatusText}" TextTrimming="CharacterEllipsis" />
+                    </StackPanel>
+                  </StackPanel>
+                </DockPanel>
+              </Button>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
       </DockPanel>
     </Border>
-    <ContentControl Content="{Binding CurrentPage}" Margin="16" />
+
+    <!-- Page area -->
+    <DockPanel Margin="{DynamicResource AfPagePadding}">
+      <c:StatusBanner DockPanel.Dock="Top" Kind="Warning" Margin="0,0,0,12" Message="{Binding ForgingLockReason}" IsVisible="{Binding ShowForgingBanner}">
+        <Button Content="Go to Forge" Command="{Binding GoToStepCommand}" CommandParameter="{x:Static shell:AppStep.Forge}" />
+      </c:StatusBanner>
+      <TabStrip DockPanel.Dock="Top" ItemsSource="{Binding Tabs}" SelectedItem="{Binding SelectedTab}" IsVisible="{Binding HasTabs}" Margin="0,0,0,12">
+        <TabStrip.ItemTemplate>
+          <DataTemplate x:DataType="shell:PageTab">
+            <TextBlock Text="{Binding Title}" />
+          </DataTemplate>
+        </TabStrip.ItemTemplate>
+      </TabStrip>
+      <ContentControl Content="{Binding CurrentPage}" />
+    </DockPanel>
   </DockPanel>
 </Window>

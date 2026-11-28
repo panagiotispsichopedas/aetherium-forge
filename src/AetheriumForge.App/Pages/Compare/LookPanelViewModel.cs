@@ -146,6 +146,23 @@ public sealed partial class LookPanelViewModel : ObservableObject
     /// <summary>Discards the edited scope's unsaved changes.</summary>
     public void Revert() => SetWorking(_saved[Scope]);
 
+    /// <summary>Discards the unsaved changes of every scope (leaving the Style step with "Discard").</summary>
+    public void RevertAll()
+    {
+        if (!IsDirty)
+        {
+            return;
+        }
+
+        foreach (var scope in _saved.Keys.ToList())
+        {
+            _working[scope] = _saved[scope];
+        }
+
+        Refresh();
+        LookChanged?.Invoke(this, EventArgs.Empty);
+    }
+
     /// <summary>Marks a scope's working overrides as saved (after Apply).</summary>
     /// <param name="scope">The scope.</param>
     public void MarkSaved(LookScope scope)

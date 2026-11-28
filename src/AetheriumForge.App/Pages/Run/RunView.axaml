@@ -1,13 +1,14 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:run="using:AetheriumForge.App.Pages.Run"
+             xmlns:c="using:AetheriumForge.App.Controls"
              x:Class="AetheriumForge.App.Pages.Run.RunView"
              x:DataType="run:RunViewModel">
   <Grid RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,*" RowSpacing="12">
 
     <!-- Header -->
     <StackPanel Grid.Row="0" Spacing="2">
-      <TextBlock Text="Run" FontSize="22" FontWeight="SemiBold" />
+      <TextBlock Text="Run" Classes="title" />
       <TextBlock Text="{Binding ProjectText}" Opacity="0.75" TextTrimming="CharacterEllipsis" />
       <Button Content="Open or scan a project on the Scan page" Command="{Binding OpenScanCommand}" IsVisible="{Binding ShowNoProject}" Margin="0,6,0,0" />
     </StackPanel>
@@ -28,7 +29,7 @@
       <TextBlock Text="{Binding StateText}" VerticalAlignment="Center" FontWeight="SemiBold" Margin="16,0,0,0" />
     </WrapPanel>
 
-    <TextBlock Grid.Row="2" Text="{Binding StatusMessage}" Foreground="#E0524A" TextWrapping="Wrap" IsVisible="{Binding StatusMessage, Converter={x:Static ObjectConverters.IsNotNull}}" />
+    <TextBlock Grid.Row="2" Text="{Binding StatusMessage}" Classes="danger" TextWrapping="Wrap" IsVisible="{Binding StatusMessage, Converter={x:Static ObjectConverters.IsNotNull}}" />
 
     <!-- Overall progress -->
     <StackPanel Grid.Row="3" Spacing="6">
@@ -52,15 +53,8 @@
       </ItemsControl.ItemsPanel>
       <ItemsControl.ItemTemplate>
         <DataTemplate x:DataType="run:StageLaneViewModel">
-          <Border Padding="10" CornerRadius="6" Background="{DynamicResource SystemControlBackgroundChromeMediumLowBrush}">
-            <StackPanel Spacing="4">
-              <TextBlock Text="{Binding Title}" FontWeight="SemiBold" />
-              <TextBlock Text="{Binding CurrentItem}" ToolTip.Tip="{Binding CurrentPath}" TextTrimming="CharacterEllipsis" />
-              <TextBlock Text="{Binding CountsText}" Opacity="0.75" />
-              <ProgressBar Value="{Binding TilePercent}" Minimum="0" Maximum="100" Height="6" IsVisible="{Binding ShowsTiles}" />
-              <TextBlock Text="{Binding TilesText}" Opacity="0.75" IsVisible="{Binding ShowsTiles}" />
-            </StackPanel>
-          </Border>
+          <c:StageLane Title="{Binding Title}" CurrentItem="{Binding CurrentItem}" CurrentItemTip="{Binding CurrentPath}" Counts="{Binding CountsText}"
+                       ShowsProgress="{Binding ShowsTiles}" Progress="{Binding TilePercent}" ProgressText="{Binding TilesText}" />
         </DataTemplate>
       </ItemsControl.ItemTemplate>
     </ItemsControl>
