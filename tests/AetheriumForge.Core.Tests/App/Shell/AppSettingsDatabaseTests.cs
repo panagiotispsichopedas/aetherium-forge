@@ -135,6 +135,20 @@ public sealed class AppSettingsDatabaseTests : IDisposable
     }
 
     [Fact]
+    public async Task Import_LockedFile_RetriedAtNextStart()
+    {
+        await File.WriteAllTextAsync(Legacy.AppSettingsJson!, """{ "recentProjects": [ "D:\\A" ] }""", Ct);
+        using (new FileStream(Legacy.AppSettingsJson!, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            await Open(Legacy).InitializeAsync(Ct);
+        }
+
+        var recent = AppSettingsDatabase.DeserializeList(await Open(Legacy).GetAsync(AppSettingKeys.RecentProjects, Ct));
+
+        Assert.Equal(["D:\\A"], recent);
+    }
+
+    [Fact]
     public async Task Import_ConcurrentInstances_ImportOnce()
     {
         await File.WriteAllTextAsync(Legacy.AppSettingsJson!, """{ "recentProjects": [ "D:\\A" ] }""", Ct);

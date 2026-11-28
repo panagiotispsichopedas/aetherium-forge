@@ -62,28 +62,33 @@ public sealed partial class NavigationService : INavigationService
             var dirty = UnsavedTrackers(leaving);
             if (dirty.Count > 0)
             {
-                LeaveChoice choice;
                 _asking = true;
                 try
                 {
-                    choice = await _prompt.AskAsync(AppSteps.TitleOf(leaving), [.. dirty.Select(t => t.UnsavedChangesDescription)]).ConfigureAwait(true);
+                    var choice = await _prompt.AskAsync(AppSteps.TitleOf(leaving), [.. dirty.Select(t => t.UnsavedChangesDescription)]).ConfigureAwait(true);
+                    if (choice == LeaveChoice.Stay)
+                    {
+                        return false;
+                    }
+
+                    if (choice == LeaveChoice.DiscardAndLeave)
+                    {
+                        foreach (var tracker in dirty)
+                        {
+                            tracker.DiscardUnsavedChanges();
+                        }
+                    }
+                }
+#pragma warning disable CA1031 // Callers are UI commands: a failed prompt or discard must not crash the app; stay on the page instead.
+                catch (Exception ex)
+#pragma warning restore CA1031
+                {
+                    LogNavigationFailed(_logger, ex, page);
+                    return false;
                 }
                 finally
                 {
                     _asking = false;
-                }
-
-                if (choice == LeaveChoice.Stay)
-                {
-                    return false;
-                }
-
-                if (choice == LeaveChoice.DiscardAndLeave)
-                {
-                    foreach (var tracker in dirty)
-                    {
-                        tracker.DiscardUnsavedChanges();
-                    }
                 }
             }
         }

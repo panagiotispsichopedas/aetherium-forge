@@ -46,7 +46,7 @@
             <ContentPresenter DockPanel.Dock="Right" Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}" VerticalAlignment="Center" Margin="8,0,0,0" />
             <TextBlock DockPanel.Dock="Left" Text="{TemplateBinding Glyph}" Foreground="{TemplateBinding BorderBrush}" FontWeight="Bold" Margin="0,0,8,0"
                        VerticalAlignment="Top" AutomationProperties.Name="{TemplateBinding KindLabel}" />
-            <TextBlock Text="{TemplateBinding Message}" TextWrapping="Wrap" VerticalAlignment="Center" Foreground="{DynamicResource AfTextBrush}" />
+            <SelectableTextBlock Text="{TemplateBinding Message}" TextWrapping="Wrap" VerticalAlignment="Center" Foreground="{DynamicResource AfTextBrush}" />
           </DockPanel>
         </Border>
       </ControlTemplate>

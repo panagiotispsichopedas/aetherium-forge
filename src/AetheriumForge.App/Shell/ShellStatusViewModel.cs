@@ -151,11 +151,16 @@ public sealed partial class ShellStatusViewModel : ObservableObject, IDisposable
     public async Task RefreshCountsAsync()
     {
         Interlocked.Exchange(ref _countsPending, 1);
-        if (Interlocked.CompareExchange(ref _countsRefreshing, 1, 0) != 0)
-        {
-            return;
-        }
 
+        // A request that arrives after the loop's last check but before the flag is released would be lost: re-check after releasing.
+        while (Volatile.Read(ref _countsPending) == 1 && !_disposed && Interlocked.CompareExchange(ref _countsRefreshing, 1, 0) == 0)
+        {
+            await RefreshCountsLoopAsync().ConfigureAwait(false);
+        }
+    }
+
+    private async Task RefreshCountsLoopAsync()
+    {
         try
         {
             while (Interlocked.Exchange(ref _countsPending, 0) == 1 && !_disposed)

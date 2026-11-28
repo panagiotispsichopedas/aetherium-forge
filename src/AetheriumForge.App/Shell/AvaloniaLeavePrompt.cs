@@ -66,7 +66,7 @@ public sealed class AvaloniaLeavePrompt : ILeavePrompt
             {
                 new TextBlock
                 {
-                    Text = $"{stepTitle} has changes that are not applied. Kept edits stay unsaved until you apply them.",
+                    Text = $"{stepTitle} has changes that are not applied. Kept edits stay unsaved in this session; opening or rescanning a project drops them.",
                     TextWrapping = TextWrapping.Wrap,
                 },
                 list,

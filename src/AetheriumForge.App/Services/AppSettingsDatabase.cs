@@ -89,6 +89,7 @@ public sealed partial class AppSettingsDatabase : IAppSettingsDatabase, IDisposa
     private readonly ILogger _logger;
     private readonly SemaphoreSlim _initGate = new(1, 1);
     private volatile bool _initialized;
+    private bool _legacyReadFailedTransiently;
     private bool _disposed;
 
     /// <summary>Initializes a new instance of the <see cref="AppSettingsDatabase"/> class. Nothing is opened until first use.</summary>
@@ -315,6 +316,7 @@ public sealed partial class AppSettingsDatabase : IAppSettingsDatabase, IDisposa
     private async Task ImportLegacyAsync(SqliteConnection connection, LegacySettingsFiles legacy, CancellationToken cancellationToken)
     {
         var imported = new List<string>();
+        _legacyReadFailedTransiently = false;
         var transaction = (SqliteTransaction)await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
         await using (transaction.ConfigureAwait(false))
         {
@@ -346,8 +348,14 @@ public sealed partial class AppSettingsDatabase : IAppSettingsDatabase, IDisposa
                 await ExecuteAsync(connection, transaction, InsertIfMissingSql, cancellationToken, ("$key", AppSettingKeys.FirstRunPromptDismissed), ("$value", dismissed.Value ? "true" : "false")).ConfigureAwait(false);
             }
 
-            var now = _timeProvider.GetUtcNow().ToString("O", CultureInfo.InvariantCulture);
-            await ExecuteAsync(connection, transaction, UpsertSql, cancellationToken, ("$key", AppSettingKeys.LegacyImported), ("$value", now)).ConfigureAwait(false);
+            // A file that was locked or not readable (antivirus, an old build still running) is tried again at the next start: no marker.
+            // A corrupt file (JSON error) is final. Values already imported are never overwritten by the retry.
+            if (!_legacyReadFailedTransiently)
+            {
+                var now = _timeProvider.GetUtcNow().ToString("O", CultureInfo.InvariantCulture);
+                await ExecuteAsync(connection, transaction, UpsertSql, cancellationToken, ("$key", AppSettingKeys.LegacyImported), ("$value", now)).ConfigureAwait(false);
+            }
+
             await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
         }
 
@@ -368,7 +376,7 @@ public sealed partial class AppSettingsDatabase : IAppSettingsDatabase, IDisposa
     private static async Task<Box<bool>?> ReadLegacyFlagAsync(string path, CancellationToken cancellationToken) =>
         await ReadLegacyDismissedAsync(path, cancellationToken).ConfigureAwait(false) is { } value ? new Box<bool>(value) : null;
 
-    /// <summary>Reads an old file; an unreadable or corrupt file is logged and skipped (treated as missing).</summary>
+    /// <summary>Reads an old file; an unreadable or corrupt file is logged and skipped (treated as missing). An unreadable one sets <see cref="_legacyReadFailedTransiently"/>.</summary>
     private async Task<T?> TryReadAsync<T>(Func<Task<T?>> read, string path)
         where T : class
     {
@@ -376,7 +384,13 @@ public sealed partial class AppSettingsDatabase : IAppSettingsDatabase, IDisposa
         {
             return await read().ConfigureAwait(false);
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _legacyReadFailedTransiently = true;
+            LogLegacyUnreadable(_logger, ex, path);
+            return null;
+        }
+        catch (JsonException ex)
         {
             LogLegacyUnreadable(_logger, ex, path);
             return null;

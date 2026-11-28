@@ -2,6 +2,7 @@ using System.Windows.Input;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
+using Avalonia.VisualTree;
 
 namespace AetheriumForge.App.Controls;
 
@@ -66,27 +67,39 @@ public sealed class ConfirmFlyout : Button
     protected override Type StyleKeyOverride => typeof(Button);
 
     /// <inheritdoc />
+    /// <remarks>Combines the control's own <c>IsEnabled</c> with <see cref="ConfirmCommand"/>'s <c>CanExecute</c>, so a page binding can still disable it.</remarks>
+    protected override bool IsEnabledCore => base.IsEnabledCore && (ConfirmCommand?.CanExecute(ConfirmCommandParameter) ?? true);
+
+    /// <inheritdoc />
+    protected override void OnAttachedToVisualTree(Avalonia.VisualTreeAttachmentEventArgs e)
+    {
+        base.OnAttachedToVisualTree(e);
+        Subscribe(ConfirmCommand);
+        UpdateIsEffectivelyEnabled();
+    }
+
+    /// <inheritdoc />
+    protected override void OnDetachedFromVisualTree(Avalonia.VisualTreeAttachmentEventArgs e)
+    {
+        // Views are recreated on every navigation while page commands live in singletons: never let a command keep this button alive.
+        Unsubscribe(ConfirmCommand);
+        base.OnDetachedFromVisualTree(e);
+    }
+
+    /// <inheritdoc />
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
     {
         ArgumentNullException.ThrowIfNull(change);
         base.OnPropertyChanged(change);
-        if (change.Property == ConfirmCommandProperty)
+        if (change.Property == ConfirmCommandProperty && this.IsAttachedToVisualTree())
         {
-            if (change.GetOldValue<ICommand?>() is { } old)
-            {
-                old.CanExecuteChanged -= OnCanExecuteChanged;
-            }
-
-            if (change.GetNewValue<ICommand?>() is { } command)
-            {
-                command.CanExecuteChanged += OnCanExecuteChanged;
-            }
-
-            UpdateEnabled();
+            Unsubscribe(change.GetOldValue<ICommand?>());
+            Subscribe(change.GetNewValue<ICommand?>());
         }
-        else if (change.Property == ConfirmCommandParameterProperty)
+
+        if (change.Property == ConfirmCommandProperty || change.Property == ConfirmCommandParameterProperty)
         {
-            UpdateEnabled();
+            UpdateIsEffectivelyEnabled();
         }
     }
 
@@ -133,7 +146,21 @@ public sealed class ConfirmFlyout : Button
         flyout.ShowAt(this);
     }
 
-    private void OnCanExecuteChanged(object? sender, EventArgs e) => UpdateEnabled();
+    private void Subscribe(ICommand? command)
+    {
+        if (command is not null)
+        {
+            command.CanExecuteChanged += OnCanExecuteChanged;
+        }
+    }
 
-    private void UpdateEnabled() => IsEnabled = ConfirmCommand?.CanExecute(ConfirmCommandParameter) ?? true;
+    private void Unsubscribe(ICommand? command)
+    {
+        if (command is not null)
+        {
+            command.CanExecuteChanged -= OnCanExecuteChanged;
+        }
+    }
+
+    private void OnCanExecuteChanged(object? sender, EventArgs e) => UpdateIsEffectivelyEnabled();
 }
