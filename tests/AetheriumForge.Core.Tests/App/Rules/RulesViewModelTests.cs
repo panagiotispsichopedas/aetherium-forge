@@ -88,6 +88,24 @@ public sealed class RulesViewModelTests : IAsyncLifetime
         throw new InvalidOperationException(path);
     }
 
+    [Fact]
+    public void HasUnsavedChanges_AfterEdit_IsTrue()
+    {
+        Group("Clutter").CapText = "1024";
+
+        Assert.True(_vm.HasUnsavedChanges);
+    }
+
+    [Fact]
+    public void DiscardUnsavedChanges_AfterEdit_ClearsDirty()
+    {
+        Group("Clutter").CapText = "1024";
+
+        _vm.DiscardUnsavedChanges();
+
+        Assert.False(_vm.HasUnsavedChanges);
+    }
+
     private RuleGroupViewModel Group(string name) => _vm.Groups.Single(g => g.Name == name);
 
     [Fact]

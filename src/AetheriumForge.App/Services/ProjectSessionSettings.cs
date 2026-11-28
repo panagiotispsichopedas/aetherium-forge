@@ -36,7 +36,8 @@ public interface IAppSettingsStore
 }
 
 /// <summary>
-/// Loads and saves <see cref="AppSettings"/> as JSON. Saves are atomic (a temporary file replaced in one move); a missing, unreadable or corrupt file
+/// Legacy: loads and saves <see cref="AppSettings"/> as JSON. The app now uses <see cref="DatabaseAppSettingsStore"/> (<c>app.db</c>), which
+/// imports this file once; the class stays for that import and its tests. Saves are atomic (a temporary file replaced in one move); a missing, unreadable or corrupt file
 /// loads as the defaults and is logged, so a bad file never stops the app.
 /// </summary>
 public sealed partial class AppSettingsStore : IAppSettingsStore

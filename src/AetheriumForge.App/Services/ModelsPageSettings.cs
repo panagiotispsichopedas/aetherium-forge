@@ -23,7 +23,8 @@ public interface IModelsPageSettings
 }
 
 /// <summary>
-/// <see cref="IModelsPageSettings"/> in a small JSON file (by default <c>%LOCALAPPDATA%\AetheriumForge\models-page.json</c>).
+/// Legacy: <see cref="IModelsPageSettings"/> in a small JSON file (<c>%LOCALAPPDATA%\AetheriumForge\models-page.json</c>). The app now uses
+/// <see cref="DatabaseModelsPageSettings"/> (<c>app.db</c>), which imports this file once.
 /// A missing or unreadable file means "not dismissed", so a damaged file can only bring the prompt back, never hide it.
 /// </summary>
 public sealed partial class JsonModelsPageSettings : IModelsPageSettings

@@ -29,11 +29,35 @@ public static class AppHost
 
         var services = builder.Services;
         services.AddSingleton(TimeProvider.System);
-        services.AddSingleton<INavigationService, NavigationService>();
+
+        // ── SHELL: app settings (app.db), theme, navigation guards (M5b) ──
+        // app.db replaces app-settings.json and models-page.json; it imports them once on first use. AppSettingsStartup runs first so the
+        // window opens in the stored theme.
+        services.AddSingleton(sp => new AppSettingsDatabase(
+            Path.Combine(AppDataFolder, AppSettingsDatabase.FileName),
+            LegacySettingsFiles.In(AppDataFolder),
+            sp.GetRequiredService<TimeProvider>(),
+            sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<AppSettingsDatabase>>()));
+        services.AddSingleton<IAppSettingsDatabase>(sp => sp.GetRequiredService<AppSettingsDatabase>());
+        services.AddSingleton<IThemeService>(sp => new ThemeService(sp.GetRequiredService<IAppSettingsDatabase>(), logger: sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<ThemeService>>()));
+        services.AddHostedService<AppSettingsStartup>();
+        services.AddSingleton<ILeavePrompt, AvaloniaLeavePrompt>();
+        services.AddSingleton<INavigationService>(sp => new NavigationService(
+            page => sp.GetRequiredService<IReadOnlyDictionary<AppPage, object>>().GetValueOrDefault(page),
+            sp.GetRequiredService<ILeavePrompt>(),
+            sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<NavigationService>>()));
+        services.AddSingleton(sp => new ShellStatusViewModel(
+            sp.GetService<IProjectSession>(),
+            sp.GetService<IForgeRunner>(),
+            sp.GetService<Core.Gpu.IGpuAdapterProvider>(),
+            timeProvider: sp.GetRequiredService<TimeProvider>(),
+            gpuPollInterval: ShellStatusViewModel.GpuPollInterval,
+            logger: sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<ShellStatusViewModel>>()));
 
         // ── PAGE: Scan (also owns IProjectSession) ──
-        services.AddSingleton(sp => new AppSettingsStore(Path.Combine(AppDataFolder, AppSettingsStore.FileName), sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<AppSettingsStore>>()));
-        services.AddSingleton<IAppSettingsStore>(sp => sp.GetRequiredService<AppSettingsStore>());
+        services.AddSingleton<IAppSettingsStore>(sp => new DatabaseAppSettingsStore(
+            sp.GetRequiredService<IAppSettingsDatabase>(),
+            sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<DatabaseAppSettingsStore>>()));
         services.AddSingleton(sp => new ProjectSession(sp.GetRequiredService<IAppSettingsStore>(), sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<ProjectSession>>()));
         services.AddSingleton<IScanProjectSession>(sp => sp.GetRequiredService<ProjectSession>());
         services.AddSingleton<IProjectSession>(sp => sp.GetRequiredService<ProjectSession>());
@@ -118,8 +142,13 @@ public static class AppHost
             [AppPage.Models] = sp.GetRequiredService<ModelsPagePlaceholder>().ViewModel,
             [AppPage.Rules] = sp.GetRequiredService<RulesPagePlaceholder>().ViewModel,
             [AppPage.Compare] = sp.GetRequiredService<ComparePagePlaceholder>().ViewModel,
+            [AppPage.Package] = new PagePlaceholderViewModel("Package", "Packaging (archives, plugins, FOMOD and the zip) arrives in M6."),
         });
-        services.AddSingleton<MainWindowViewModel>();
+        services.AddSingleton(sp => new MainWindowViewModel(
+            sp.GetRequiredService<INavigationService>(),
+            sp.GetRequiredService<IReadOnlyDictionary<AppPage, object>>(),
+            sp.GetRequiredService<ShellStatusViewModel>(),
+            sp.GetService<IThemeService>()));
         services.AddSingleton<MainWindow>();
 
         return builder.Build();

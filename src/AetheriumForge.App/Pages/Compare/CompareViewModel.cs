@@ -16,7 +16,7 @@ namespace AetheriumForge.App.Pages.Compare;
 /// The Compare page (IMPLEMENTATION_GUIDE §14): pick a finished job or preview random samples of a group, compare before/after with a
 /// split slider, zoom, pan and channel view, and direct the group's look and model with live preview.
 /// </summary>
-public sealed partial class CompareViewModel : ObservableObject
+public sealed partial class CompareViewModel : ObservableObject, IUnsavedChangesTracker
 {
     /// <summary>The smallest zoom, in percent of actual pixels.</summary>
     public const int MinZoom = 100;
@@ -102,6 +102,10 @@ public sealed partial class CompareViewModel : ObservableObject
             {
                 ApplyCommand.NotifyCanExecuteChanged();
                 RevertCommand.NotifyCanExecuteChanged();
+            }
+            else if (e.PropertyName == nameof(LookPanelViewModel.IsDirty))
+            {
+                OnPropertyChanged(nameof(HasUnsavedChanges));
             }
         };
         _data.Changed += (_, _) => _ = RefreshAsync();
@@ -551,6 +555,15 @@ public sealed partial class CompareViewModel : ObservableObject
     /// <summary>Discards the edited scope's unsaved changes.</summary>
     [RelayCommand(CanExecute = nameof(CanRevert))]
     public void Revert() => Look.Revert();
+
+    /// <inheritdoc />
+    public bool HasUnsavedChanges => Look.IsDirty;
+
+    /// <inheritdoc />
+    public string UnsavedChangesDescription => "Compare: look changes not applied yet";
+
+    /// <inheritdoc />
+    public void DiscardUnsavedChanges() => Look.RevertAll();
 
     /// <summary>
     /// Renders the current slider values onto the preview from the cached upscale. The previous values and their render go onto the

@@ -1,0 +1,140 @@
+<ResourceDictionary xmlns="https://github.com/avaloniaui"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:c="using:AetheriumForge.App.Controls">
+  <!-- Control themes of the shared controls (AetheriumForge.App.Controls). Colours come from AetheriumTheme.axaml only. -->
+
+  <ControlTheme x:Key="{x:Type c:PageHeader}" TargetType="c:PageHeader">
+    <Setter Property="Margin" Value="0,0,0,4" />
+    <Setter Property="Template">
+      <ControlTemplate>
+        <DockPanel>
+          <ContentPresenter DockPanel.Dock="Right" Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}" VerticalAlignment="Center" />
+          <StackPanel Spacing="2">
+            <TextBlock Text="{TemplateBinding Title}" FontSize="{DynamicResource AfFontSizeTitle}" FontWeight="SemiBold" Foreground="{DynamicResource AfTextBrush}" />
+            <TextBlock Text="{TemplateBinding Subtitle}" Foreground="{DynamicResource AfTextMutedBrush}" TextWrapping="Wrap"
+                       IsVisible="{Binding Subtitle, RelativeSource={RelativeSource TemplatedParent}, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+          </StackPanel>
+        </DockPanel>
+      </ControlTemplate>
+    </Setter>
+  </ControlTheme>
+
+  <ControlTheme x:Key="{x:Type c:ActionBar}" TargetType="c:ActionBar">
+    <Setter Property="Template">
+      <ControlTemplate>
+        <Border BorderBrush="{DynamicResource AfDividerBrush}" BorderThickness="0,1,0,0" Padding="0,12,0,0">
+          <DockPanel>
+            <ContentPresenter DockPanel.Dock="Right" Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}" VerticalAlignment="Center" />
+            <ContentPresenter Content="{TemplateBinding Leading}" VerticalAlignment="Center" />
+          </DockPanel>
+        </Border>
+      </ControlTemplate>
+    </Setter>
+  </ControlTheme>
+
+  <ControlTheme x:Key="{x:Type c:StatusBanner}" TargetType="c:StatusBanner">
+    <Setter Property="Background" Value="{DynamicResource AfInfoSubtleBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource AfInfoBrush}" />
+    <Setter Property="Template">
+      <ControlTemplate>
+        <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1"
+                CornerRadius="{DynamicResource AfCornerRadius}" Padding="{DynamicResource AfBannerPadding}">
+          <DockPanel>
+            <Button DockPanel.Dock="Right" Content="✕" Command="{TemplateBinding DismissCommand}" Padding="8,2" VerticalAlignment="Top" Margin="8,0,0,0"
+                    AutomationProperties.Name="Dismiss"
+                    IsVisible="{Binding DismissCommand, RelativeSource={RelativeSource TemplatedParent}, Converter={x:Static ObjectConverters.IsNotNull}}" />
+            <ContentPresenter DockPanel.Dock="Right" Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}" VerticalAlignment="Center" Margin="8,0,0,0" />
+            <TextBlock DockPanel.Dock="Left" Text="{TemplateBinding Glyph}" Foreground="{TemplateBinding BorderBrush}" FontWeight="Bold" Margin="0,0,8,0"
+                       VerticalAlignment="Top" AutomationProperties.Name="{TemplateBinding KindLabel}" />
+            <SelectableTextBlock Text="{TemplateBinding Message}" TextWrapping="Wrap" VerticalAlignment="Center" Foreground="{DynamicResource AfTextBrush}" />
+          </DockPanel>
+        </Border>
+      </ControlTemplate>
+    </Setter>
+    <Style Selector="^:success">
+      <Setter Property="Background" Value="{DynamicResource AfSuccessSubtleBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource AfSuccessBrush}" />
+    </Style>
+    <Style Selector="^:warning">
+      <Setter Property="Background" Value="{DynamicResource AfWarningSubtleBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource AfWarningBrush}" />
+    </Style>
+    <Style Selector="^:danger">
+      <Setter Property="Background" Value="{DynamicResource AfDangerSubtleBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource AfDangerBrush}" />
+    </Style>
+  </ControlTheme>
+
+  <ControlTheme x:Key="{x:Type c:EmptyState}" TargetType="c:EmptyState">
+    <Setter Property="HorizontalAlignment" Value="Center" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+    <Setter Property="Template">
+      <ControlTemplate>
+        <StackPanel Spacing="8" MaxWidth="420" Margin="24">
+          <TextBlock Text="{TemplateBinding Glyph}" FontSize="{DynamicResource AfFontSizeDisplay}" Foreground="{DynamicResource AfTextMutedBrush}" HorizontalAlignment="Center" />
+          <TextBlock Text="{TemplateBinding Title}" FontSize="{DynamicResource AfFontSizeSubtitle}" FontWeight="SemiBold" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" />
+          <TextBlock Text="{TemplateBinding Message}" Foreground="{DynamicResource AfTextMutedBrush}" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" />
+          <ContentPresenter Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}" HorizontalAlignment="Center" Margin="0,8,0,0" />
+        </StackPanel>
+      </ControlTemplate>
+    </Setter>
+  </ControlTheme>
+
+  <ControlTheme x:Key="{x:Type c:StatTile}" TargetType="c:StatTile">
+    <Setter Property="Template">
+      <ControlTemplate>
+        <Border Classes="card">
+          <StackPanel Spacing="2">
+            <TextBlock Text="{TemplateBinding Label}" Classes="caption" />
+            <TextBlock Text="{TemplateBinding Value}" FontSize="{DynamicResource AfFontSizeDisplay}" FontWeight="SemiBold" />
+            <TextBlock Text="{TemplateBinding Caption}" Classes="muted" TextWrapping="Wrap"
+                       IsVisible="{Binding Caption, RelativeSource={RelativeSource TemplatedParent}, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+          </StackPanel>
+        </Border>
+      </ControlTemplate>
+    </Setter>
+  </ControlTheme>
+
+  <ControlTheme x:Key="{x:Type c:StageLane}" TargetType="c:StageLane">
+    <Setter Property="Template">
+      <ControlTemplate>
+        <Border Classes="card" Padding="12">
+          <StackPanel Spacing="4">
+            <TextBlock Text="{TemplateBinding Title}" FontWeight="SemiBold" />
+            <TextBlock Text="{TemplateBinding CurrentItem}" ToolTip.Tip="{TemplateBinding CurrentItemTip}" TextTrimming="CharacterEllipsis" />
+            <TextBlock Text="{TemplateBinding Counts}" Classes="muted" />
+            <ProgressBar Value="{TemplateBinding Progress}" Minimum="0" Maximum="100" Height="6" IsVisible="{TemplateBinding ShowsProgress}" />
+            <TextBlock Text="{TemplateBinding ProgressText}" Classes="muted" IsVisible="{TemplateBinding ShowsProgress}" />
+          </StackPanel>
+        </Border>
+      </ControlTemplate>
+    </Setter>
+  </ControlTheme>
+
+  <ControlTheme x:Key="{x:Type c:ChecklistItem}" TargetType="c:ChecklistItem">
+    <Setter Property="Foreground" Value="{DynamicResource AfTextMutedBrush}" />
+    <Setter Property="Template">
+      <ControlTemplate>
+        <DockPanel Margin="0,4">
+          <ContentPresenter DockPanel.Dock="Right" Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}" VerticalAlignment="Center" />
+          <TextBlock DockPanel.Dock="Left" Text="{TemplateBinding Glyph}" Foreground="{TemplateBinding Foreground}" FontWeight="Bold" Width="20"
+                     VerticalAlignment="Top" AutomationProperties.Name="{TemplateBinding StateLabel}" />
+          <StackPanel Spacing="2">
+            <TextBlock Text="{TemplateBinding Text}" Foreground="{DynamicResource AfTextBrush}" TextWrapping="Wrap" />
+            <TextBlock Text="{TemplateBinding Detail}" Classes="muted" TextWrapping="Wrap"
+                       IsVisible="{Binding Detail, RelativeSource={RelativeSource TemplatedParent}, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+          </StackPanel>
+        </DockPanel>
+      </ControlTemplate>
+    </Setter>
+    <Style Selector="^:passed">
+      <Setter Property="Foreground" Value="{DynamicResource AfSuccessBrush}" />
+    </Style>
+    <Style Selector="^:warning">
+      <Setter Property="Foreground" Value="{DynamicResource AfWarningBrush}" />
+    </Style>
+    <Style Selector="^:failed">
+      <Setter Property="Foreground" Value="{DynamicResource AfDangerBrush}" />
+    </Style>
+  </ControlTheme>
+</ResourceDictionary>

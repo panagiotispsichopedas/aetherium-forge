@@ -18,7 +18,7 @@ namespace AetheriumForge.App.Pages.Rules;
 /// The Rules page (IMPLEMENTATION_GUIDE §8, §14 "Rules"): edits groups, exclusions and the minimum source size, shows live counts and
 /// estimates (recomputed in the background 300 ms after the last edit) and applies the rules to the project's jobs.
 /// </summary>
-public sealed partial class RulesViewModel : ObservableObject, IDisposable
+public sealed partial class RulesViewModel : ObservableObject, IDisposable, IUnsavedChangesTracker
 {
     /// <summary>The debounce between the last edit and the background recount.</summary>
     public static readonly TimeSpan RecomputeDelay = TimeSpan.FromMilliseconds(300);
@@ -124,6 +124,7 @@ public sealed partial class RulesViewModel : ObservableObject, IDisposable
 
     /// <summary>Gets a value indicating whether the editor differs from the rules stored in the project.</summary>
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasUnsavedChanges))]
     public partial bool IsDirty { get; private set; }
 
     /// <summary>Gets a value indicating whether a project is open.</summary>
@@ -472,6 +473,16 @@ public sealed partial class RulesViewModel : ObservableObject, IDisposable
             StatusMessage = $"Could not write the file: {ex.Message}";
         }
     }
+
+    /// <inheritdoc />
+    /// <remarks>Raised together with <see cref="IsDirty"/>.</remarks>
+    public bool HasUnsavedChanges => IsDirty;
+
+    /// <inheritdoc />
+    public string UnsavedChangesDescription => "Rules: edits not applied yet";
+
+    /// <inheritdoc />
+    public void DiscardUnsavedChanges() => Revert();
 
     [RelayCommand]
     private void Revert()

@@ -1,16 +1,12 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:scan="using:AetheriumForge.App.Pages.Scan"
+             xmlns:c="using:AetheriumForge.App.Controls"
              x:Class="AetheriumForge.App.Pages.Scan.ScanView"
              x:DataType="scan:ScanViewModel">
   <UserControl.Styles>
-    <Style Selector="Border.card">
-      <Setter Property="Background" Value="{DynamicResource SystemControlBackgroundChromeMediumLowBrush}" />
-      <Setter Property="CornerRadius" Value="6" />
-      <Setter Property="Padding" Value="14" />
-    </Style>
     <Style Selector="TextBlock.cardTitle">
-      <Setter Property="FontSize" Value="15" />
+      <Setter Property="FontSize" Value="{DynamicResource AfFontSizeSubtitle}" />
       <Setter Property="FontWeight" Value="SemiBold" />
       <Setter Property="Margin" Value="0,0,0,8" />
     </Style>
@@ -19,45 +15,21 @@
       <Setter Property="Margin" Value="0,0,12,0" />
     </Style>
     <Style Selector="TextBlock.stat">
-      <Setter Property="FontSize" Value="26" />
+      <Setter Property="FontSize" Value="{DynamicResource AfFontSizeDisplay}" />
       <Setter Property="FontWeight" Value="SemiBold" />
     </Style>
   </UserControl.Styles>
 
   <ScrollViewer HorizontalScrollBarVisibility="Disabled">
     <StackPanel Spacing="12" Margin="0,0,12,12">
-      <DockPanel>
-        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-          <Button Content="Open existing project…" Command="{Binding OpenExistingCommand}" />
-        </StackPanel>
-        <StackPanel>
-          <TextBlock Text="Scan" FontSize="24" FontWeight="SemiBold" />
-          <TextBlock Text="Find the textures the game still loads from its original archives and queue them in a project." Opacity="0.7" TextWrapping="Wrap" />
-        </StackPanel>
-      </DockPanel>
+      <c:PageHeader Title="Project" Subtitle="Find the textures the game still loads from its original archives and queue them in a project.">
+        <Button Content="Open existing project…" Command="{Binding OpenExistingCommand}" />
+      </c:PageHeader>
 
-      <!-- InfoBar-style messages -->
-      <Border IsVisible="{Binding HasError}" Background="#33D13438" BorderBrush="#D13438" BorderThickness="1" CornerRadius="6" Padding="12,8">
-        <DockPanel>
-          <Button DockPanel.Dock="Right" Content="✕" Command="{Binding DismissErrorCommand}" Padding="8,2" VerticalAlignment="Top" />
-          <TextBlock Text="{Binding ErrorMessage}" TextWrapping="Wrap" VerticalAlignment="Center" />
-        </DockPanel>
-      </Border>
-      <Border IsVisible="{Binding HasWarning}" Background="#33F7A600" BorderBrush="#F7A600" BorderThickness="1" CornerRadius="6" Padding="12,8">
-        <DockPanel>
-          <Button DockPanel.Dock="Right" Content="✕" Command="{Binding DismissWarningCommand}" Padding="8,2" VerticalAlignment="Top" />
-          <TextBlock Text="{Binding WarningMessage}" TextWrapping="Wrap" VerticalAlignment="Center" />
-        </DockPanel>
-      </Border>
-      <Border IsVisible="{Binding IsRunActive}" Background="#330078D4" BorderBrush="#0078D4" BorderThickness="1" CornerRadius="6" Padding="12,8">
-        <TextBlock Text="A run is active. Scan, Rescan and Open project are unavailable until it stops." TextWrapping="Wrap" />
-      </Border>
-      <Border IsVisible="{Binding HasInfo}" Background="#330078D4" BorderBrush="#0078D4" BorderThickness="1" CornerRadius="6" Padding="12,8">
-        <DockPanel>
-          <Button DockPanel.Dock="Right" Content="✕" Command="{Binding DismissInfoCommand}" Padding="8,2" VerticalAlignment="Top" />
-          <TextBlock Text="{Binding InfoMessage}" TextWrapping="Wrap" VerticalAlignment="Center" />
-        </DockPanel>
-      </Border>
+      <!-- Messages (the forging lock banner is shown by the shell) -->
+      <c:StatusBanner Kind="Danger" IsVisible="{Binding HasError}" Message="{Binding ErrorMessage}" DismissCommand="{Binding DismissErrorCommand}" />
+      <c:StatusBanner Kind="Warning" IsVisible="{Binding HasWarning}" Message="{Binding WarningMessage}" DismissCommand="{Binding DismissWarningCommand}" />
+      <c:StatusBanner Kind="Info" IsVisible="{Binding HasInfo}" Message="{Binding InfoMessage}" DismissCommand="{Binding DismissInfoCommand}" />
 
       <Grid ColumnDefinitions="*,12,*">
         <!-- Game -->
@@ -68,7 +40,7 @@
               <TextBlock Classes="cardTitle" Text="Game" />
             </DockPanel>
             <TextBlock Text="Detecting installations…" IsVisible="{Binding IsDetecting}" Opacity="0.7" />
-            <TextBlock IsVisible="{Binding HasUnresolvedGame}" TextWrapping="Wrap" Foreground="#F7A600">
+            <TextBlock IsVisible="{Binding HasUnresolvedGame}" TextWrapping="Wrap" Classes="warning">
               <Run Text="The open project's game was not found:" />
               <Run Text="{Binding UnresolvedGameFolder}" />
             </TextBlock>
@@ -165,30 +137,10 @@
         </DockPanel>
 
         <UniformGrid Columns="4">
-          <Border Classes="card" Margin="0,0,6,0">
-            <StackPanel>
-              <TextBlock Classes="label" Text="Gaps" />
-              <TextBlock Classes="stat" Text="{Binding Summary.GapsText, FallbackValue=''}" />
-            </StackPanel>
-          </Border>
-          <Border Classes="card" Margin="6,0">
-            <StackPanel>
-              <TextBlock Classes="label" Text="Queued" />
-              <TextBlock Classes="stat" Text="{Binding Summary.QueuedText, FallbackValue=''}" />
-            </StackPanel>
-          </Border>
-          <Border Classes="card" Margin="6,0">
-            <StackPanel>
-              <TextBlock Classes="label" Text="Skipped" />
-              <TextBlock Classes="stat" Text="{Binding Summary.SkippedText, FallbackValue=''}" />
-            </StackPanel>
-          </Border>
-          <Border Classes="card" Margin="6,0,0,0">
-            <StackPanel>
-              <TextBlock Classes="label" Text="Estimated output" />
-              <TextBlock Classes="stat" Text="{Binding Summary.EstimatedOutputText, FallbackValue=''}" />
-            </StackPanel>
-          </Border>
+          <c:StatTile Margin="0,0,6,0" Label="Gaps" Value="{Binding Summary.GapsText, FallbackValue=''}" />
+          <c:StatTile Margin="6,0" Label="Queued" Value="{Binding Summary.QueuedText, FallbackValue=''}" />
+          <c:StatTile Margin="6,0" Label="Skipped" Value="{Binding Summary.SkippedText, FallbackValue=''}" />
+          <c:StatTile Margin="6,0,0,0" Label="Estimated output" Value="{Binding Summary.EstimatedOutputText, FallbackValue=''}" />
         </UniformGrid>
 
         <UniformGrid Columns="4">

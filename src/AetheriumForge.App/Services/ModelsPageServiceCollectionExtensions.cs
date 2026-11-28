@@ -19,7 +19,7 @@ public static class ModelsPageServiceCollectionExtensions
     /// Registers model downloads (<see cref="ModelDownloadsServiceCollectionExtensions.AddModelDownloads"/>), the DXGI
     /// <see cref="IGpuAdapterProvider"/>, <see cref="GpuProfiler"/> and <see cref="GpuProfileStore"/> (with <c>TryAdd</c>, because the Run
     /// page registers them too), the <see cref="ModelDownloadCoordinator"/>, the dialogs, the page settings
-    /// (<c>%LOCALAPPDATA%\AetheriumForge\models-page.json</c>), <see cref="ModelsViewModel"/> and the first-run prompt.
+    /// (<see cref="DatabaseModelsPageSettings"/>; needs an <see cref="IAppSettingsDatabase"/> registration), <see cref="ModelsViewModel"/> and the first-run prompt.
     /// </summary>
     /// <param name="services">The service collection.</param>
     /// <returns><paramref name="services"/>.</returns>
@@ -32,9 +32,9 @@ public static class ModelsPageServiceCollectionExtensions
         services.TryAddSingleton(sp => new GpuProfileStore(null, sp.GetService<ILogger<GpuProfileStore>>()));
         services.TryAddSingleton(sp => new ModelDownloadCoordinator(sp.GetRequiredService<ModelLibrary>, sp.GetService<ILogger<ModelDownloadCoordinator>>()));
         services.TryAddSingleton<IModelDialogs, AvaloniaModelDialogs>();
-        services.TryAddSingleton<IModelsPageSettings>(sp => new JsonModelsPageSettings(
-            Path.Combine(Shell.AppHost.AppDataFolder, "models-page.json"),
-            sp.GetService<ILogger<JsonModelsPageSettings>>()));
+        services.TryAddSingleton<IModelsPageSettings>(sp => new DatabaseModelsPageSettings(
+            sp.GetRequiredService<IAppSettingsDatabase>(),
+            sp.GetService<ILogger<DatabaseModelsPageSettings>>()));
         // One GPU work lock per app (TryAdd: the Run page may register it too). ForgeRunner keeps its own instance today; both use the
         // same named mutex, so a calibration and a run still exclude each other.
         services.TryAddSingleton(sp => new GpuWorkLock("Aetherium Forge desktop app", sp.GetService<ILogger<GpuWorkLock>>()));
