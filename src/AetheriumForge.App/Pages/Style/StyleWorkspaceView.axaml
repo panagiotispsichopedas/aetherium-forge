@@ -1,0 +1,364 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:style="using:AetheriumForge.App.Pages.Style"
+             xmlns:rules="using:AetheriumForge.App.Pages.Rules"
+             xmlns:compare="using:AetheriumForge.App.Pages.Compare"
+             xmlns:c="using:AetheriumForge.App.Controls"
+             x:Class="AetheriumForge.App.Pages.Style.StyleWorkspaceView"
+             x:DataType="style:StyleWorkspaceViewModel">
+  <UserControl.KeyBindings>
+    <KeyBinding Gesture="Ctrl+R" Command="{Binding Compare.RenderCommand}" />
+    <KeyBinding Gesture="Ctrl+Z" Command="{Binding Compare.UndoCommand}" />
+    <KeyBinding Gesture="Ctrl+S" Command="{Binding ApplyCommand}" />
+  </UserControl.KeyBindings>
+  <UserControl.Resources>
+    <compare:RgbaImageBitmapConverter x:Key="Bitmap" />
+    <!-- One Look slider row: label, inheritance, value, slider with a faint marker at the inherited value, and a reset button. -->
+    <DataTemplate x:Key="LookRow" x:DataType="compare:LookControlViewModel">
+      <Grid ColumnDefinitions="*,Auto,Auto" RowDefinitions="Auto,Auto" Margin="0,0,0,2"
+            ToolTip.Tip="{Binding Tooltip}" ToolTip.ShowOnDisabled="True">
+        <StackPanel Orientation="Horizontal" Spacing="6">
+          <TextBlock Classes="label" Text="{Binding Label}" />
+          <TextBlock Classes="caption" Text="{Binding InheritedFrom}" IsVisible="{Binding IsInherited}" FontStyle="Italic" VerticalAlignment="Center" />
+        </StackPanel>
+        <TextBlock Grid.Column="1" Classes="value" Text="{Binding ValueText}" />
+        <Panel Grid.Row="1" Grid.ColumnSpan="2">
+          <Slider Minimum="{Binding Minimum}" Maximum="{Binding Maximum}" Value="{Binding InheritedValue, Mode=OneWay}" IsVisible="{Binding IsSetHere}"
+                  IsHitTestVisible="False" Focusable="False" Opacity="0.3" ToolTip.Tip="{Binding InheritedText}" />
+          <Slider Minimum="{Binding Minimum}" Maximum="{Binding Maximum}" SmallChange="{Binding Step}" Value="{Binding Value}"
+                  IsEnabled="{Binding IsApplicable}" AutomationProperties.Name="{Binding Label}" DoubleTapped="OnSliderDoubleTapped" />
+        </Panel>
+        <Button Grid.Row="1" Grid.Column="2" Content="↺" Command="{Binding ResetCommand}" AutomationProperties.Name="{Binding ResetName}"
+                ToolTip.Tip="{Binding ResetName}" Padding="6,2" Margin="4,0,0,0" VerticalAlignment="Center" />
+      </Grid>
+    </DataTemplate>
+  </UserControl.Resources>
+  <UserControl.Styles>
+    <Style Selector="TextBlock.section">
+      <Setter Property="FontWeight" Value="SemiBold" />
+      <Setter Property="Margin" Value="0,12,0,4" />
+    </Style>
+    <Style Selector="TextBlock.value">
+      <Setter Property="Foreground" Value="{DynamicResource AfTextMutedBrush}" />
+      <Setter Property="HorizontalAlignment" Value="Right" />
+      <Setter Property="FontFeatures" Value="tnum" />
+    </Style>
+    <Style Selector="Slider">
+      <Setter Property="Margin" Value="0,-6,0,0" />
+    </Style>
+    <Style Selector="TextBlock.dragHandle">
+      <Setter Property="Cursor" Value="SizeNorthSouth" />
+      <Setter Property="Foreground" Value="{DynamicResource AfTextMutedBrush}" />
+      <Setter Property="Margin" Value="0,0,8,0" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+  </UserControl.Styles>
+
+  <DockPanel>
+    <!-- Header: title, rule file actions, banners -->
+    <StackPanel DockPanel.Dock="Top" Spacing="8" Margin="0,0,0,12">
+      <c:PageHeader Title="Style" Subtitle="Decide which textures each group takes, what it produces and how it looks. Groups are checked top-down; the first match wins.">
+        <StackPanel Orientation="Horizontal" Spacing="8">
+          <Button Content="Reset to defaults" Command="{Binding Rules.ResetToDefaultsCommand}" />
+          <Button Content="Import JSON…" Command="{Binding Rules.ImportCommand}" />
+          <Button Content="Export JSON…" Command="{Binding Rules.ExportCommand}" />
+        </StackPanel>
+      </c:PageHeader>
+      <c:StatusBanner Kind="Danger" Message="{Binding Rules.ValidationError}" IsVisible="{Binding Rules.ValidationError, Converter={x:Static ObjectConverters.IsNotNull}}" />
+      <c:StatusBanner Kind="Danger" Message="{Binding Compare.ErrorMessage}" IsVisible="{Binding Compare.HasError}" DismissCommand="{Binding Compare.DismissErrorCommand}" />
+      <c:StatusBanner Kind="Info" Message="{Binding Rules.StatusMessage}" IsVisible="{Binding Rules.StatusMessage, Converter={x:Static ObjectConverters.IsNotNull}}" />
+    </StackPanel>
+
+    <!-- One action bar: unsaved indicator, Revert, Apply (primary, bottom-right). The forging lock banner is shown by the shell. -->
+    <c:ActionBar DockPanel.Dock="Bottom" Margin="0,12,0,0">
+      <c:ActionBar.Leading>
+        <StackPanel Spacing="2">
+          <TextBlock Text="{Binding UnsavedText}" Classes="warning" IsVisible="{Binding HasUnsavedChanges}" />
+          <TextBlock Text="{Binding ApplyBlockedReason}" Classes="muted" TextWrapping="Wrap"
+                     IsVisible="{Binding ApplyBlockedReason, Converter={x:Static ObjectConverters.IsNotNull}}" />
+          <TextBlock Text="{Binding StatusMessage}" Classes="muted" TextWrapping="Wrap"
+                     IsVisible="{Binding StatusMessage, Converter={x:Static ObjectConverters.IsNotNull}}" />
+        </StackPanel>
+      </c:ActionBar.Leading>
+      <StackPanel Orientation="Horizontal" Spacing="8">
+        <Button Content="Revert" Command="{Binding RevertCommand}" ToolTip.Tip="Discard every unsaved group and look edit" />
+        <Button Content="Apply" Command="{Binding ApplyCommand}" Classes="accent"
+                ToolTip.Tip="Save the groups and looks to the project (Ctrl+S). You are asked before finished textures change." />
+      </StackPanel>
+    </c:ActionBar>
+
+    <Grid ColumnDefinitions="250,16,*,16,330">
+      <!-- Left: groups (drag the handle to reorder) and the live estimate -->
+      <DockPanel Grid.Column="0">
+        <TextBlock DockPanel.Dock="Top" Text="Groups (first match wins)" Classes="subtitle" Margin="0,0,0,6" />
+        <Border DockPanel.Dock="Bottom" Classes="card" Margin="0,8,0,0" Padding="12">
+          <StackPanel Spacing="2">
+            <TextBlock Text="LIVE ESTIMATE" Classes="caption" />
+            <TextBlock Text="{Binding Rules.UpscaledText}" TextWrapping="Wrap" />
+            <TextBlock Text="{Binding Rules.SkippedText}" Classes="muted" TextWrapping="Wrap" />
+            <TextBlock Text="{Binding Rules.SizeText}" Classes="muted" TextWrapping="Wrap" />
+            <TextBlock Text="{Binding Rules.TimeText}" Classes="muted" TextWrapping="Wrap" />
+          </StackPanel>
+        </Border>
+        <WrapPanel DockPanel.Dock="Bottom" Margin="0,6,0,0">
+          <Button Content="Add" Command="{Binding Rules.AddGroupCommand}" Margin="0,0,4,4" />
+          <Button Content="Duplicate" Command="{Binding Rules.DuplicateGroupCommand}" Margin="0,0,4,4" />
+          <Button Content="Delete" Command="{Binding Rules.DeleteGroupCommand}" Classes="danger" Margin="0,0,4,4" />
+          <Button Content="▲" Command="{Binding Rules.MoveUpCommand}" Margin="0,0,4,4" ToolTip.Tip="Move up" AutomationProperties.Name="Move group up" />
+          <Button Content="▼" Command="{Binding Rules.MoveDownCommand}" Margin="0,0,4,4" ToolTip.Tip="Move down" AutomationProperties.Name="Move group down" />
+        </WrapPanel>
+        <ListBox x:Name="GroupsList" ItemsSource="{Binding Rules.Groups}" SelectedItem="{Binding Rules.SelectedGroup}"
+                 AutomationProperties.Name="Groups">
+          <ListBox.ItemTemplate>
+            <DataTemplate x:DataType="rules:RuleGroupViewModel">
+              <DockPanel>
+                <TextBlock DockPanel.Dock="Left" Classes="dragHandle" Text="⠿" ToolTip.Tip="Drag to reorder" PointerPressed="OnDragHandlePressed"
+                           AutomationProperties.Name="Drag to reorder (or use the move up and down buttons)" />
+                <TextBlock DockPanel.Dock="Right" Text="{Binding CountText}" Classes="muted" Margin="8,0,0,0" VerticalAlignment="Center" />
+                <TextBlock DockPanel.Dock="Left" Text="⚠ " Classes="danger" IsVisible="{Binding HasError}" ToolTip.Tip="{Binding Error}" VerticalAlignment="Center"
+                           AutomationProperties.Name="Has a problem" />
+                <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+              </DockPanel>
+            </DataTemplate>
+          </ListBox.ItemTemplate>
+        </ListBox>
+      </DockPanel>
+
+      <!-- Centre: before/after preview and the sample strip -->
+      <DockPanel Grid.Column="2">
+        <Grid DockPanel.Dock="Top" ColumnDefinitions="Auto,Auto,Auto,Auto,Auto,*,Auto" Margin="0,0,0,6">
+          <ComboBox ItemsSource="{Binding Compare.ChannelModes}" SelectedItem="{Binding Compare.Channel}" MinWidth="96" ToolTip.Tip="Channel view"
+                    AutomationProperties.Name="Channel view" />
+          <Button Grid.Column="1" Content="−" Command="{Binding Compare.ZoomOutCommand}" AutomationProperties.Name="Zoom out" Margin="8,0,0,0" ToolTip.Tip="Zoom out (mouse wheel)" />
+          <Button Grid.Column="2" Content="+" Command="{Binding Compare.ZoomInCommand}" AutomationProperties.Name="Zoom in" Margin="4,0,0,0" ToolTip.Tip="Zoom in (mouse wheel)" />
+          <Button Grid.Column="3" Content="Fit" Command="{Binding Compare.FitToViewCommand}" AutomationProperties.Name="Fit to view" Margin="4,0,0,0" />
+          <TextBlock Grid.Column="4" Text="{Binding Compare.ZoomText}" Classes="muted" VerticalAlignment="Center" Margin="8,0" MinWidth="72" />
+          <Slider Grid.Column="5" Minimum="0" Maximum="1" Value="{Binding Compare.Split}" Margin="8,0" VerticalAlignment="Center"
+                  AutomationProperties.Name="Split" ToolTip.Tip="Split between before (left) and after (right); you can also drag the line" />
+          <StackPanel Grid.Column="6" Orientation="Horizontal" Spacing="4">
+            <Border IsVisible="{Binding Compare.IsRenderPending}" Background="{DynamicResource AfWarningSubtleBrush}" CornerRadius="{DynamicResource AfCornerRadiusSmall}" Padding="6,2" VerticalAlignment="Center">
+              <TextBlock Text="⚠ Preview out of date" Classes="caption" />
+            </Border>
+            <Button Content="Render" Command="{Binding Compare.RenderCommand}" IsVisible="{Binding Compare.IsRenderPending}" Classes="accent"
+                    AutomationProperties.Name="Render" ToolTip.Tip="Apply the slider values to the preview (Ctrl+R). Moving a slider never renders by itself." />
+            <Button Content="Undo" Command="{Binding Compare.UndoCommand}" AutomationProperties.Name="Undo render"
+                    ToolTip.Tip="Back to the slider values and render before the last Render (Ctrl+Z)" />
+          </StackPanel>
+        </Grid>
+
+        <!-- Sample strip and how to fill it -->
+        <StackPanel DockPanel.Dock="Bottom" Spacing="6" Margin="0,8,0,0">
+          <Grid ColumnDefinitions="Auto,Auto,16,Auto,Auto,*,Auto,Auto">
+            <Button Content="Preview random" Command="{Binding Compare.PreviewRandomCommand}" ToolTip.Tip="Picks random textures of the selected group for the strip." />
+            <ComboBox Grid.Column="1" ItemsSource="{Binding Compare.SampleCountOptions}" SelectedItem="{Binding Compare.SampleCount}" Margin="6,0,0,0" MinWidth="64"
+                      ToolTip.Tip="How many samples" AutomationProperties.Name="Sample count" />
+            <TextBlock Grid.Column="3" Text="Model" VerticalAlignment="Center" Margin="0,0,6,0" />
+            <ComboBox Grid.Column="4" ItemsSource="{Binding Compare.Models}" SelectedItem="{Binding Compare.SelectedModel}" MinWidth="180" PlaceholderText="No model installed"
+                      ToolTip.Tip="Preview another installed model on the same samples" AutomationProperties.Name="Preview model" />
+            <Button Grid.Column="6" Content="Use for group" Command="{Binding UsePreviewModelCommand}" IsEnabled="{Binding CanUsePreviewModel}" Margin="6,0,0,0"
+                    ToolTip.Tip="Make the previewed model the group's model (Output tab); saved with Apply" />
+            <StackPanel Grid.Column="7" Orientation="Horizontal" Spacing="6" Margin="12,0,0,0">
+              <TextBox Text="{Binding Compare.SearchText}" PlaceholderText="Find a finished texture" Width="200" AutomationProperties.Name="Find a finished texture" />
+              <Button Content="Find" Command="{Binding Compare.SearchCommand}" />
+              <ComboBox ItemsSource="{Binding Compare.SearchResults}" SelectedItem="{Binding Compare.SelectedSearchResult}" MinWidth="160" MaxWidth="260"
+                        PlaceholderText="Results" AutomationProperties.Name="Search results">
+                <ComboBox.ItemTemplate>
+                  <DataTemplate x:DataType="compare:CompareSampleViewModel">
+                    <TextBlock Text="{Binding Name}" ToolTip.Tip="{Binding FullPath}" TextTrimming="CharacterEllipsis" />
+                  </DataTemplate>
+                </ComboBox.ItemTemplate>
+              </ComboBox>
+            </StackPanel>
+          </Grid>
+          <ListBox ItemsSource="{Binding Compare.Samples}" SelectedItem="{Binding Compare.SelectedStripSample}" MinHeight="124"
+                   ScrollViewer.HorizontalScrollBarVisibility="Auto" ScrollViewer.VerticalScrollBarVisibility="Disabled" AutomationProperties.Name="Samples">
+            <ListBox.ItemsPanel>
+              <ItemsPanelTemplate>
+                <StackPanel Orientation="Horizontal" Spacing="4" />
+              </ItemsPanelTemplate>
+            </ListBox.ItemsPanel>
+            <ListBox.ItemTemplate>
+              <DataTemplate x:DataType="compare:CompareSampleViewModel">
+                <StackPanel Width="104" Spacing="2" ToolTip.Tip="{Binding FullPath}">
+                  <Border Width="96" Height="96" Background="{DynamicResource AfViewportBrush}" CornerRadius="{DynamicResource AfCornerRadiusSmall}">
+                    <Panel>
+                      <Image Source="{Binding Thumbnail, Converter={StaticResource Bitmap}}" Stretch="Uniform" />
+                      <TextBlock Text="●" Classes="success" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="4,0"
+                                 IsVisible="{Binding IsCached}" ToolTip.Tip="Upscale cached: instant preview" AutomationProperties.Name="Cached" />
+                    </Panel>
+                  </Border>
+                  <TextBlock Text="{Binding Name}" Classes="caption" TextTrimming="CharacterEllipsis" />
+                </StackPanel>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+        </StackPanel>
+
+        <TextBlock DockPanel.Dock="Bottom" Text="{Binding Compare.Status}" Classes="muted" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Compare.Status}" Margin="0,6,0,0" />
+        <ProgressBar DockPanel.Dock="Bottom" Minimum="0" Maximum="1" Value="{Binding Compare.LoadProgress}" IsVisible="{Binding Compare.IsLoading}" Height="4" Margin="0,4,0,0" />
+        <c:StatusBanner DockPanel.Dock="Top" Kind="Info" Message="{Binding PreviewNote}" IsVisible="{Binding PreviewNote, Converter={x:Static ObjectConverters.IsNotNull}}" Margin="0,0,0,6" />
+
+        <Border x:Name="Viewport" ClipToBounds="True" CornerRadius="{DynamicResource AfCornerRadius}" Background="{DynamicResource AfViewportBrush}" Cursor="SizeAll">
+          <Panel>
+            <Panel x:Name="Stage" Width="{Binding Compare.DisplayWidth}" Height="{Binding Compare.DisplayHeight}" HorizontalAlignment="Center" VerticalAlignment="Center">
+              <Panel.RenderTransform>
+                <TranslateTransform X="{Binding Compare.PanX}" Y="{Binding Compare.PanY}" />
+              </Panel.RenderTransform>
+              <Image Source="{Binding Compare.AfterImage, Converter={StaticResource Bitmap}}" Stretch="Fill" RenderOptions.BitmapInterpolationMode="None" />
+              <Border Width="{Binding Compare.SplitOffset}" HorizontalAlignment="Left" ClipToBounds="True">
+                <Image Source="{Binding Compare.BeforeImage, Converter={StaticResource Bitmap}}" Stretch="Fill" HorizontalAlignment="Left"
+                       Width="{Binding Compare.DisplayWidth}" Height="{Binding Compare.DisplayHeight}" RenderOptions.BitmapInterpolationMode="None" />
+              </Border>
+              <Canvas>
+                <Rectangle Canvas.Left="{Binding Compare.SplitOffset}" Width="2" Height="{Binding Compare.DisplayHeight}" Fill="{DynamicResource AfSplitLineBrush}" Cursor="SizeWestEast" Margin="-1,0,0,0" />
+              </Canvas>
+            </Panel>
+            <TextBlock Text="Before" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="10,8" Foreground="{DynamicResource AfSplitLineBrush}" Opacity="0.75" />
+            <TextBlock Text="After" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="10,8" Foreground="{DynamicResource AfSplitLineBrush}" Opacity="0.75" />
+          </Panel>
+        </Border>
+      </DockPanel>
+
+      <!-- Right: Matching / Output / Look -->
+      <TabControl Grid.Column="4" SelectedIndex="{Binding SelectedTabIndex}" Padding="0,8,0,0">
+        <TabItem Header="Matching">
+          <ScrollViewer>
+            <StackPanel Spacing="10">
+              <TextBlock Text="Select a group to edit it." Classes="muted" IsVisible="{Binding Rules.SelectedGroup, Converter={x:Static ObjectConverters.IsNull}}" />
+              <ContentControl Content="{Binding Rules.SelectedGroup}">
+                <ContentControl.ContentTemplate>
+                  <DataTemplate x:DataType="rules:RuleGroupViewModel">
+                    <StackPanel Spacing="10">
+                      <TextBlock Text="{Binding Error}" Classes="danger" TextWrapping="Wrap" IsVisible="{Binding HasError}" />
+                      <StackPanel Spacing="4">
+                        <TextBlock Text="Name" />
+                        <TextBox Text="{Binding Name}" AutomationProperties.Name="Group name" />
+                      </StackPanel>
+                      <StackPanel Spacing="4">
+                        <TextBlock Text="Match patterns (one per line; * any characters, ? one character)" TextWrapping="Wrap" />
+                        <TextBox Text="{Binding PatternsText}" AcceptsReturn="True" MinHeight="72" FontFamily="Consolas,monospace" AutomationProperties.Name="Match patterns" />
+                      </StackPanel>
+                      <Grid ColumnDefinitions="*,12,*">
+                        <StackPanel Grid.Column="0" Spacing="4">
+                          <TextBlock Text="Source size from (px)" />
+                          <TextBox Text="{Binding MinSourceMaxText}" PlaceholderText="any" AutomationProperties.Name="Source size from" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="2" Spacing="4">
+                          <TextBlock Text="Source size up to (px)" />
+                          <TextBox Text="{Binding MaxSourceMaxText}" PlaceholderText="any" AutomationProperties.Name="Source size up to" />
+                        </StackPanel>
+                      </Grid>
+                      <StackPanel Spacing="4">
+                        <TextBlock Text="Kinds (none checked = every kind)" />
+                        <ItemsControl ItemsSource="{Binding Kinds}">
+                          <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                              <WrapPanel />
+                            </ItemsPanelTemplate>
+                          </ItemsControl.ItemsPanel>
+                          <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="rules:KindOption">
+                              <CheckBox Content="{Binding Kind}" IsChecked="{Binding IsSelected}" Margin="0,0,12,0" />
+                            </DataTemplate>
+                          </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                      </StackPanel>
+                    </StackPanel>
+                  </DataTemplate>
+                </ContentControl.ContentTemplate>
+              </ContentControl>
+              <Expander Header="All groups: minimum size and excluded folders" HorizontalAlignment="Stretch">
+                <StackPanel Spacing="10">
+                  <StackPanel Spacing="4">
+                    <TextBlock Text="Minimum source size (px); smaller textures are skipped" TextWrapping="Wrap" />
+                    <TextBox Text="{Binding Rules.MinSourceText}" AutomationProperties.Name="Minimum source size" />
+                  </StackPanel>
+                  <StackPanel Spacing="4">
+                    <TextBlock Text="Excluded folders (one per line)" />
+                    <TextBox Text="{Binding Rules.ExclusionsText}" AcceptsReturn="True" MinHeight="160" FontFamily="Consolas,monospace" AutomationProperties.Name="Excluded folders" />
+                  </StackPanel>
+                </StackPanel>
+              </Expander>
+            </StackPanel>
+          </ScrollViewer>
+        </TabItem>
+
+        <TabItem Header="Output">
+          <ScrollViewer>
+            <StackPanel Spacing="10">
+              <TextBlock Text="Select a group to edit it." Classes="muted" IsVisible="{Binding Rules.SelectedGroup, Converter={x:Static ObjectConverters.IsNull}}" />
+              <ContentControl Content="{Binding Rules.SelectedGroup}">
+                <ContentControl.ContentTemplate>
+                  <DataTemplate x:DataType="rules:RuleGroupViewModel">
+                    <StackPanel Spacing="10">
+                      <TextBlock Text="{Binding Error}" Classes="danger" TextWrapping="Wrap" IsVisible="{Binding HasError}" />
+                      <StackPanel Spacing="4">
+                        <TextBlock Text="Model" />
+                        <ComboBox ItemsSource="{Binding $parent[UserControl].((style:StyleWorkspaceViewModel)DataContext).Rules.AvailableModels}"
+                                  SelectedItem="{Binding PickedModel}" PlaceholderText="Pick an installed model…" HorizontalAlignment="Stretch"
+                                  AutomationProperties.Name="Installed models" />
+                        <TextBox Text="{Binding Model}" PlaceholderText="model name" AutomationProperties.Name="Model" />
+                      </StackPanel>
+                      <Grid ColumnDefinitions="*,12,*">
+                        <StackPanel Grid.Column="0" Spacing="4">
+                          <TextBlock Text="Largest size (px)" />
+                          <TextBox Text="{Binding CapText}" AutomationProperties.Name="Largest size" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="2" Spacing="4">
+                          <TextBlock Text="Scale up to ×" />
+                          <TextBox Text="{Binding MaxFactorText}" AutomationProperties.Name="Scale up to" />
+                        </StackPanel>
+                      </Grid>
+                      <TextBlock Classes="muted" TextWrapping="Wrap"
+                                 Text="Output size = the smaller of the largest size and the source size × the scale; the aspect ratio is kept. Relief (normal strength) is on the Look tab." />
+                    </StackPanel>
+                  </DataTemplate>
+                </ContentControl.ContentTemplate>
+              </ContentControl>
+            </StackPanel>
+          </ScrollViewer>
+        </TabItem>
+
+        <TabItem Header="Look">
+          <ScrollViewer>
+            <StackPanel Spacing="2" DataContext="{Binding Compare.Look}" x:DataType="compare:LookPanelViewModel">
+              <TextBlock Classes="section" Text="Scope" Margin="0,0,0,4" />
+              <ComboBox ItemsSource="{Binding Scopes}" SelectedItem="{Binding Scope}" HorizontalAlignment="Stretch" AutomationProperties.Name="Look scope"
+                        ToolTip.Tip="All: every group. Group: the selected group. Texture: only the texture in the preview. Each level stores only the controls it sets." />
+
+              <TextBlock Classes="section" Text="Presets" />
+              <ItemsControl ItemsSource="{Binding $parent[UserControl].((style:StyleWorkspaceViewModel)DataContext).Compare.Presets}">
+                <ItemsControl.ItemsPanel>
+                  <ItemsPanelTemplate>
+                    <WrapPanel />
+                  </ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="compare:LookPreset">
+                    <Button Content="{Binding Name}" ToolTip.Tip="{Binding Description}" Margin="0,0,4,4"
+                            Command="{Binding $parent[UserControl].((style:StyleWorkspaceViewModel)DataContext).Compare.ApplyPresetCommand}" CommandParameter="{Binding}" />
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+              <TextBlock Text="Moving a slider does not render: press Render (Ctrl+R). ↺ resets a control to its inherited value." Classes="caption" TextWrapping="Wrap" />
+
+              <TextBlock Classes="section" Text="Detail" />
+              <ItemsControl ItemsSource="{Binding DetailControls}" ItemTemplate="{StaticResource LookRow}" />
+              <!-- Denoise stays hidden until a denoise model exists: it has no look value to bind yet. -->
+              <StackPanel IsVisible="{Binding IsDenoiseEnabled}" ToolTip.Tip="{Binding DenoiseTooltip}">
+                <TextBlock Text="Denoise" />
+                <Slider Minimum="0" Maximum="1" Value="0" IsEnabled="False" AutomationProperties.Name="Denoise" />
+              </StackPanel>
+
+              <TextBlock Classes="section" Text="Colour" />
+              <ItemsControl ItemsSource="{Binding ColourControls}" ItemTemplate="{StaticResource LookRow}" />
+
+              <TextBlock Classes="section" Text="Surface" />
+              <ItemsControl ItemsSource="{Binding SurfaceControls}" ItemTemplate="{StaticResource LookRow}" />
+            </StackPanel>
+          </ScrollViewer>
+        </TabItem>
+      </TabControl>
+    </Grid>
+  </DockPanel>
+</UserControl>

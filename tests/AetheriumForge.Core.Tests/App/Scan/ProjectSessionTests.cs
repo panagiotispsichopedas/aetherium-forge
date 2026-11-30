@@ -271,6 +271,31 @@ public sealed class ProjectSessionTests : IDisposable
     }
 
     [Fact]
+    public async Task ReopenLastAsync_RecentListLost_OpensLastProject()
+    {
+        await ScanIntoAsync(ProjectFolder("a"));
+        _session.Dispose(); // release the project lock before another session opens it
+        using var session = new ProjectSession(new FixedSettings([], ProjectFolder("a")), TimeProvider.System, postToUi: action => action());
+
+        var opened = await session.ReopenLastAsync(Ct);
+
+        Assert.Equal((true, ProjectFolder("a")), (opened, session.Current?.Root));
+    }
+
+    [Fact]
+    public async Task ReopenLastAsync_LastProjectDiffersFromRecentHead_OpensLastProject()
+    {
+        await ScanIntoAsync(ProjectFolder("a"));
+        await ScanIntoAsync(ProjectFolder("b"));
+        _session.Dispose();
+        using var session = new ProjectSession(new FixedSettings([ProjectFolder("b"), ProjectFolder("a")], ProjectFolder("a")), TimeProvider.System, postToUi: action => action());
+
+        var opened = await session.ReopenLastAsync(Ct);
+
+        Assert.Equal((true, ProjectFolder("a")), (opened, session.Current?.Root));
+    }
+
+    [Fact]
     public async Task Dispose_ThenOpen_ThrowsObjectDisposed()
     {
         await ScanIntoAsync(ProjectFolder());
@@ -299,11 +324,11 @@ public sealed class ProjectSessionTests : IDisposable
         public Task SaveAsync(AppSettings settings, CancellationToken cancellationToken = default) => Task.FromException(new IOException("disk full"));
     }
 
-    private sealed class FixedSettings(IReadOnlyList<string> recent) : IAppSettingsStore
+    private sealed class FixedSettings(IReadOnlyList<string> recent, string? last = null) : IAppSettingsStore
     {
         public string FilePath => @"X:\settings.json";
 
-        public Task<AppSettings> LoadAsync(CancellationToken cancellationToken = default) => Task.FromResult(new AppSettings { RecentProjects = recent });
+        public Task<AppSettings> LoadAsync(CancellationToken cancellationToken = default) => Task.FromResult(new AppSettings { RecentProjects = recent, LastProject = last });
 
         public Task SaveAsync(AppSettings settings, CancellationToken cancellationToken = default) => Task.CompletedTask;
     }

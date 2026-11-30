@@ -106,6 +106,12 @@ public enum AppPage
 
     /// <summary>Archive plan and mod package (M6; a placeholder until then).</summary>
     Package,
+
+    /// <summary>The Style workspace (M5b phase B): groups, before/after preview and the Matching / Output / Look panel; hosts Rules and Compare.</summary>
+    Style,
+
+    /// <summary>The Forge workspace (M5b phase B): pre-flight checklist, progress, stage lanes and the job tabs; hosts Run and Queue.</summary>
+    Forge,
 }
 
 /// <summary>

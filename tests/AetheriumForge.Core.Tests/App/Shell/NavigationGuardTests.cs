@@ -6,8 +6,8 @@ namespace AetheriumForge.Core.Tests.App.Shell;
 
 public sealed partial class NavigationGuardTests
 {
-    private readonly FakeTracker _rules = new("Rules edits");
-    private readonly FakeTracker _compare = new("Compare edits");
+    // Since phase B a step has one page: the Style workspace tracks every Style edit.
+    private readonly FakeTracker _rules = new("Style edits");
     private readonly FakePrompt _prompt = new();
 
     [Fact]
@@ -35,11 +35,11 @@ public sealed partial class NavigationGuardTests
     public async Task NavigateToAsync_LeavingDirtyStep_Asks()
     {
         var navigation = await CreateOnStyleAsync();
-        _compare.HasUnsavedChanges = true;
+        _rules.HasUnsavedChanges = true;
 
         await navigation.NavigateToAsync(AppPage.Scan);
 
-        Assert.Equal(["Compare edits"], _prompt.LastDescriptions);
+        Assert.Equal(["Style edits"], _prompt.LastDescriptions);
     }
 
     [Fact]
@@ -59,12 +59,11 @@ public sealed partial class NavigationGuardTests
     {
         var navigation = await CreateOnStyleAsync();
         _rules.HasUnsavedChanges = true;
-        _compare.HasUnsavedChanges = true;
         _prompt.Answer = LeaveChoice.DiscardAndLeave;
 
         await navigation.NavigateToAsync(AppPage.Run);
 
-        Assert.Equal((AppPage.Run, 1, 1), (navigation.Current, _rules.Discarded, _compare.Discarded));
+        Assert.Equal((AppPage.Run, 1, false), (navigation.Current, _rules.Discarded, _rules.HasUnsavedChanges));
     }
 
     [Fact]
@@ -126,8 +125,7 @@ public sealed partial class NavigationGuardTests
 
     private FakeTracker? Resolve(AppPage page) => page switch
     {
-        AppPage.Rules => _rules,
-        AppPage.Compare => _compare,
+        AppPage.Style => _rules,
         _ => null,
     };
 

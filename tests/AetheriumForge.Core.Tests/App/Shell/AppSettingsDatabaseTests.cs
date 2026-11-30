@@ -190,6 +190,39 @@ public sealed class AppSettingsDatabaseTests : IDisposable
     }
 
     [Fact]
+    public async Task DatabaseAppSettingsStore_Load_DamagedRecentList_LogsWarning()
+    {
+        var database = Open();
+        await database.SetAsync(new Dictionary<string, string?> { [AppSettingKeys.RecentProjects] = "{oops" }, Ct);
+        var logger = new AetheriumForge.Core.Tests.Imaging.ListLogger<DatabaseAppSettingsStore>();
+
+        await new DatabaseAppSettingsStore(database, logger).LoadAsync(Ct);
+
+        Assert.Contains(logger.Entries, entry => entry.Level == Microsoft.Extensions.Logging.LogLevel.Warning && entry.Message.Contains("damaged", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task DatabaseAppSettingsStore_Load_DamagedRecentList_KeepsLastProject()
+    {
+        var database = Open();
+        await database.SetAsync(new Dictionary<string, string?> { [AppSettingKeys.RecentProjects] = "{oops", [AppSettingKeys.LastProject] = "D:\\Last" }, Ct);
+
+        var settings = await new DatabaseAppSettingsStore(database).LoadAsync(Ct);
+
+        Assert.Equal((0, "D:\\Last"), (settings.RecentProjects.Count, settings.LastProject));
+    }
+
+    [Fact]
+    public async Task DatabaseAppSettingsStore_Save_ExplicitLastProject_WinsOverRecentHead()
+    {
+        var database = Open();
+
+        await new DatabaseAppSettingsStore(database).SaveAsync(new AppSettings { RecentProjects = ["D:\\X"], LastProject = "D:\\Y" }, Ct);
+
+        Assert.Equal("D:\\Y", await database.GetAsync(AppSettingKeys.LastProject, Ct));
+    }
+
+    [Fact]
     public async Task DatabaseModelsPageSettings_SetThenRead_RoundTrips()
     {
         var settings = new DatabaseModelsPageSettings(Open());

@@ -13,6 +13,12 @@ public sealed record AppSettings
 {
     /// <summary>Gets the recently opened project folders, most recent first.</summary>
     public IReadOnlyList<string> RecentProjects { get; init; } = [];
+
+    /// <summary>
+    /// Gets the project that was open last (reopened at start), or <see langword="null"/>. Kept apart from the recent list so a damaged list
+    /// does not lose it.
+    /// </summary>
+    public string? LastProject { get; init; }
 }
 
 /// <summary>
@@ -233,6 +239,7 @@ public sealed partial class AppSettingsStore : IAppSettingsStore
     private static AppSettings Normalise(AppSettings? settings) => new()
     {
         RecentProjects = [.. (settings?.RecentProjects ?? []).Where(IsValidFolder).Distinct(StringComparer.OrdinalIgnoreCase).Take(MaxRecentProjects)],
+        LastProject = settings?.LastProject is { } last && IsValidFolder(last) ? last : null,
     };
 
     [LoggerMessage(EventId = 1, Level = LogLevel.Warning, Message = "The app settings file {Path} is corrupt; using the defaults")]

@@ -1,0 +1,203 @@
+using AetheriumForge.App.Controls;
+using AetheriumForge.App.Pages.Forge;
+using AetheriumForge.App.Services;
+using AetheriumForge.Core.Jobs;
+using AetheriumForge.Core.Rules;
+using AetheriumForge.Core.Tests.App.Run;
+
+namespace AetheriumForge.Core.Tests.App.Forge;
+
+public sealed class PreflightViewModelTests : IAsyncLifetime
+{
+    private readonly string _folder = Path.Combine(Path.GetTempPath(), "aetherium-forge-tests", Guid.NewGuid().ToString("N"));
+    private readonly FakePreflightProbe _probe = new();
+    private readonly FakeNavigation _navigation = new(AppPage.Forge);
+    private readonly FakeProjectSession _session = new();
+    private JobStore _store = null!;
+    private string? _modelOverride;
+
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    public async ValueTask InitializeAsync()
+    {
+        Directory.CreateDirectory(_folder);
+        _store = await JobStore.OpenAsync(Path.Combine(_folder, "forge.db"), Ct);
+        await _store.UpsertJobsAsync([RunTestData.Job(@"textures\a.dds", "realesrgan-x4plus"), RunTestData.Job(@"textures\b.dds", "realesrgan-x4plus")], Ct);
+        _session.Current = new ProjectInfo(_folder, @"C:\Game", @"C:\Game\Data", Path.Combine(_folder, "output"), Path.Combine(_folder, "work"), ForgeRules.Default);
+        _session.Store = _store;
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await _store.DisposeAsync();
+        Directory.Delete(_folder, recursive: true);
+    }
+
+    [Fact]
+    public async Task RecheckAsync_EverythingPresent_RequiredPassed()
+    {
+        var preflight = Create();
+
+        await preflight.RecheckAsync();
+
+        Assert.Equal((true, null), (preflight.RequiredPassed, preflight.BlockedReason));
+    }
+
+    [Fact]
+    public async Task RecheckAsync_EverythingPresent_EveryCheckPassed()
+    {
+        var preflight = Create();
+
+        await preflight.RecheckAsync();
+
+        Assert.All(preflight.Checks, check => Assert.Equal(ChecklistState.Passed, check.State));
+    }
+
+    [Fact]
+    public async Task RecheckAsync_NoProject_ProjectFailsWithGoToProjectFix()
+    {
+        _session.Current = null;
+        _session.Store = null;
+        var preflight = Create();
+
+        await preflight.RecheckAsync();
+
+        var project = preflight[PreflightCheckKind.Project];
+        Assert.Equal((ChecklistState.Failed, PreflightFix.OpenProject, false), (project.State, project.Fix, preflight.RequiredPassed));
+    }
+
+    [Fact]
+    public async Task RecheckAsync_NothingQueued_ProjectFails()
+    {
+        await _store.SetStateAsync([1, 2], JobState.Done, null, Ct);
+        var preflight = Create();
+
+        await preflight.RecheckAsync();
+
+        Assert.Equal(ChecklistState.Failed, preflight[PreflightCheckKind.Project].State);
+    }
+
+    [Fact]
+    public async Task RecheckAsync_ModelMissing_ModelsFailWithOpenModelsFix()
+    {
+        _probe.Models.Clear();
+        var preflight = Create();
+
+        await preflight.RecheckAsync();
+
+        var models = preflight[PreflightCheckKind.Models];
+        Assert.Equal((ChecklistState.Failed, PreflightFix.OpenModels, "Not installed: realesrgan-x4plus"), (models.State, models.Fix, models.Detail));
+    }
+
+    [Fact]
+    public async Task RecheckAsync_ModelOverrideNotInstalled_ModelsFail()
+    {
+        _modelOverride = "realesr-general-x4v3";
+        var preflight = Create();
+
+        await preflight.RecheckAsync();
+
+        Assert.Equal(ChecklistState.Failed, preflight[PreflightCheckKind.Models].State);
+    }
+
+    [Fact]
+    public async Task RecheckAsync_NotCalibrated_WarningDoesNotBlockStart()
+    {
+        _probe.Calibrated.Clear();
+        var preflight = Create();
+
+        await preflight.RecheckAsync();
+
+        Assert.Equal((ChecklistState.Warning, true), (preflight[PreflightCheckKind.Gpu].State, preflight.RequiredPassed));
+    }
+
+    [Fact]
+    public async Task RecheckAsync_TexconvMissing_BlocksStartWithItsProblem()
+    {
+        _probe.TexconvProblem = "texconv.exe was not found.";
+        var preflight = Create();
+
+        await preflight.RecheckAsync();
+
+        Assert.Equal((false, "texconv found: texconv.exe was not found."), (preflight.RequiredPassed, preflight.BlockedReason));
+    }
+
+    [Fact]
+    public async Task RecheckAsync_NotEnoughDisk_DiskFailsWithOpenStyleFix()
+    {
+        _probe.FreeBytes = 1024;
+        var preflight = Create();
+
+        await preflight.RecheckAsync();
+
+        var disk = preflight[PreflightCheckKind.Disk];
+        Assert.Equal((ChecklistState.Failed, PreflightFix.OpenStyle, false), (disk.State, disk.Fix, preflight.RequiredPassed));
+    }
+
+    [Fact]
+    public async Task RecheckAsync_FreeSpaceUnknown_WarningDoesNotBlockStart()
+    {
+        _probe.FreeBytes = null;
+        var preflight = Create();
+
+        await preflight.RecheckAsync();
+
+        Assert.Equal((ChecklistState.Warning, true), (preflight[PreflightCheckKind.Disk].State, preflight.RequiredPassed));
+    }
+
+    [Fact]
+    public async Task RecheckAsync_ChecksTheOutputDrive()
+    {
+        var preflight = Create();
+
+        await preflight.RecheckAsync();
+
+        Assert.Equal(_session.Current!.OutputRoot, _probe.LastFreeSpaceFolder);
+    }
+
+    [Fact]
+    public async Task RecheckAsync_ProbeThrows_FailsClosedAfterAnEarlierPass()
+    {
+        var preflight = Create();
+        await preflight.RecheckAsync();
+        _probe.Throw = new System.ComponentModel.Win32Exception(5, "DXGI gone");
+
+        await preflight.RecheckAsync();
+
+        Assert.Equal((false, ChecklistState.Failed), (preflight.RequiredPassed, preflight[PreflightCheckKind.Project].State));
+    }
+
+    [Fact]
+    public void BlockedReason_BeforeFirstCheck_SaysChecking()
+    {
+        var preflight = Create();
+
+        Assert.Equal("Checking…", preflight.BlockedReason);
+    }
+
+    [Theory]
+    [InlineData(PreflightFix.OpenProject, AppPage.Scan)]
+    [InlineData(PreflightFix.OpenModels, AppPage.Models)]
+    [InlineData(PreflightFix.OpenStyle, AppPage.Style)]
+    public void FixCommand_Fix_OpensItsPage(PreflightFix fix, AppPage expected)
+    {
+        var preflight = Create();
+
+        preflight.FixCommand.Execute(fix);
+
+        Assert.Equal(expected, _navigation.Current);
+    }
+
+    [Fact]
+    public void EstimateOutputBytes_Job_IsBc7WithMipsAtTarget()
+    {
+        // 512×256 source with a 2048 target: 2048×1024 pixels, one byte each, plus a third for the mips.
+        var job = RunTestData.Job("a.dds", "m") with { SourceWidth = 512, SourceHeight = 256, Target = 2048 };
+
+        var bytes = PreflightViewModel.EstimateOutputBytes([job]);
+
+        Assert.Equal(2048L * 1024 * 4 / 3, bytes);
+    }
+
+    private PreflightViewModel Create() => new(_session, _probe, _navigation, () => _modelOverride);
+}

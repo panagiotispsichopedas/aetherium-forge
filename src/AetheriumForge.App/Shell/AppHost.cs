@@ -42,6 +42,16 @@ public static class AppHost
         services.AddSingleton<IThemeService>(sp => new ThemeService(sp.GetRequiredService<IAppSettingsDatabase>(), logger: sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<ThemeService>>()));
         services.AddHostedService<AppSettingsStartup>();
         services.AddSingleton<ILeavePrompt, AvaloniaLeavePrompt>();
+        services.AddSingleton<IDiscardPrompt, AvaloniaDiscardPrompt>();
+
+        // Resolved late: the Scan page depends on the guard, and the guard reads the pages (one tracker per step: the workspaces).
+        services.AddSingleton<IUnsavedChangesGuard>(sp => new UnsavedChangesGuard(
+            () =>
+            {
+                var pages = sp.GetRequiredService<IReadOnlyDictionary<AppPage, object>>();
+                return AppSteps.Workflow.Append(AppStep.ModelsGpu).SelectMany(AppSteps.PagesOf).Select(page => pages.GetValueOrDefault(page)).OfType<IUnsavedChangesTracker>();
+            },
+            sp.GetRequiredService<IDiscardPrompt>()));
         services.AddSingleton<INavigationService>(sp => new NavigationService(
             page => sp.GetRequiredService<IReadOnlyDictionary<AppPage, object>>().GetValueOrDefault(page),
             sp.GetRequiredService<ILeavePrompt>(),
@@ -77,7 +87,8 @@ public static class AppHost
             sp.GetRequiredService<INavigationService>(),
             sp.GetRequiredService<Pages.Scan.IFolderPicker>(),
             sp.GetService<IForgeRunner>(),
-            sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<Pages.Scan.ScanViewModel>>()));
+            sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<Pages.Scan.ScanViewModel>>(),
+            unsaved: sp.GetRequiredService<IUnsavedChangesGuard>()));
         services.AddSingleton<ScanPagePlaceholder>(sp => new ScanPagePlaceholder(sp.GetRequiredService<Pages.Scan.ScanViewModel>()));
 
         // ── PAGE: Queue ──
@@ -134,6 +145,30 @@ public static class AppHost
             selection: sp.GetService<AetheriumForge.App.Pages.Rules.IStyleSelection>()));
         services.AddSingleton<ComparePagePlaceholder>(sp => new ComparePagePlaceholder(sp.GetRequiredService<Pages.Compare.CompareViewModel>()));
 
+        // ── WORKSPACE: Style (M5b phase B) ── Rules and Compare in one page.
+        services.AddSingleton(sp => new Pages.Style.StyleWorkspaceViewModel(
+            sp.GetRequiredService<AetheriumForge.App.Pages.Rules.RulesViewModel>(),
+            sp.GetRequiredService<Pages.Compare.CompareViewModel>(),
+            sp.GetService<AetheriumForge.App.Pages.Rules.IStyleSelection>()));
+
+        // ── WORKSPACE: Forge (M5b phase B) ── pre-flight, Run and Queue in one page.
+        services.AddSingleton<Pages.Forge.IPreflightProbe>(sp => new Pages.Forge.PreflightProbe(
+            sp.GetRequiredService<Core.Gpu.IGpuAdapterProvider>(),
+            sp.GetRequiredService<Core.Gpu.GpuProfileStore>()));
+        services.AddSingleton(sp => new Pages.Forge.PreflightViewModel(
+            sp.GetService<IProjectSession>(),
+            sp.GetRequiredService<Pages.Forge.IPreflightProbe>(),
+            sp.GetRequiredService<INavigationService>(),
+            () => sp.GetRequiredService<Pages.Run.RunViewModel>().SelectedModel?.Name,
+            sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<Pages.Forge.PreflightViewModel>>()));
+        services.AddSingleton(sp => new Pages.Forge.ForgeWorkspaceViewModel(
+            sp.GetRequiredService<Pages.Run.RunViewModel>(),
+            sp.GetRequiredService<Pages.Queue.QueueViewModel>(),
+            sp.GetRequiredService<Pages.Forge.PreflightViewModel>(),
+            sp.GetRequiredService<INavigationService>(),
+            sp.GetService<IProjectSession>(),
+            sp.GetService<IForgeRunner>()));
+
         services.AddSingleton<IReadOnlyDictionary<AppPage, object>>(sp => new Dictionary<AppPage, object>
         {
             [AppPage.Scan] = sp.GetRequiredService<ScanPagePlaceholder>().ViewModel,
@@ -143,6 +178,8 @@ public static class AppHost
             [AppPage.Rules] = sp.GetRequiredService<RulesPagePlaceholder>().ViewModel,
             [AppPage.Compare] = sp.GetRequiredService<ComparePagePlaceholder>().ViewModel,
             [AppPage.Package] = new PagePlaceholderViewModel("Package", "Packaging (archives, plugins, FOMOD and the zip) arrives in M6."),
+            [AppPage.Style] = sp.GetRequiredService<Pages.Style.StyleWorkspaceViewModel>(),
+            [AppPage.Forge] = sp.GetRequiredService<Pages.Forge.ForgeWorkspaceViewModel>(),
         });
         services.AddSingleton(sp => new MainWindowViewModel(
             sp.GetRequiredService<INavigationService>(),

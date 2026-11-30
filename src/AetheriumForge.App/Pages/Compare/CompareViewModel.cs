@@ -552,6 +552,92 @@ public sealed partial class CompareViewModel : ObservableObject, IUnsavedChanges
         }
     }
 
+    /// <summary>
+    /// Saves every scope with unsaved changes (All, the selected group, the selected texture), then lists the finished textures any of them
+    /// affects and asks once before re-queueing them (default No). The Style workspace's single Apply uses it.
+    /// </summary>
+    /// <returns><see langword="true"/> when every dirty scope was saved (or none was dirty); <see langword="false"/> when nothing could be saved.</returns>
+    public async Task<bool> ApplyAllAsync()
+    {
+        UpdateRunState();
+        if (IsRunActive)
+        {
+            ShowError(RunActiveReason);
+            return false;
+        }
+
+        var dirty = Look.Scopes.Where(scope => !Look.Working(scope).Equals(Look.Saved(scope))).ToList();
+        if (dirty.Count == 0)
+        {
+            return true;
+        }
+
+        if (!_data.HasProject)
+        {
+            Status = PreviewEngine.NoProjectReason;
+            return false;
+        }
+
+        var group = SelectedGroup;
+        var path = SelectedSample?.Job.Path;
+        if (dirty.Contains(LookScope.Group) && group is null)
+        {
+            ShowError("Pick a group before applying a group look.");
+            return false;
+        }
+
+        if (dirty.Contains(LookScope.Texture) && path is null)
+        {
+            ShowError("Pick a texture before applying a texture look.");
+            return false;
+        }
+
+        var targets = string.Join(", ", dirty.Select(ScopeName));
+        try
+        {
+            foreach (var scope in dirty)
+            {
+                await _looks.SaveAsync(scope, group, path, Look.Working(scope), CancellationToken.None);
+                Look.MarkSaved(scope);
+            }
+
+            if (dirty.Contains(LookScope.Group) || dirty.Contains(LookScope.All))
+            {
+                _rules = await _data.LoadRulesAsync(CancellationToken.None);
+            }
+
+            var affected = new SortedDictionary<long, JobRecord>();
+            foreach (var scope in dirty)
+            {
+                foreach (var job in await _looks.FindAffectedFinishedAsync(scope, group, path, CancellationToken.None))
+                {
+                    affected.TryAdd(job.Id, job);
+                }
+            }
+
+            if (affected.Count == 0)
+            {
+                Status = $"Look saved for {targets}.";
+                return true;
+            }
+
+            if (!await _dialogs.ConfirmAsync("Apply look", ApplyToFinishedMessage([.. affected.Values])))
+            {
+                Status = $"Look saved for {targets}. Finished textures were kept.";
+                return true;
+            }
+
+            var requeued = await _data.RequeueDoneAsync([.. affected.Keys], CancellationToken.None);
+            Status = $"Look saved for {targets}; {requeued} finished textures re-queued.";
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or Microsoft.Data.Sqlite.SqliteException or System.Text.Json.JsonException)
+        {
+            ReportError($"Could not apply the look to {targets}", ex);
+            return false;
+        }
+    }
+
     /// <summary>Discards the edited scope's unsaved changes.</summary>
     [RelayCommand(CanExecute = nameof(CanRevert))]
     public void Revert() => Look.Revert();
@@ -907,7 +993,9 @@ public sealed partial class CompareViewModel : ObservableObject, IUnsavedChanges
                 BeforeImage = null;
                 AfterImage = null;
                 var reason = result.UnavailableReason ?? "Preview not available.";
-                if (reason == PreviewEngine.NoProjectReason)
+
+                // During a run the shell's forging banner already says why; a second banner here would repeat it.
+                if (reason == PreviewEngine.NoProjectReason || (reason == PreviewEngine.GpuBusyReason && IsRunActive))
                 {
                     Status = reason;
                 }

@@ -142,7 +142,7 @@ public sealed partial class RunViewModel : ObservableObject, IDisposable
         }
 
         RefreshModels();
-        UpdateGpuPolling(navigation.Current == AppPage.Run);
+        UpdateGpuPolling(IsShown(navigation.Current));
     }
 
     /// <summary>Gets a value indicating whether the GPU memory bar is being polled (only while the Run page is shown).</summary>
@@ -510,7 +510,10 @@ public sealed partial class RunViewModel : ObservableObject, IDisposable
         HasProject = _session.Current is not null;
     });
 
-    private void OnNavigated(object? sender, AppPage page) => UpdateGpuPolling(page == AppPage.Run);
+    private void OnNavigated(object? sender, AppPage page) => UpdateGpuPolling(IsShown(page));
+
+    /// <summary>Gets whether the Run controls are on screen: the Run page or the Forge workspace that hosts them.</summary>
+    private static bool IsShown(AppPage page) => page is AppPage.Run or AppPage.Queue or AppPage.Forge;
 
     /// <summary>Starts or stops the 1 Hz GPU memory poll.</summary>
     /// <param name="visible">Whether the Run page is shown.</param>

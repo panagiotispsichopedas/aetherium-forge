@@ -8,11 +8,13 @@ using Microsoft.Extensions.Logging.Abstractions;
 namespace AetheriumForge.App.Shell;
 
 /// <summary>
-/// The main window. Closing it while a run is active asks to pause or stop first (<see cref="RunCloseDialog"/>).
+/// The main window. Closing it with unsaved Style edits asks whether to discard them (<see cref="IUnsavedChangesGuard"/>); closing it while a
+/// run is active asks to pause or stop first (<see cref="RunCloseDialog"/>).
 /// </summary>
 public sealed partial class MainWindow : Window
 {
     private readonly IForgeRunner? _runner;
+    private readonly IUnsavedChangesGuard? _unsaved;
     private readonly ILogger _logger = NullLogger.Instance;
     private bool _closeConfirmed;
 
@@ -23,20 +25,24 @@ public sealed partial class MainWindow : Window
     /// <param name="viewModel">The view model.</param>
     /// <param name="runner">The forge runner; closing during a run asks first.</param>
     /// <param name="logger">Logger.</param>
-    public MainWindow(MainWindowViewModel viewModel, IForgeRunner runner, ILogger<MainWindow> logger)
+    /// <param name="unsaved">Asks before unsaved Style edits are dropped by closing; <see langword="null"/> never asks.</param>
+    public MainWindow(MainWindowViewModel viewModel, IForgeRunner runner, ILogger<MainWindow> logger, IUnsavedChangesGuard? unsaved = null)
         : this()
     {
         ArgumentNullException.ThrowIfNull(runner);
         ArgumentNullException.ThrowIfNull(logger);
         DataContext = viewModel;
         _runner = runner;
+        _unsaved = unsaved;
         _logger = logger;
         Closing += OnClosing;
     }
 
     private async void OnClosing(object? sender, WindowClosingEventArgs e)
     {
-        if (_closeConfirmed || _runner is null || _runner.State == PipelineState.Idle)
+        var asksUnsaved = _unsaved?.HasUnsavedChanges == true;
+        var asksRun = _runner is not null && _runner.State != PipelineState.Idle;
+        if (_closeConfirmed || (!asksUnsaved && !asksRun))
         {
             return;
         }
@@ -44,6 +50,20 @@ public sealed partial class MainWindow : Window
         e.Cancel = true;
         try
         {
+            // Unsaved edits first: "Keep editing" must leave a run untouched. Only ask: if the run prompt below is cancelled, the window stays
+            // open and the edits must still be there.
+            if (asksUnsaved && !await _unsaved!.AskDiscardAsync("close the app"))
+            {
+                return;
+            }
+
+            if (_runner is null || _runner.State == PipelineState.Idle)
+            {
+                _closeConfirmed = true;
+                Close();
+                return;
+            }
+
             var killChildren = _runner is ForgeRunner forgeRunner ? forgeRunner.KillChildProcesses : (Func<int>?)null;
             var choice = await new RunCloseDialog(_runner, killChildren).ShowDialog<RunCloseChoice>(this);
             if (choice == RunCloseChoice.Cancel)

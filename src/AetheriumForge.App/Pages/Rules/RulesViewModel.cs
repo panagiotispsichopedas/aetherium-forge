@@ -85,8 +85,11 @@ public sealed partial class RulesViewModel : ObservableObject, IDisposable, IUns
         _selection = selection;
         _runner = serviceProvider.GetService<IForgeRunner>();
 
+        // Not an edit: before the first load the editor is empty and must not report unsaved changes (the close guard would ask).
+        _populating = true;
         ExclusionsText = string.Empty;
         MinSourceText = string.Empty;
+        _populating = false;
         UpdateRunState();
 
         _session.Changed += OnSessionChanged;
@@ -171,6 +174,12 @@ public sealed partial class RulesViewModel : ObservableObject, IDisposable, IUns
 
     /// <summary>Gets the rules stored in the project (the Revert target).</summary>
     internal ForgeRules Baseline => _baseline;
+
+    /// <summary>
+    /// Gets or sets a value indicating whether the Look panel owns each group's relief (normal strength). The Style workspace sets it: Apply
+    /// then keeps the stored look of a group whole, relief included, instead of this editor's normal strength (which the workspace hides).
+    /// </summary>
+    public bool LookOwnsNormalStrength { get; set; }
 
     private bool CanApply => HasProject && !IsRunActive && !IsBusy && ValidationError is null;
 
@@ -324,6 +333,33 @@ public sealed partial class RulesViewModel : ObservableObject, IDisposable, IUns
         SelectedGroup = Groups.Count == 0 ? null : Groups[Math.Min(index, Groups.Count - 1)];
         OnEdited();
     }
+
+    /// <summary>Moves a group to another position (drag to reorder; the first match wins) and selects it.</summary>
+    /// <param name="from">The group's index.</param>
+    /// <param name="to">The new index.</param>
+    /// <returns><see langword="true"/> when the group moved.</returns>
+    public bool MoveGroup(int from, int to)
+    {
+        if (from < 0 || from >= Groups.Count || to < 0 || to >= Groups.Count || from == to)
+        {
+            return false;
+        }
+
+        var group = Groups[from];
+        Groups.Move(from, to);
+        SelectedGroup = group;
+        MoveUpCommand.NotifyCanExecuteChanged();
+        MoveDownCommand.NotifyCanExecuteChanged();
+        OnEdited();
+        return true;
+    }
+
+    /// <summary>
+    /// Re-reads the stored rules after another editor wrote them (the Style workspace's look apply): with no unsaved edits the editor shows
+    /// exactly what the project holds; otherwise only the looks are refreshed.
+    /// </summary>
+    /// <returns>A task that completes when refreshed.</returns>
+    public Task RefreshFromStoreAsync() => RefreshLooksAsync();
 
     [RelayCommand(CanExecute = nameof(CanMoveUp))]
     private void MoveUp() => MoveSelected(-1);
@@ -563,7 +599,9 @@ public sealed partial class RulesViewModel : ObservableObject, IDisposable, IUns
             Groups =
             [
                 .. rules.Groups.Select(g => looks.TryGetValue(g.Name, out var look)
-                    ? g with { Look = RuleGroupViewModel.WithStrength(RuleGroupViewModel.WithoutStrength(look), g.Look?.NormalStrength) }
+                    ? LookOwnsNormalStrength
+                        ? g with { Look = look is { IsEmpty: false } ? look : null, NormalStrength = look?.NormalStrength ?? 1.0 }
+                        : g with { Look = RuleGroupViewModel.WithStrength(RuleGroupViewModel.WithoutStrength(look), g.Look?.NormalStrength) }
                     : g),
             ],
         };
@@ -620,6 +658,7 @@ public sealed partial class RulesViewModel : ObservableObject, IDisposable, IUns
 
     private void Populate(ForgeRules rules)
     {
+        string? selected = SelectedGroup?.Name.Trim();
         _populating = true;
         try
         {
@@ -640,7 +679,8 @@ public sealed partial class RulesViewModel : ObservableObject, IDisposable, IUns
 
             ExclusionsText = string.Join(Environment.NewLine, rules.Exclude);
             MinSourceText = rules.MinSource.ToString(CultureInfo.InvariantCulture);
-            SelectedGroup = Groups.FirstOrDefault();
+            // Keep the group the user was on when it still exists (a reload after Apply must not jump back to the first group).
+            SelectedGroup = Groups.FirstOrDefault(g => string.Equals(g.Name.Trim(), selected, StringComparison.OrdinalIgnoreCase)) ?? Groups.FirstOrDefault();
         }
         finally
         {
@@ -837,7 +877,7 @@ public sealed partial class RulesViewModel : ObservableObject, IDisposable, IUns
     private void OnJobsChanged(object? sender, EventArgs e) => _services.PostToUi(() =>
     {
         _rowsGeneration++;
-        if (_navigation.Current == AppPage.Rules)
+        if (IsShown(_navigation.Current))
         {
             _ = RunSafeAsync(ReloadRowsAsync);
         }
@@ -847,9 +887,12 @@ public sealed partial class RulesViewModel : ObservableObject, IDisposable, IUns
         }
     });
 
+    /// <summary>Gets whether the editor is on screen: the Rules page itself or the Style workspace that hosts it.</summary>
+    private static bool IsShown(AppPage page) => page is AppPage.Rules or AppPage.Style;
+
     private void OnNavigated(object? sender, AppPage page)
     {
-        if (page != AppPage.Rules)
+        if (!IsShown(page))
         {
             return;
         }

@@ -31,9 +31,11 @@ public sealed partial class DatabaseAppSettingsStore : IAppSettingsStore
     public async Task<AppSettings> LoadAsync(CancellationToken cancellationToken = default)
     {
         string? stored;
+        string? last;
         try
         {
             stored = await _database.GetAsync(AppSettingKeys.RecentProjects, cancellationToken).ConfigureAwait(false);
+            last = await _database.GetAsync(AppSettingKeys.LastProject, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is SqliteException or IOException or UnauthorizedAccessException)
         {
@@ -41,9 +43,16 @@ public sealed partial class DatabaseAppSettingsStore : IAppSettingsStore
             return new AppSettings();
         }
 
+        if (!AppSettingsDatabase.TryDeserializeList(stored, out var recent))
+        {
+            // Not fatal: the list starts empty and is rewritten when a project is opened; the last project is still reopened.
+            LogRecentDamaged(_logger, _database.DatabasePath, stored?.Length ?? 0);
+        }
+
         return new AppSettings
         {
-            RecentProjects = [.. AppSettingsDatabase.DeserializeList(stored).Where(AppSettingsStore.IsValidFolder).Distinct(StringComparer.OrdinalIgnoreCase).Take(AppSettingsStore.MaxRecentProjects)],
+            RecentProjects = [.. recent.Where(AppSettingsStore.IsValidFolder).Distinct(StringComparer.OrdinalIgnoreCase).Take(AppSettingsStore.MaxRecentProjects)],
+            LastProject = last is not null && AppSettingsStore.IsValidFolder(last) ? last : null,
         };
     }
 
@@ -56,13 +65,16 @@ public sealed partial class DatabaseAppSettingsStore : IAppSettingsStore
             new Dictionary<string, string?>
             {
                 [AppSettingKeys.RecentProjects] = AppSettingsDatabase.SerializeList(settings.RecentProjects),
-                [AppSettingKeys.LastProject] = settings.RecentProjects.Count > 0 ? settings.RecentProjects[0] : null,
+                [AppSettingKeys.LastProject] = settings.LastProject ?? (settings.RecentProjects.Count > 0 ? settings.RecentProjects[0] : null),
             },
             cancellationToken);
     }
 
     [LoggerMessage(EventId = 434, Level = LogLevel.Warning, Message = "Reading the recent projects from {Path} failed; using the defaults")]
     private static partial void LogReadFailed(ILogger logger, Exception exception, string path);
+
+    [LoggerMessage(EventId = 435, Level = LogLevel.Warning, Message = "The recent projects value in {Path} is damaged ({Length} characters, not a JSON list of folders); starting with an empty list")]
+    private static partial void LogRecentDamaged(ILogger logger, string path, int length);
 }
 
 /// <summary>
