@@ -171,6 +171,10 @@ public static class AppHost
             sp.GetService<IProjectSession>(),
             sp.GetService<IForgeRunner>()));
 
+        // ── CORE: Package builder (M6) ──
+        // IPackageBuilder only; the archive and plugin writers (IBsaArchiveWriter, IPluginWriter) are registered in their own block.
+        Core.Packaging.PackagingServiceCollectionExtensions.AddPackageBuilder(services);
+
         services.AddSingleton<IReadOnlyDictionary<AppPage, object>>(sp => new Dictionary<AppPage, object>
         {
             [AppPage.Scan] = sp.GetRequiredService<ScanPagePlaceholder>().ViewModel,

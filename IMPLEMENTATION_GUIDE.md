@@ -444,6 +444,14 @@ CREATE TABLE run (id INTEGER PRIMARY KEY, started TEXT, ended TEXT, done INT, fa
 
 **Licensing note shown in the UI:** output contains derivatives of Bethesda and mod textures and is for personal use only. Don't redistribute it.
 
+**Builder decisions (M6, `PackageBuilder` / `ArchivePlanner`):**
+- **Input:** `Done` jobs only. Each job's file is `output\<job path>`. A path outside `output\textures`, inside `.aetherium-tmp`, or with `.`/`..` segments is left out. So are missing and zero-length files. Each such group becomes one plan warning that lists up to 5 examples.
+- **Split:** files sorted by canonical path (ordinal), filled greedily up to `MaxArchiveBytes` (default 1,900 MiB, at most `int.MaxValue`). A single file over the limit gets its own archive. Archives pair up per plugin in order: `NN.bsa` first, then `NN - Textures.bsa`. The last plugin may have only `NN.bsa`. Numbering starts at `01`.
+- **Disk check:** needs about 2 × source bytes + 64 MiB on the project drive (staged archives + zip). Less free space is a warning, not an error. When free space can't be read, `FreeBytesAtOutput` is 0 and the plan carries a warning.
+- **Zip:** `<project>\<ModName> <Version>.zip`. Invalid file-name characters become `_`. Entries: `fomod/info.xml` (UTF-8), the readme (UTF-8 with BOM, CRLF), plugins, then archives. `.bsa` entries are stored, everything else is deflated. The zip is written as `<zip>.partial` and moved over any existing zip only on success.
+- **Staging:** `<project>\.aetherium-package\`, cleared before a build and removed afterwards, including on failure or cancel. An archive whose `Validated` is false fails the build.
+- **Lock:** the builder never takes `ProjectLock`. The app already holds it for the open project. `aetherium-forge package [--project] [--name] [--version] [--max-archive-mb]` takes it and refuses while the app has the project open.
+
 ---
 
 ## 14. UI (Avalonia)
