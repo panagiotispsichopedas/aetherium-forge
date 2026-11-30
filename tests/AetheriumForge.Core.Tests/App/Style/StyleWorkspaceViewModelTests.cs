@@ -291,6 +291,46 @@ public sealed class StyleWorkspaceViewModelTests : IAsyncLifetime
     }
 
     [Fact]
+    public void SearchResult_OtherGroupUnsavedGroupLookAnswerNo_KeepsGroupAndEdits()
+    {
+        EditClutterGroupLook();
+        _dialogs.Answer = false;
+        var result = new CompareSampleViewModel(Job(@"textures\landscape\rock01.dds", "Large"));
+
+        _compare.SelectedSearchResult = result;
+
+        Assert.Equal(
+            (1, "Clutter", "Clutter", true, false),
+            (_dialogs.Questions.Count, _rulesEditor.SelectedGroup?.Name, _compare.SelectedGroup, _workspace.HasLookChanges, ReferenceEquals(result, _compare.SelectedSample)));
+    }
+
+    [Fact]
+    public void SearchResult_OtherGroupUnsavedGroupLookAnswerYes_SwitchesAndShowsTheResult()
+    {
+        EditClutterGroupLook();
+        _dialogs.Answer = true;
+        var result = new CompareSampleViewModel(Job(@"textures\landscape\rock01.dds", "Large"));
+
+        _compare.SelectedSearchResult = result;
+
+        Assert.Equal(
+            (1, "Large", "Large", true),
+            (_dialogs.Questions.Count, _rulesEditor.SelectedGroup?.Name, _compare.SelectedGroup, ReferenceEquals(result, _compare.SelectedSample)));
+    }
+
+    [Fact]
+    public void SearchResult_OtherGroupNothingUnsaved_SwitchesWithoutAsking()
+    {
+        var result = new CompareSampleViewModel(Job(@"textures\landscape\rock01.dds", "Large"));
+
+        _compare.SelectedSearchResult = result;
+
+        Assert.Equal(
+            (0, "Large", "Large", true),
+            (_dialogs.Questions.Count, _rulesEditor.SelectedGroup?.Name, _compare.SelectedGroup, ReferenceEquals(result, _compare.SelectedSample)));
+    }
+
+    [Fact]
     public void ApplyFix_RunActive_OffersForge()
     {
         _runner.SetState(PipelineState.Running);
