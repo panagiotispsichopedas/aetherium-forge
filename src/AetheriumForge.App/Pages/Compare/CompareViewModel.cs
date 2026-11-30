@@ -193,6 +193,13 @@ public sealed partial class CompareViewModel : ObservableObject, IUnsavedChanges
     [ObservableProperty]
     public partial CompareSampleViewModel? SelectedSearchResult { get; set; }
 
+    /// <summary>
+    /// Gets or sets a hook asked before a search result from another group switches the preview's group. When it returns
+    /// <see langword="true"/> it has taken over the switch (the Style workspace asks about unsaved Group-scope look edits first, then shows
+    /// the result), and the preview keeps its group and sample for now. <see langword="null"/> always switches.
+    /// </summary>
+    public Func<CompareSampleViewModel, bool>? SearchGroupSwitchHandler { get; set; }
+
     /// <summary>Gets or sets the "before" image: the source, shown nearest-upscaled to the target size.</summary>
     [ObservableProperty]
     public partial RgbaImage? BeforeImage { get; set; }
@@ -907,6 +914,11 @@ public sealed partial class CompareViewModel : ObservableObject, IUnsavedChanges
 
         if (value.Job.Group is { } group && Groups.Contains(group) && !string.Equals(group, SelectedGroup, StringComparison.Ordinal))
         {
+            if (SearchGroupSwitchHandler?.Invoke(value) == true)
+            {
+                return;
+            }
+
             SelectedGroup = group;
         }
 

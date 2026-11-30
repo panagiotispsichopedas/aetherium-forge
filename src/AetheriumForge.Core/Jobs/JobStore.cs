@@ -901,6 +901,36 @@ public sealed partial class JobStore : IAsyncDisposable
     }
 
     /// <summary>
+    /// Reads when the most recent Done job finished, without reading the Done rows into memory (the Package step compares it with the
+    /// zip's time to tell whether the package is current).
+    /// </summary>
+    /// <param name="ct">Cancels the operation.</param>
+    /// <returns>The latest <see cref="JobRecord.FinishedAt"/> of a Done job, or <see langword="null"/> when no Done job has one.</returns>
+    public async Task<DateTimeOffset?> GetLastDoneAtAsync(CancellationToken ct = default)
+    {
+        var connection = await OpenConnectionAsync(ct).ConfigureAwait(false);
+        await using (connection.ConfigureAwait(false))
+        {
+            var command = connection.CreateCommand();
+            await using (command.ConfigureAwait(false))
+            {
+                // Ordered by instant, not by text: imported rows may carry an offset other than UTC. The job_state index narrows the scan to
+                // the Done rows; the text tie-break keeps sub-millisecond order (julianday keeps milliseconds).
+                command.CommandText = """
+                    SELECT finished_at FROM job
+                    WHERE state = 'Done' AND julianday(finished_at) IS NOT NULL
+                    ORDER BY julianday(finished_at) DESC, finished_at DESC
+                    LIMIT 1;
+                    """;
+                var result = await command.ExecuteScalarAsync(ct).ConfigureAwait(false);
+
+                // A value without an offset is read as UTC, as julianday() reads it, so the row chosen and the value returned agree.
+                return result is string text ? DateTimeOffset.Parse(text, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal) : null;
+            }
+        }
+    }
+
+    /// <summary>
     /// Records the start of a processing run.
     /// </summary>
     /// <param name="ct">Cancels the operation.</param>

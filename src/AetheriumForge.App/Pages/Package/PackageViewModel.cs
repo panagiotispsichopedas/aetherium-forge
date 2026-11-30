@@ -134,6 +134,9 @@ public sealed partial class PackageViewModel : ObservableObject, IPackageBuildSt
     /// <summary>Gets the PGPatcher/ParallaxGen and TexGen/DynDOLOD reminder.</summary>
     public string AfterwardsNote { get; } = PackageText.AfterwardsNote;
 
+    /// <summary>Gets the Vortex note: check that the plugins are enabled after installing.</summary>
+    public string VortexNote { get; } = PackageDocuments.VortexPluginGuidance;
+
     /// <summary>Gets the licensing note.</summary>
     public string LicensingNote { get; } = PackageText.LicensingNote;
 
@@ -660,16 +663,7 @@ public sealed partial class PackageViewModel : ObservableObject, IPackageBuildSt
             return null;
         }
 
-        DateTimeOffset? last = null;
-        await foreach (var job in store.GetJobsAsync(JobState.Done, cancellationToken).ConfigureAwait(false))
-        {
-            if (job.FinishedAt is { } finished && (last is null || finished > last))
-            {
-                last = finished;
-            }
-        }
-
-        return last;
+        return await store.GetLastDoneAtAsync(cancellationToken).ConfigureAwait(false);
     }
 
     private async Task LoadSettingsAsync()
@@ -681,10 +675,12 @@ public sealed partial class PackageViewModel : ObservableObject, IPackageBuildSt
 
         string? name = null;
         string? version = null;
+        string? limit = null;
         try
         {
             name = await store.GetProjectValueAsync(ProjectKeys.PackageModName).ConfigureAwait(true);
             version = await store.GetProjectValueAsync(ProjectKeys.PackageVersion).ConfigureAwait(true);
+            limit = await store.GetProjectValueAsync(ProjectKeys.PackageArchiveLimitMiB).ConfigureAwait(true);
         }
 #pragma warning disable CA1031 // Unreadable settings fall back to the defaults.
         catch (Exception ex)
@@ -699,6 +695,11 @@ public sealed partial class PackageViewModel : ObservableObject, IPackageBuildSt
         {
             ModName = string.IsNullOrWhiteSpace(name) ? defaults.ModName : name;
             Version = string.IsNullOrWhiteSpace(version) ? defaults.Version : version;
+
+            // A stored limit that is unreadable or out of range falls back to the default instead of showing an error on open.
+            ArchiveLimitMiB = int.TryParse(limit, NumberStyles.None, CultureInfo.InvariantCulture, out var mib) && mib is >= MinArchiveLimitMiB and <= MaxArchiveLimitMiB
+                ? mib
+                : defaults.MaxArchiveBytes / BytesPerMiB;
         }
         finally
         {
@@ -720,6 +721,10 @@ public sealed partial class PackageViewModel : ObservableObject, IPackageBuildSt
         {
             await store.SetProjectValueAsync(ProjectKeys.PackageModName, ModName.Trim()).ConfigureAwait(true);
             await store.SetProjectValueAsync(ProjectKeys.PackageVersion, Version.Trim()).ConfigureAwait(true);
+            if (ArchiveLimitMiB is { } limit)
+            {
+                await store.SetProjectValueAsync(ProjectKeys.PackageArchiveLimitMiB, ((int)limit).ToString(CultureInfo.InvariantCulture)).ConfigureAwait(true);
+            }
         }
 #pragma warning disable CA1031 // Remembering the inputs is a convenience; a failed write must not stop the build.
         catch (Exception ex)

@@ -231,7 +231,7 @@ public sealed class RunViewModelTests : IDisposable
         _sink.Flush();
 
         // Assert
-        Assert.EndsWith("WRN Hello \"forge\"", Assert.Single(vm.LogLines), StringComparison.Ordinal);
+        Assert.EndsWith("WRN Hello forge", Assert.Single(vm.LogLines), StringComparison.Ordinal);
     }
 
     [Fact]

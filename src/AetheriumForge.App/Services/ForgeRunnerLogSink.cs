@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Globalization;
 using Serilog.Core;
 using Serilog.Events;
+using Serilog.Parsing;
 
 namespace AetheriumForge.App.Services;
 
@@ -95,7 +96,7 @@ public sealed class ForgeRunnerLogSink : ILogEventSink, IDisposable
             LogEventLevel.Error => "ERR",
             _ => "FTL",
         };
-        var message = logEvent.RenderMessage(CultureInfo.InvariantCulture);
+        var message = RenderMessage(logEvent);
         var line = string.Create(CultureInfo.InvariantCulture, $"{logEvent.Timestamp.LocalDateTime:HH:mm:ss} {level} {message}");
         if (logEvent.Exception is { } ex)
         {
@@ -105,4 +106,38 @@ public sealed class ForgeRunnerLogSink : ILogEventSink, IDisposable
 
         return line;
     }
+
+    /// <summary>
+    /// Renders the message like <see cref="LogEvent.RenderMessage(IFormatProvider?)"/>, except that string property values are written
+    /// without quotes (as Serilog's <c>:l</c> format does). The file log keeps Serilog's own rendering.
+    /// </summary>
+    /// <param name="logEvent">The event.</param>
+    /// <returns>The rendered message.</returns>
+    private static string RenderMessage(LogEvent logEvent)
+    {
+        using var writer = new StringWriter(CultureInfo.InvariantCulture);
+        foreach (var token in logEvent.MessageTemplate.Tokens)
+        {
+            if (token is PropertyToken property
+                && property.Format is null
+                && logEvent.Properties.TryGetValue(property.PropertyName, out var value)
+                && value is ScalarValue { Value: string text })
+            {
+                writer.Write(Align(text, property.Alignment));
+            }
+            else
+            {
+                token.Render(logEvent.Properties, writer, CultureInfo.InvariantCulture);
+            }
+        }
+
+        return writer.ToString();
+    }
+
+    private static string Align(string text, Alignment? alignment) => alignment switch
+    {
+        null => text,
+        { Direction: AlignmentDirection.Left } a => text.PadRight(a.Width),
+        { } a => text.PadLeft(a.Width),
+    };
 }
