@@ -48,6 +48,7 @@ public sealed class BsaWriterVanillaTests : IDisposable
 
         // Assert
         using BsaReader reader = BsaReader.Open(archive);
+        Assert.Empty(reader.FindHashMismatches());
         Assert.Equal(expected, reader.Entries.ToDictionary(e => e.Path, reader.ReadFile));
     }
 }

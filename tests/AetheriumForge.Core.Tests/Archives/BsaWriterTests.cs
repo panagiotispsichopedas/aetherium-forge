@@ -313,6 +313,43 @@ public sealed class BsaWriterTests : IDisposable
         Assert.Equal((false, false), (File.Exists(destination), File.Exists(destination + ".tmp")));
     }
 
+    [Fact]
+    public async Task WriteAsync_FilesSpanningManyLz4Blocks_RoundTrip()
+    {
+        // Arrange: well over the 64 KB frame block size, both compressible and not.
+        byte[] flat = Compressible(700 * 1024, 5);
+        byte[] noise = Random(300 * 1024, 6);
+        byte[] mixed = [.. Compressible(200 * 1024, 7), .. Random(200 * 1024, 8)];
+        var expected = new Dictionary<string, byte[]> { [@"textures\big\flat.dds"] = flat, [@"textures\big\noise.dds"] = noise, [@"textures\big\mixed.dds"] = mixed };
+
+        // Act
+        string archive = await WriteAsync(expected.Select(p => Source(p.Key, p.Value)).ToList());
+
+        // Assert
+        using BsaReader reader = BsaReader.Open(archive);
+        Assert.Equal(expected, reader.Entries.ToDictionary(e => e.Path, reader.ReadFile));
+    }
+
+    [Fact]
+    public async Task WriteAsync_NonLatin1Name_ThrowsArgumentException()
+    {
+        // Arrange
+        ArchiveFile file = Source(@"textures\ελληνικά.dds", Compressible(10, 1));
+
+        // Act & Assert
+        await Assert.ThrowsAsync<ArgumentException>(() => _writer.WriteAsync(Path.Combine(_directory, "greek.bsa"), [file], null, Token));
+    }
+
+    [Fact]
+    public async Task WriteAsync_FolderNameLongerThan254_ThrowsArgumentException()
+    {
+        // Arrange
+        ArchiveFile file = Source($@"textures\{new string('f', 250)}\a.dds", Compressible(10, 1));
+
+        // Act & Assert
+        await Assert.ThrowsAsync<ArgumentException>(() => _writer.WriteAsync(Path.Combine(_directory, "long.bsa"), [file], null, Token));
+    }
+
     [Theory]
     [InlineData(1, new[] { 0 })]
     [InlineData(8, new[] { 0, 1, 2, 3, 4, 5, 6, 7 })]

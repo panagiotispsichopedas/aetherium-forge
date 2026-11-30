@@ -96,6 +96,35 @@ public sealed class EslPluginWriterTests : IDisposable
         Assert.Equal(EslPluginWriter.Build(Header), await File.ReadAllBytesAsync(path, TestContext.Current.CancellationToken));
     }
 
+    [Fact]
+    public async Task WriteAsync_Cancelled_LeavesExistingFileAndNoTemporary()
+    {
+        // Arrange
+        string path = Path.Combine(_directory, "keep.esp");
+        await File.WriteAllTextAsync(path, "old", TestContext.Current.CancellationToken);
+        using var cts = new CancellationTokenSource();
+        await cts.CancelAsync();
+
+        // Act
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => new EslPluginWriter().WriteAsync(path, Header, cts.Token));
+
+        // Assert
+        Assert.Equal(("old", false), (await File.ReadAllTextAsync(path, TestContext.Current.CancellationToken), File.Exists(path + ".tmp")));
+    }
+
+    [Fact]
+    public void Build_DescriptionAtSubrecordLimit_StoresItWithNull()
+    {
+        // Arrange
+        var header = new PluginHeader("Aetherium Forge", new string('x', ushort.MaxValue - 1));
+
+        // Act
+        byte[] bytes = EslPluginWriter.Build(header);
+
+        // Assert
+        Assert.Equal(ushort.MaxValue, ReadSubrecords(bytes)[2].Data.Length);
+    }
+
     private static List<(string Type, byte[] Data)> ReadSubrecords(byte[] bytes)
     {
         var subrecords = new List<(string, byte[])>();

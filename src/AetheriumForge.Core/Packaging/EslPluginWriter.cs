@@ -51,8 +51,20 @@ public sealed partial class EslPluginWriter : IPluginWriter
 
         byte[] bytes = Build(header);
         string fullPath = Path.GetFullPath(pluginPath);
+        string temporary = fullPath + ".tmp";
         Directory.CreateDirectory(Path.GetDirectoryName(fullPath)!);
-        await File.WriteAllBytesAsync(fullPath, bytes, cancellationToken).ConfigureAwait(false);
+        try
+        {
+            // Write next to the destination and move into place, so a cancel or IO failure never leaves a truncated plugin.
+            await File.WriteAllBytesAsync(temporary, bytes, cancellationToken).ConfigureAwait(false);
+            File.Move(temporary, fullPath, overwrite: true);
+        }
+        catch
+        {
+            File.Delete(temporary);
+            throw;
+        }
+
         LogWritten(fullPath, bytes.Length);
     }
 

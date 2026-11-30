@@ -20,6 +20,8 @@ namespace AetheriumForge.Core.Archives;
 /// <see cref="BsaReader.CompressionToggleBit"/>. The directory is written last, once every block's offset and size is known.</para>
 /// <para>The archive is written next to the destination under a temporary name, reopened with <see cref="BsaReader"/> to check the
 /// directory and byte-compare a sample of files with their sources, and only then moved into place.</para>
+/// <para>The writer enforces only the format's hard limit (32-bit offsets, about 4 GiB). Keeping each archive under the
+/// community-safe 2 GB is the caller's job; the package planner fills archives up to <see cref="PackageOptions.MaxArchiveBytes"/>.</para>
 /// </remarks>
 public sealed partial class BsaWriter : IBsaArchiveWriter
 {
@@ -40,6 +42,20 @@ public sealed partial class BsaWriter : IBsaArchiveWriter
     private const int FileRecordSize = 16;
     private const int CopyBufferSize = 1024 * 1024;
     private const string TemporarySuffix = ".tmp";
+
+    /// <summary>
+    /// LZ4 frame settings, pinned to the lz4frame defaults that BSArch and the vanilla archives use: 64 KB linked blocks, default
+    /// compression level, no block or content checksums and no content size in the frame header.
+    /// </summary>
+    private static readonly LZ4EncoderSettings FrameSettings = new()
+    {
+        BlockSize = 64 * 1024,
+        ChainBlocks = true,
+        BlockChecksum = false,
+        ContentChecksum = false,
+        ContentLength = null,
+        CompressionLevel = K4os.Compression.LZ4.LZ4Level.L00_FAST,
+    };
 
     private readonly ILogger<BsaWriter> _logger;
 
@@ -267,7 +283,7 @@ public sealed partial class BsaWriter : IBsaArchiveWriter
             byte[] prefix = new byte[sizeof(uint)];
             BinaryPrimitives.WriteUInt32LittleEndian(prefix, (uint)sourceLength);
             await output.WriteAsync(prefix, cancellationToken).ConfigureAwait(false);
-            var encoder = LZ4Stream.Encode(output, new LZ4EncoderSettings(), leaveOpen: true);
+            var encoder = LZ4Stream.Encode(output, FrameSettings, leaveOpen: true);
             await using (encoder.ConfigureAwait(false))
             {
                 await source.CopyToAsync(encoder, CopyBufferSize, cancellationToken).ConfigureAwait(false);
@@ -384,15 +400,53 @@ public sealed partial class BsaWriter : IBsaArchiveWriter
             throw new InvalidDataException("Written archive has folder or file hashes that do not match their names.");
         }
 
+        long archiveLength = new FileInfo(temporary).Length;
+        foreach (BsaEntry entry in reader.Entries)
+        {
+            if (entry.Offset < layout.DataStart || entry.Offset + (long)entry.Size > archiveLength)
+            {
+                throw new InvalidDataException($"'{entry.Path}' data block [{entry.Offset}, {entry.Offset + (long)entry.Size}) is outside the data area of the written archive.");
+            }
+        }
+
         foreach (int index in SampleIndexes(expected.Count))
         {
             cancellationToken.ThrowIfCancellationRequested();
             byte[] stored = reader.ReadFile(reader.Entries[index]);
-            byte[] source = await File.ReadAllBytesAsync(expected[index].Source.SourcePath, cancellationToken).ConfigureAwait(false);
-            if (!stored.AsSpan().SequenceEqual(source))
+            if (!await MatchesSourceAsync(stored, expected[index].Source.SourcePath, cancellationToken).ConfigureAwait(false))
             {
                 throw new InvalidDataException($"'{expected[index].Path}' read back from the written archive differs from its source '{expected[index].Source.SourcePath}'.");
             }
+        }
+    }
+
+    /// <summary>
+    /// Compares <paramref name="stored"/> with a source file by streaming the source in chunks.
+    /// </summary>
+    private static async Task<bool> MatchesSourceAsync(byte[] stored, string sourcePath, CancellationToken cancellationToken)
+    {
+        var source = new FileStream(sourcePath, FileMode.Open, FileAccess.Read, FileShare.Read, CopyBufferSize, FileOptions.Asynchronous | FileOptions.SequentialScan);
+        await using (source.ConfigureAwait(false))
+        {
+            if (source.Length != stored.Length)
+            {
+                return false;
+            }
+
+            byte[] chunk = new byte[Math.Min(CopyBufferSize, Math.Max(1, stored.Length))];
+            int position = 0;
+            while (position < stored.Length)
+            {
+                int read = await source.ReadAsync(chunk, cancellationToken).ConfigureAwait(false);
+                if (read == 0 || !chunk.AsSpan(0, read).SequenceEqual(stored.AsSpan(position, Math.Min(read, stored.Length - position))))
+                {
+                    return false;
+                }
+
+                position += read;
+            }
+
+            return true;
         }
     }
 
