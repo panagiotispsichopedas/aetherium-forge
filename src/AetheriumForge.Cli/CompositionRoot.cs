@@ -1,8 +1,10 @@
 using AetheriumForge.Cli.Hosting;
 using AetheriumForge.Cli.Pipeline;
+using AetheriumForge.Core.Archives;
 using AetheriumForge.Core.Discovery;
 using AetheriumForge.Core.Imaging;
 using AetheriumForge.Core.Jobs;
+using AetheriumForge.Core.Packaging;
 using AetheriumForge.Core.Pipeline;
 using AetheriumForge.Core.Projects;
 using AetheriumForge.Core.Rules;
@@ -77,6 +79,10 @@ internal static class CompositionRoot
             sp.GetRequiredService<ILogger<GameLocator>>()));
         services.AddSingleton(_ => new ProfileLocator());
         services.AddSingleton(sp => new TextureScanner(sp.GetRequiredService<ILogger<TextureScanner>>()));
+
+        // Packaging writers (M6)
+        services.AddSingleton<IBsaArchiveWriter>(sp => new BsaWriter(sp.GetRequiredService<ILogger<BsaWriter>>()));
+        services.AddSingleton<IPluginWriter>(sp => new EslPluginWriter(sp.GetRequiredService<ILogger<EslPluginWriter>>()));
 
         if (forge is not null)
         {

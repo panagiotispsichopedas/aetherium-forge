@@ -30,6 +30,10 @@ public static class AppHost
         var services = builder.Services;
         services.AddSingleton(TimeProvider.System);
 
+        // ── CORE: packaging writers (M6) ── BSA archive and ESL plugin writers (IMPLEMENTATION_GUIDE §6, §7).
+        services.AddSingleton<Core.Packaging.IBsaArchiveWriter>(sp => new Core.Archives.BsaWriter(sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<Core.Archives.BsaWriter>>()));
+        services.AddSingleton<Core.Packaging.IPluginWriter>(sp => new Core.Packaging.EslPluginWriter(sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<Core.Packaging.EslPluginWriter>>()));
+
         // ── SHELL: app settings (app.db), theme, navigation guards (M5b) ──
         // app.db replaces app-settings.json and models-page.json; it imports them once on first use. AppSettingsStartup runs first so the
         // window opens in the stored theme.
