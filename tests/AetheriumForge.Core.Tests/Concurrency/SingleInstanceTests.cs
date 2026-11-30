@@ -138,6 +138,9 @@ public sealed class SingleInstanceTests
         using var child = await ChildHolder.CreateMutexAsync(_mutexName);
         await child.KillAsync();
 
+        // The process object is signalled before the kernel has always run down its handle table, so the named mutex can outlive the exit
+        // briefly (seen on loaded CI runners). Wait until the name is gone, then check the claim once: a mutex that never goes away still fails.
+        await WaitUntilAsync(() => !MutexExists(_mutexName), TimeSpan.FromSeconds(30));
         var first = SingleInstance.TryAcquire(_mutexName, _pipeName, null, out var instance);
         instance?.Dispose();
 
@@ -152,9 +155,22 @@ public sealed class SingleInstanceTests
         Assert.Equal($"AetheriumForge.App.Activate.{identity.User!.Value}", SingleInstance.DefaultPipeName);
     }
 
-    private static async Task WaitUntilAsync(Func<bool> condition)
+    private static bool MutexExists(string name)
     {
-        var deadline = DateTime.UtcNow.AddSeconds(5);
+        if (!Mutex.TryOpenExisting(name, out var mutex))
+        {
+            return false;
+        }
+
+        mutex.Dispose();
+        return true;
+    }
+
+    private static Task WaitUntilAsync(Func<bool> condition) => WaitUntilAsync(condition, TimeSpan.FromSeconds(5));
+
+    private static async Task WaitUntilAsync(Func<bool> condition, TimeSpan timeout)
+    {
+        var deadline = DateTime.UtcNow.Add(timeout);
         while (!condition() && DateTime.UtcNow < deadline)
         {
             await Task.Delay(20, TestContext.Current.CancellationToken);
