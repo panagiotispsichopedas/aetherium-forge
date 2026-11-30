@@ -24,7 +24,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
     /// <param name="pages">The view model of each page.</param>
     /// <param name="status">The shell status (project card, run, GPU).</param>
     /// <param name="theme">The theme switch, or <see langword="null"/> to hide it.</param>
-    public MainWindowViewModel(INavigationService navigation, IReadOnlyDictionary<AppPage, object> pages, ShellStatusViewModel status, IThemeService? theme = null)
+    /// <param name="walkthrough">The first-run walkthrough banner, or <see langword="null"/> for none; it is loaded here.</param>
+    public MainWindowViewModel(INavigationService navigation, IReadOnlyDictionary<AppPage, object> pages, ShellStatusViewModel status, IThemeService? theme = null, WalkthroughViewModel? walkthrough = null)
     {
         ArgumentNullException.ThrowIfNull(navigation);
         ArgumentNullException.ThrowIfNull(pages);
@@ -34,6 +35,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         _pages = pages;
         _theme = theme;
         Status = status;
+        Walkthrough = walkthrough;
         Steps = [.. AppSteps.Workflow.Select(step => new StepViewModel(step))];
         Tool = new StepViewModel(AppStep.ModelsGpu);
         _styleTrackers = [.. AppSteps.PagesOf(AppStep.Style).Select(p => pages.GetValueOrDefault(p)).OfType<IUnsavedChangesTracker>()];
@@ -59,10 +61,18 @@ public sealed partial class MainWindowViewModel : ObservableObject
         ShowPage(navigation.Current);
         navigation.Navigated += (_, page) => ShowPage(page);
         UpdateSteps();
+        if (walkthrough is not null)
+        {
+            // Reads app.db; the banner stays hidden until it knows whether the walkthrough was dismissed.
+            _ = walkthrough.LoadAsync();
+        }
     }
 
     /// <summary>Gets the shell status.</summary>
     public ShellStatusViewModel Status { get; }
+
+    /// <summary>Gets the first-run walkthrough banner, or <see langword="null"/>.</summary>
+    public WalkthroughViewModel? Walkthrough { get; }
 
     /// <summary>Gets the numbered workflow steps.</summary>
     public IReadOnlyList<StepViewModel> Steps { get; }
@@ -130,6 +140,11 @@ public sealed partial class MainWindowViewModel : ObservableObject
     /// <returns>A task that completes when it is stored.</returns>
     [RelayCommand]
     public Task SetThemeAsync(ThemePreference preference) => _theme?.SetAsync(preference) ?? Task.CompletedTask;
+
+    /// <summary>Runs a page shortcut (Ctrl+Enter, Space, Ctrl+S) on the current page.</summary>
+    /// <param name="shortcut">The shortcut.</param>
+    /// <returns><see langword="true"/> when the current page ran it.</returns>
+    public bool InvokeShortcut(PageShortcut shortcut) => CurrentPage is IPageShortcuts page && page.TryInvoke(shortcut);
 
     /// <summary>Recomputes every step's status (also called when Rules or Compare report unsaved changes).</summary>
     internal void UpdateSteps()

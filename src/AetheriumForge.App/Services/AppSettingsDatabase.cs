@@ -40,6 +40,9 @@ public static class AppSettingKeys
     /// <summary>Whether the first-run model prompt was answered with "Later" (<c>true</c> / <c>false</c>).</summary>
     public const string FirstRunPromptDismissed = "models.firstRunPromptDismissed";
 
+    /// <summary>Whether the first-run walkthrough (Project → Style → Forge) was dismissed (<c>true</c> / <c>false</c>).</summary>
+    public const string WalkthroughDismissed = "walkthrough.dismissed";
+
     /// <summary>The theme override: <c>System</c>, <c>Light</c> or <c>Dark</c>.</summary>
     public const string Theme = "theme";
 

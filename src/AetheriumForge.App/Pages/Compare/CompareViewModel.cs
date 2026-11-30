@@ -36,6 +36,12 @@ public sealed partial class CompareViewModel : ObservableObject, IUnsavedChanges
     /// <summary>The banner shown while a pipeline run is active.</summary>
     public const string RunActiveReason = "A run is active. New GPU previews and rule changes (Apply, Use model) are locked until it ends; cached previews still work.";
 
+    /// <summary>How far an arrow key pans the preview, in screen pixels.</summary>
+    public const double PanKeyStep = 48;
+
+    /// <summary>How far <c>[</c> or <c>]</c> moves the split, as a fraction of the image width.</summary>
+    public const double SplitKeyStep = 0.05;
+
     private const int SearchLimit = 200;
     private const int ThumbnailSide = 128;
     private static readonly int[] ZoomSteps = [100, 150, 200, 300, 400];
@@ -392,6 +398,49 @@ public sealed partial class CompareViewModel : ObservableObject, IUnsavedChanges
         await LoadLayerAsync(LookScope.All);
         await LoadLayerAsync(LookScope.Group);
         UpdateRunState();
+    }
+
+    /// <summary>
+    /// Reloads only the project's rules (groups and their models), keeping the look layers and their unsaved edits: used after the groups
+    /// were applied but the looks failed to save.
+    /// </summary>
+    /// <returns>A task that completes when the rules are reloaded.</returns>
+    public async Task RefreshRulesAsync()
+    {
+        if (!_data.HasProject)
+        {
+            return;
+        }
+
+        try
+        {
+            _rules = await _data.LoadRulesAsync(CancellationToken.None);
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or System.Text.Json.JsonException)
+        {
+            ReportError("Could not load the project's rules", ex);
+            return;
+        }
+
+        var names = _rules.Groups.Select(group => group.Name).ToList();
+        if (!names.SequenceEqual(Groups, StringComparer.Ordinal))
+        {
+            var shown = SelectedGroup;
+            Groups.Clear();
+            foreach (var name in names)
+            {
+                Groups.Add(name);
+            }
+
+            if (FindGroup(shown) is null)
+            {
+                // The shown group was renamed or removed: show the Style selection, or the first group.
+                SelectedGroup = FindGroup(_selection?.SelectedGroup) ?? Groups.FirstOrDefault();
+                return;
+            }
+        }
+
+        LoadGroupModel();
     }
 
     /// <summary>Fills the strip with <see cref="SampleCount"/> random jobs of the selected group.</summary>
@@ -770,6 +819,49 @@ public sealed partial class CompareViewModel : ObservableObject, IUnsavedChanges
     /// <summary>Moves the split line to a screen x offset from the image's left edge.</summary>
     /// <param name="offset">The offset in screen pixels.</param>
     public void SetSplitFromOffset(double offset) => Split = DisplayWidth <= 0 ? 0.5 : Math.Clamp(offset / DisplayWidth, 0.0, 1.0);
+
+    /// <summary>Moves the split line by a fraction of the image width (the <c>[</c> and <c>]</c> keys), clamped to the image.</summary>
+    /// <param name="delta">The change, for example <see cref="SplitKeyStep"/> or its negative.</param>
+    public void MoveSplit(double delta) => Split = Math.Clamp(Split + delta, 0.0, 1.0);
+
+    /// <summary>Runs a preview key: arrows pan by <see cref="PanKeyStep"/> pixels, <c>+</c>/<c>-</c> zoom, <c>[</c>/<c>]</c> move the split.</summary>
+    /// <param name="key">The key.</param>
+    /// <returns><see langword="true"/> when the key is a preview key.</returns>
+    public bool HandlePreviewKey(PreviewKey key)
+    {
+        switch (key)
+        {
+            // An arrow shows more of that side: the image moves the other way.
+            case PreviewKey.Left:
+                PanBy(PanKeyStep, 0);
+                break;
+            case PreviewKey.Right:
+                PanBy(-PanKeyStep, 0);
+                break;
+            case PreviewKey.Up:
+                PanBy(0, PanKeyStep);
+                break;
+            case PreviewKey.Down:
+                PanBy(0, -PanKeyStep);
+                break;
+            case PreviewKey.ZoomIn:
+                ZoomIn();
+                break;
+            case PreviewKey.ZoomOut:
+                ZoomOut();
+                break;
+            case PreviewKey.SplitLeft:
+                MoveSplit(-SplitKeyStep);
+                break;
+            case PreviewKey.SplitRight:
+                MoveSplit(SplitKeyStep);
+                break;
+            default:
+                return false;
+        }
+
+        return true;
+    }
 
     partial void OnSelectedGroupChanged(string? value)
     {

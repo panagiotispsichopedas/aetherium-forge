@@ -149,6 +149,7 @@ public sealed partial class ScanViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(HasProject))]
     [NotifyCanExecuteChangedFor(nameof(RescanCommand))]
     [NotifyCanExecuteChangedFor(nameof(GoToQueueCommand))]
+    [NotifyCanExecuteChangedFor(nameof(GoToStyleCommand))]
     private string? _openProjectRoot;
 
     /// <summary>Gets or sets a value indicating whether a scan runs.</summary>
@@ -345,6 +346,10 @@ public sealed partial class ScanViewModel : ObservableObject
     /// <summary>Shows the Queue page.</summary>
     [RelayCommand(CanExecute = nameof(HasProject))]
     private void GoToQueue() => _navigation.NavigateTo(AppPage.Queue);
+
+    /// <summary>Shows the next workflow step, Style ("Next: Style").</summary>
+    [RelayCommand(CanExecute = nameof(HasProject))]
+    private void GoToStyle() => _navigation.NavigateTo(AppPage.Style);
 
     /// <summary>Hides the inline error.</summary>
     [RelayCommand]

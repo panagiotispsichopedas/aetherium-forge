@@ -454,16 +454,16 @@ The app follows the workflow, not the build order. The left rail is a **stepper*
 
 | Step | Replaces | Contents |
 |---|---|---|
-| **1 · Project** | Scan | Game detection, project folder, scan and rescan, a trimmed summary (four tiles), "Next: Style". |
+| **1 · Project** | Scan | Game detection, project folder, scan and rescan, a trimmed summary (four tiles: Textures to forge, Vanilla textures found, Skipped, Estimated output), "Next: Style". |
 | **2 · Style** | Rules + Compare | Groups on the left (drag to reorder; first match wins), a large before/after preview in the centre with the sample strip, and a right panel with **Matching** (patterns, size range, kinds), **Output** (model, largest size, scale) and **Look** (§8 sliders and presets) tabs. Every group setting is edited here and only here, including the model and relief (normal strength). One action bar: Apply, Revert, unsaved-changes indicator, and confirmation before finished textures change. |
-| **3 · Forge** | Run + Queue | **Pre-flight checklist** (project scanned, models installed, GPU calibrated, texconv found, disk space), each failed check with a fix button. Start is disabled until the required checks pass. Below it: overall progress and ETA, stage lanes, and tabs In progress / Queued / Failed / Done / Log. Filters and bulk actions (Retry, Skip, Re-queue) live in the tabs and are locked with a visible reason while forging. |
+| **3 · Forge** | Run + Queue | **Pre-flight checklist** (project scanned, models installed, GPU calibrated, texconv found, disk space), each failed check with a fix button. Start is disabled until the required checks pass. Below it: overall progress and ETA, stage lanes, and six tabs In progress / Queued / Failed / Done / Skipped / Log (Skipped shows what the rules or the user skipped, so Change model can bring it back). Filters and bulk actions (Retry, Skip, Re-queue, Change model) live in the tabs and are locked with a visible reason while forging. When Start is unavailable, a banner says why and carries the fix button of the first failed required check. The checks re-run (debounced, about 300 ms) when Forge opens, the project or the run's model changes, and a run ends. |
 | **4 · Package** | Package | M6 (below). |
 | Models & GPU (tool) | Models + Settings | Downloads, calibration, adapter, advanced settings. Also reached from pre-flight fixes. |
 
 **Rules for every page**
 - The primary action sits bottom-right in an `ActionBar`. Destructive choices are never the accent or the default.
-- Errors, warnings and info use one `StatusBanner` pattern. Blocked actions always say why and offer the fix.
-- While forging, Scan, Rescan, Open project and Apply are locked, with a banner. Leaving a page with unsaved changes asks first.
+- Errors, warnings and info use one `StatusBanner` pattern, with a severity that matches the message (a hint or a busy GPU is a warning, a failed run an error). Blocked actions always say why and offer the fix (Style's blocked Apply: Go to Forge, Show the problem or Go to Project; Forge's blocked Start: the failed check's fix).
+- While forging, Scan, Rescan, Open project and Apply are locked, with a banner. Leaving a page with unsaved changes asks first, and so does picking another group in Style while the Group look has unsaved edits (No keeps the edited group).
 - **Theme:** follows the OS by default. The user can override it in Models & GPU → Settings (or the rail menu): **System / Light / Dark**, applied instantly through `RequestedThemeVariant`.
   - The choice is stored in the app-level settings database `%LOCALAPPDATA%\AetheriumForge\app.db` (SQLite, table `setting(key TEXT PRIMARY KEY, value TEXT)`), not in a project.
   - App preferences that were in `app-settings.json` (recent projects, last project, first-run dismissal) move to the same database, with a one-time import of the old file.
@@ -474,13 +474,15 @@ The app follows the workflow, not the build order. The left rail is a **stepper*
   - One card style.
   - Shared controls: `PageHeader`, `ActionBar`, `StatusBanner`, `EmptyState`, `StatTile`, `StageLane`, `ChecklistItem`, `ConfirmFlyout`.
   - No hex colours in views.
-- **Accessibility:** `AutomationProperties.Name` on every icon button; state is never shown by colour alone.
-- **Keys:** `Ctrl+1…4` steps, `Ctrl+Enter` start, `Space` pause, `Ctrl+S` apply. In the preview, arrows pan, `+`/`-` zoom and `[`/`]` move the split.
+- **Accessibility:** `AutomationProperties.Name` on every icon button (a test scans every view, like the hex-colour test); state is never shown by colour alone (banners, checks and steps carry a glyph and a spoken label, inline errors start with ✖).
+- **Keys:** `Ctrl+1…4` steps, `Ctrl+Enter` start (Forge), `Space` pause / resume (Forge; not while a text box has the focus, and a focused button keeps its own Space), `Ctrl+S` apply (Style). The main window routes these three to the current page wherever the focus is (`IPageShortcuts`). In the preview (click it or tab to it first), arrows pan, `+`/`-` zoom and `[`/`]` move the split. `Ctrl+R` renders and `Ctrl+Z` undoes a render in Style.
+- **First-run walkthrough:** a "Getting started" banner above every page leads a new user Project → Style → Forge: scan, keep the default style (or adjust and apply), fix the failed pre-flight checks, then Start. Each stage has a button to the page that has the next action ("Back to Forge" after a fix opened Models & GPU), so there is no dead end. ✕ or "Finish the guide" dismisses it for good (`walkthrough.dismissed` in app.db).
 - **Wording:**
   - "Textures to forge" (not "Gaps").
   - "Largest size" / "Up to ×N" (not "Cap" / "Max factor").
-  - "Relief" for normal strength, "Shine" for specular scale.
-  - "Fast preview" (not "draft").
+  - "Relief" for normal strength, "Shine" for specular scale (in every UI string, including the Look rows and the look summaries).
+  - "Fast preview" (not "draft"). Since phase B the preview renders only on Render, so no draft render is shown to the user.
+  - Core APIs and database columns keep their names (`Cap`, `MaxFactor`, `NormalStrength`, `SpecularScale`, the gap set).
 
 ### Screen contents (as built in M4/M5; the structure above regroups them)
 

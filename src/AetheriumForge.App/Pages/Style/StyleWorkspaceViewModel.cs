@@ -2,6 +2,7 @@ using System.ComponentModel;
 using AetheriumForge.App.Pages.Compare;
 using AetheriumForge.App.Pages.Rules;
 using AetheriumForge.App.Services;
+using AetheriumForge.App.Shell;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 
@@ -20,6 +21,22 @@ public enum StyleTab
     Look,
 }
 
+/// <summary>The fix the blocked-Apply banner offers.</summary>
+public enum ApplyBlockedFix
+{
+    /// <summary>No fix button.</summary>
+    None,
+
+    /// <summary>A run is active: open Forge (pause or stop it there).</summary>
+    OpenForge,
+
+    /// <summary>A group value is invalid: select the group with the problem.</summary>
+    ShowProblem,
+
+    /// <summary>No project is open: open step 1 (Project).</summary>
+    OpenProject,
+}
+
 /// <summary>
 /// The Style workspace (IMPLEMENTATION_GUIDE §14 "2 · Style"): one page over the Rules editor (<see cref="RulesViewModel"/>: groups,
 /// matching and output) and the Compare preview and Look panel (<see cref="CompareViewModel"/>). Every group setting is edited here, and one
@@ -32,20 +49,25 @@ public enum StyleTab
 /// <para><b>Relief</b> (normal strength) is a Look control here; the Rules editor's own field is hidden and its Apply keeps the stored relief
 /// (<see cref="RulesViewModel.LookOwnsNormalStrength"/>).</para>
 /// </remarks>
-public sealed partial class StyleWorkspaceViewModel : ObservableObject, IUnsavedChangesTracker
+public sealed partial class StyleWorkspaceViewModel : ObservableObject, IUnsavedChangesTracker, IPageShortcuts
 {
     /// <summary>The note shown when the selected group is not in the stored rules yet (added or renamed, not applied).</summary>
     public const string UnappliedGroupNote = "This group is not applied yet, so it has no textures to preview. Apply to preview it.";
 
     private readonly IStyleSelection? _selection;
+    private readonly ICompareDialogs? _dialogs;
+    private readonly INavigationService? _navigation;
     private RuleGroupViewModel? _watchedGroup;
     private bool _syncing;
+    private bool _revertingSelection;
 
     /// <summary>Initializes a new instance of the <see cref="StyleWorkspaceViewModel"/> class.</summary>
     /// <param name="rules">The group editor.</param>
     /// <param name="compare">The preview and Look panel.</param>
     /// <param name="selection">The group shown in the preview, shared with <paramref name="compare"/>; <see langword="null"/> drives it directly.</param>
-    public StyleWorkspaceViewModel(RulesViewModel rules, CompareViewModel compare, IStyleSelection? selection = null)
+    /// <param name="dialogs">Asks before a group switch drops unsaved Group-scope look edits; <see langword="null"/> never asks.</param>
+    /// <param name="navigation">Opens the pages the blocked-Apply fixes point to; <see langword="null"/> hides those fixes.</param>
+    public StyleWorkspaceViewModel(RulesViewModel rules, CompareViewModel compare, IStyleSelection? selection = null, ICompareDialogs? dialogs = null, INavigationService? navigation = null)
     {
         ArgumentNullException.ThrowIfNull(rules);
         ArgumentNullException.ThrowIfNull(compare);
@@ -53,6 +75,8 @@ public sealed partial class StyleWorkspaceViewModel : ObservableObject, IUnsaved
         Rules = rules;
         Compare = compare;
         _selection = selection;
+        _dialogs = dialogs;
+        _navigation = navigation;
         rules.LookOwnsNormalStrength = true;
 
         rules.PropertyChanged += OnRulesChanged;
@@ -127,6 +151,26 @@ public sealed partial class StyleWorkspaceViewModel : ObservableObject, IUnsaved
         : HasGroupChanges && !Rules.HasProject ? "Open or scan a project first."
         : null;
 
+    /// <summary>Gets the fix the blocked-Apply banner offers.</summary>
+    public ApplyBlockedFix ApplyFix =>
+        ApplyBlockedReason is null ? ApplyBlockedFix.None
+        : Rules.IsRunActive ? (_navigation is null ? ApplyBlockedFix.None : ApplyBlockedFix.OpenForge)
+        : HasGroupChanges && Rules.ValidationError is not null ? ApplyBlockedFix.ShowProblem
+        : _navigation is null ? ApplyBlockedFix.None
+        : ApplyBlockedFix.OpenProject;
+
+    /// <summary>Gets the text of the blocked-Apply fix button.</summary>
+    public string ApplyFixLabel => ApplyFix switch
+    {
+        ApplyBlockedFix.OpenForge => "Go to Forge",
+        ApplyBlockedFix.ShowProblem => "Show the problem",
+        ApplyBlockedFix.OpenProject => "Go to Project",
+        _ => string.Empty,
+    };
+
+    /// <summary>Gets a value indicating whether the blocked-Apply banner shows a fix button.</summary>
+    public bool HasApplyFix => ApplyFix != ApplyBlockedFix.None;
+
     /// <summary>Gets the note under the preview when the selected group cannot be previewed yet, or <see langword="null"/>.</summary>
     [ObservableProperty]
     public partial string? PreviewNote { get; private set; }
@@ -145,6 +189,7 @@ public sealed partial class StyleWorkspaceViewModel : ObservableObject, IUnsaved
     {
         IsApplying = true;
         var messages = new List<string>(2);
+        var rulesApplied = false;
         try
         {
             if (HasGroupChanges)
@@ -158,6 +203,7 @@ public sealed partial class StyleWorkspaceViewModel : ObservableObject, IUnsaved
                 }
 
                 messages.Add(Rules.StatusMessage ?? "Group changes applied.");
+                rulesApplied = true;
             }
 
             var looksApplied = true;
@@ -173,6 +219,13 @@ public sealed partial class StyleWorkspaceViewModel : ObservableObject, IUnsaved
             if (looksApplied)
             {
                 await Compare.RefreshAsync();
+                SyncPreviewGroup();
+            }
+            else if (rulesApplied)
+            {
+                // The groups changed (models, new or renamed groups) but the looks did not save: reload only the preview's rules, so the
+                // unsaved look edits stay for another try.
+                await Compare.RefreshRulesAsync();
                 SyncPreviewGroup();
             }
 
@@ -191,6 +244,46 @@ public sealed partial class StyleWorkspaceViewModel : ObservableObject, IUnsaved
     {
         RevertAll();
         StatusMessage = "Unsaved changes reverted.";
+    }
+
+    /// <summary>Runs the blocked-Apply banner's fix.</summary>
+    [RelayCommand]
+    public void FixApplyBlocked()
+    {
+        switch (ApplyFix)
+        {
+            case ApplyBlockedFix.OpenForge:
+                _navigation?.NavigateTo(AppPage.Forge);
+                break;
+            case ApplyBlockedFix.OpenProject:
+                _navigation?.NavigateTo(AppPage.Scan);
+                break;
+            case ApplyBlockedFix.ShowProblem:
+                // A group's error shows on the Matching and Output tabs; a rule-wide problem (minimum size, exclusions) on Matching.
+                if (Rules.Groups.FirstOrDefault(group => group.HasError) is { } broken)
+                {
+                    Rules.SelectedGroup = broken;
+                }
+
+                if (SelectedTab == StyleTab.Look || Rules.SelectedGroup is not { HasError: true })
+                {
+                    SelectedTab = StyleTab.Matching;
+                }
+
+                break;
+        }
+    }
+
+    /// <inheritdoc />
+    public bool TryInvoke(PageShortcut shortcut)
+    {
+        if (shortcut == PageShortcut.Apply && ApplyCommand.CanExecute(null))
+        {
+            ApplyCommand.Execute(null);
+            return true;
+        }
+
+        return false;
     }
 
     /// <summary>Makes the model shown in the preview the edited group's model (applied with the other edits).</summary>
@@ -241,9 +334,18 @@ public sealed partial class StyleWorkspaceViewModel : ObservableObject, IUnsaved
                 RaiseUnsaved();
                 break;
             case nameof(RulesViewModel.SelectedGroup):
+                var previous = _watchedGroup;
                 WatchSelectedGroup();
-                SyncPreviewGroup();
                 OnPropertyChanged(nameof(CanUsePreviewModel));
+                if (!_revertingSelection && _dialogs is not null && SwitchDropsGroupLook())
+                {
+                    _ = ConfirmGroupSwitchAsync(previous, Rules.SelectedGroup);
+                }
+                else
+                {
+                    SyncPreviewGroup();
+                }
+
                 break;
         }
     }
@@ -275,6 +377,53 @@ public sealed partial class StyleWorkspaceViewModel : ObservableObject, IUnsaved
                 break;
         }
     }
+
+    /// <summary>Gets whether showing the selected group in the preview would reload the Group look layer over unsaved Group-scope edits.</summary>
+    private bool SwitchDropsGroupLook()
+    {
+        var stored = StoredGroup(Rules.SelectedGroup?.Name.Trim());
+        return stored is not null
+            && !string.Equals(stored, Compare.SelectedGroup, StringComparison.Ordinal)
+            && !Compare.Look.Working(LookScope.Group).Equals(Compare.Look.Saved(LookScope.Group));
+    }
+
+    /// <summary>Asks before a group switch drops unsaved Group-scope look edits; No keeps the previous group selected.</summary>
+    private async Task ConfirmGroupSwitchAsync(RuleGroupViewModel? previous, RuleGroupViewModel? target)
+    {
+        var from = Compare.SelectedGroup;
+        var to = target?.Name.Trim();
+        var discard = await _dialogs!.ConfirmAsync(
+            "Unsaved look changes",
+            $"The look edits for the group '{from}' are not applied yet. Showing '{to}' discards them.\n\nDiscard them and show '{to}'? Choose No to stay on '{from}' and apply them first.");
+        if (!ReferenceEquals(Rules.SelectedGroup, target))
+        {
+            // The selection moved on while the question was open.
+            return;
+        }
+
+        if (discard)
+        {
+            SyncPreviewGroup();
+            return;
+        }
+
+        _revertingSelection = true;
+        try
+        {
+            Rules.SelectedGroup = previous is not null && Rules.Groups.Contains(previous)
+                ? previous
+                : Rules.Groups.FirstOrDefault(group => string.Equals(group.Name.Trim(), from, StringComparison.OrdinalIgnoreCase));
+        }
+        finally
+        {
+            _revertingSelection = false;
+        }
+
+        SyncPreviewGroup();
+    }
+
+    private string? StoredGroup(string? name) =>
+        name is null ? null : Compare.Groups.FirstOrDefault(g => string.Equals(g, name, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>Follows the selected group's name (the preview and its note) and model ("Use for group").</summary>
     private void WatchSelectedGroup()
@@ -341,6 +490,9 @@ public sealed partial class StyleWorkspaceViewModel : ObservableObject, IUnsaved
         OnPropertyChanged(nameof(UnsavedText));
         OnPropertyChanged(nameof(UnsavedChangesDescription));
         OnPropertyChanged(nameof(ApplyBlockedReason));
+        OnPropertyChanged(nameof(ApplyFix));
+        OnPropertyChanged(nameof(ApplyFixLabel));
+        OnPropertyChanged(nameof(HasApplyFix));
         ApplyCommand.NotifyCanExecuteChanged();
         RevertCommand.NotifyCanExecuteChanged();
     }

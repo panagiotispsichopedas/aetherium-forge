@@ -6,9 +6,7 @@
              xmlns:c="using:AetheriumForge.App.Controls"
              x:Class="AetheriumForge.App.Pages.Forge.ForgeWorkspaceView"
              x:DataType="forge:ForgeWorkspaceViewModel">
-  <UserControl.KeyBindings>
-    <KeyBinding Gesture="Ctrl+Enter" Command="{Binding StartCommand}" />
-  </UserControl.KeyBindings>
+  <!-- Ctrl+Enter (Start) and Space (pause / resume) are routed here by the main window (IPageShortcuts), wherever the focus is. -->
 
   <DockPanel>
     <!-- Header: project and run options -->
@@ -29,20 +27,25 @@
       <c:ActionBar.Leading>
         <StackPanel Spacing="2">
           <TextBlock Text="{Binding Run.StateText, StringFormat='State: {0}'}" FontWeight="SemiBold" />
-          <TextBlock Text="{Binding StartBlockedReason}" Classes="muted" TextWrapping="Wrap"
-                     IsVisible="{Binding StartBlockedReason, Converter={x:Static ObjectConverters.IsNotNull}}" />
+          <!-- Blocked Start: why, and the fix of the first failed required check -->
+          <c:StatusBanner Kind="Warning" Message="{Binding StartBlockedReason, StringFormat='Start is unavailable: {0}'}"
+                          IsVisible="{Binding StartBlockedReason, Converter={x:Static ObjectConverters.IsNotNull}}">
+            <Button Content="{Binding BlockingCheck.FixLabel, FallbackValue=''}" Command="{Binding BlockingCheck.FixCommand, FallbackValue={x:Null}}"
+                    CommandParameter="{Binding BlockingCheck.Fix, FallbackValue={x:Null}}"
+                    IsVisible="{Binding BlockingCheck, Converter={x:Static ObjectConverters.IsNotNull}}" />
+          </c:StatusBanner>
         </StackPanel>
       </c:ActionBar.Leading>
       <StackPanel Orientation="Horizontal" Spacing="8">
         <Button Content="Stop" Command="{Binding Run.StopCommand}" MinWidth="80" ToolTip.Tip="Finish the jobs in flight, then stop; the rest stays queued" />
-        <Button Content="Pause" Command="{Binding Run.PauseCommand}" MinWidth="80" />
-        <Button Content="Resume" Command="{Binding Run.ResumeCommand}" MinWidth="80" />
+        <Button Content="Pause" Command="{Binding Run.PauseCommand}" MinWidth="80" ToolTip.Tip="Pause after the current tiles (Space)" />
+        <Button Content="Resume" Command="{Binding Run.ResumeCommand}" MinWidth="80" ToolTip.Tip="Resume the paused run (Space)" />
         <Button Content="Start" Command="{Binding StartCommand}" Classes="accent" MinWidth="96" ToolTip.Tip="Start forging the queued textures (Ctrl+Enter)" />
       </StackPanel>
     </c:ActionBar>
 
     <StackPanel DockPanel.Dock="Top" Spacing="12" Margin="0,0,0,12">
-      <c:StatusBanner Kind="Danger" Message="{Binding Run.StatusMessage}" IsVisible="{Binding Run.StatusMessage, Converter={x:Static ObjectConverters.IsNotNull}}" />
+      <c:StatusBanner Kind="{Binding Run.StatusKind}" Message="{Binding Run.StatusMessage}" IsVisible="{Binding Run.StatusMessage, Converter={x:Static ObjectConverters.IsNotNull}}" />
 
       <!-- Pre-flight checklist -->
       <Border Classes="card" Padding="12">

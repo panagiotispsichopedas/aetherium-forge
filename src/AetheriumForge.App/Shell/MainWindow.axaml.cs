@@ -36,6 +36,26 @@ public sealed partial class MainWindow : Window
         _unsaved = unsaved;
         _logger = logger;
         Closing += OnClosing;
+
+        // Ctrl shortcuts tunnel, so a focused button never takes Ctrl+Enter as its own Enter (a focused Stop must not stop the run). Space
+        // bubbles and only when unhandled: a focused button, list or combo box keeps its own Space, and a text box its own typing.
+        AddHandler(KeyDownEvent, OnPageShortcutKeyDown, Avalonia.Interactivity.RoutingStrategies.Tunnel);
+        AddHandler(KeyDownEvent, OnPageShortcutKeyDown, Avalonia.Interactivity.RoutingStrategies.Bubble);
+    }
+
+    private void OnPageShortcutKeyDown(object? sender, Avalonia.Input.KeyEventArgs e)
+    {
+        var tunnelling = e.Route == Avalonia.Interactivity.RoutingStrategies.Tunnel;
+        if (e.Handled || DataContext is not MainWindowViewModel viewModel || tunnelling != (e.KeyModifiers != Avalonia.Input.KeyModifiers.None))
+        {
+            return;
+        }
+
+        var textInputFocused = FocusManager?.GetFocusedElement() is TextBox;
+        if (PageShortcutKeys.From(e.Key, e.KeyModifiers, textInputFocused) is { } shortcut && viewModel.InvokeShortcut(shortcut))
+        {
+            e.Handled = true;
+        }
     }
 
     private async void OnClosing(object? sender, WindowClosingEventArgs e)

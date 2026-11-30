@@ -199,5 +199,36 @@ public sealed class PreflightViewModelTests : IAsyncLifetime
         Assert.Equal(2048L * 1024 * 4 / 3, bytes);
     }
 
+    [Fact]
+    public void RequestRecheck_BeforeTheDelay_DoesNotCheck()
+    {
+        var time = new Pipeline.Progress.ManualTimeProvider();
+        var preflight = new PreflightViewModel(_session, _probe, _navigation, timeProvider: time);
+
+        preflight.RequestRecheck();
+        time.Advance(PreflightViewModel.DefaultRecheckDelay / 2);
+
+        Assert.Equal(0, _probe.TexconvLookups);
+    }
+
+    [Fact]
+    public async Task RequestRecheck_Burst_ChecksOnce()
+    {
+        var time = new Pipeline.Progress.ManualTimeProvider();
+        var preflight = new PreflightViewModel(_session, _probe, _navigation, timeProvider: time);
+
+        preflight.RequestRecheck();
+        preflight.RequestRecheck();
+        preflight.RequestRecheck();
+        time.Advance(PreflightViewModel.DefaultRecheckDelay);
+        var deadline = DateTime.UtcNow.AddSeconds(10);
+        while ((_probe.TexconvLookups == 0 || preflight.IsChecking) && DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(10, Ct);
+        }
+
+        Assert.Equal((1, true), (_probe.TexconvLookups, preflight.RequiredPassed));
+    }
+
     private PreflightViewModel Create() => new(_session, _probe, _navigation, () => _modelOverride);
 }

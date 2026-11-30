@@ -1,6 +1,8 @@
 using System.Collections.ObjectModel;
 using System.Globalization;
+using AetheriumForge.App.Controls;
 using AetheriumForge.App.Services;
+using AetheriumForge.Core.Concurrency;
 using AetheriumForge.Core.Gpu;
 using AetheriumForge.Core.Imaging;
 using AetheriumForge.Core.Pipeline;
@@ -204,6 +206,10 @@ public sealed partial class RunViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     private string? _statusMessage;
 
+    /// <summary>Gets the severity of <see cref="StatusMessage"/>: a hint or a recoverable problem is a warning, a failed run an error.</summary>
+    [ObservableProperty]
+    private BannerKind _statusKind = BannerKind.Warning;
+
     /// <summary>Gets jobs done in this run.</summary>
     [ObservableProperty]
     private int _done;
@@ -380,13 +386,13 @@ public sealed partial class RunViewModel : ObservableObject, IDisposable
         catch (IOException ex)
         {
             LogCatalogFailed(_logger, ex);
-            StatusMessage = $"Could not list the installed models: {ex.Message}";
+            SetStatus($"Could not list the installed models: {ex.Message}", BannerKind.Warning);
             return;
         }
         catch (UnauthorizedAccessException ex)
         {
             LogCatalogFailed(_logger, ex);
-            StatusMessage = $"Could not list the installed models: {ex.Message}";
+            SetStatus($"Could not list the installed models: {ex.Message}", BannerKind.Warning);
             return;
         }
 
@@ -413,7 +419,7 @@ public sealed partial class RunViewModel : ObservableObject, IDisposable
         {
             if (JobLimit is not { } value || value < 1)
             {
-                StatusMessage = "The job limit must be 1 or greater.";
+                SetStatus("The job limit must be 1 or greater.", BannerKind.Warning);
                 return;
             }
 
@@ -432,7 +438,9 @@ public sealed partial class RunViewModel : ObservableObject, IDisposable
         {
             // Top of a UI command: any start or run failure is logged and shown, never left to crash the app.
             LogStartFailed(_logger, ex);
-            StatusMessage = ex.Message;
+
+            // Busy GPU or project: nothing failed, the user can retry once the other program is done.
+            SetStatus(ex.Message, ex is GpuBusyException or ProjectLockedException ? BannerKind.Warning : BannerKind.Danger);
         }
         finally
         {
@@ -442,6 +450,12 @@ public sealed partial class RunViewModel : ObservableObject, IDisposable
     }
 
     private bool CanPause() => State == PipelineState.Running;
+
+    private void SetStatus(string message, BannerKind kind)
+    {
+        StatusKind = kind;
+        StatusMessage = message;
+    }
 
     /// <summary>Pauses the run.</summary>
     [RelayCommand(CanExecute = nameof(CanPause))]

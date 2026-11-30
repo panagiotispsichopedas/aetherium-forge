@@ -386,6 +386,53 @@ public sealed class CompareViewModelTests : IDisposable
         Assert.Equal((0.0, 0.0, 800.0), (viewModel.PanX, viewModel.PanY, viewModel.DisplayWidth));
     }
 
+    [Theory]
+    [InlineData(PreviewKey.SplitLeft, 0.45)]
+    [InlineData(PreviewKey.SplitRight, 0.55)]
+    public void HandlePreviewKey_SplitKey_MovesTheSplitOneStep(PreviewKey key, double expected)
+    {
+        var viewModel = ViewModel();
+
+        viewModel.HandlePreviewKey(key);
+
+        Assert.Equal(expected, viewModel.Split, 6);
+    }
+
+    [Fact]
+    public void MoveSplit_PastTheEdge_ClampsToZero()
+    {
+        var viewModel = ViewModel();
+
+        viewModel.MoveSplit(-2);
+
+        Assert.Equal(0.0, viewModel.Split);
+    }
+
+    [Fact]
+    public void HandlePreviewKey_RightArrowZoomedIn_PansLeft()
+    {
+        var viewModel = ViewModel();
+        (viewModel.TargetWidth, viewModel.TargetHeight) = (512, 512);
+        (viewModel.ViewportWidth, viewModel.ViewportHeight) = (200, 200);
+        viewModel.SetZoom(200);
+
+        viewModel.HandlePreviewKey(PreviewKey.Right);
+
+        Assert.Equal(-CompareViewModel.PanKeyStep, viewModel.PanX);
+    }
+
+    [Fact]
+    public void HandlePreviewKey_ZoomIn_ZoomsIn()
+    {
+        var viewModel = ViewModel();
+        (viewModel.TargetWidth, viewModel.TargetHeight) = (512, 512);
+        viewModel.SetZoom(100);
+
+        viewModel.HandlePreviewKey(PreviewKey.ZoomIn);
+
+        Assert.Equal(150, viewModel.Zoom);
+    }
+
     [Fact]
     public void SetSplitFromOffset_PastTheEdge_ClampsToOne()
     {

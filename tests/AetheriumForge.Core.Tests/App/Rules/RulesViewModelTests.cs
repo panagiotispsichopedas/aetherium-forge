@@ -822,7 +822,7 @@ public sealed class RulesViewModelTests : IAsyncLifetime
         await CreateViewModelAsync(_twoGroups with { Look = new LookOverrides { Contrast = 1.1 } });
 
         // Assert
-        Assert.Equal(("From All: Contrast 1.1", "Sets: Normal strength 1.4 · From All: Contrast 1.1"), (Group("Large").LookSummary, Group("Clutter").LookSummary));
+        Assert.Equal(("From All: Contrast 1.1", "Sets: Relief 1.4 · From All: Contrast 1.1"), (Group("Large").LookSummary, Group("Clutter").LookSummary));
     }
 
     [Fact]

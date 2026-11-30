@@ -149,7 +149,9 @@ public static class AppHost
         services.AddSingleton(sp => new Pages.Style.StyleWorkspaceViewModel(
             sp.GetRequiredService<AetheriumForge.App.Pages.Rules.RulesViewModel>(),
             sp.GetRequiredService<Pages.Compare.CompareViewModel>(),
-            sp.GetService<AetheriumForge.App.Pages.Rules.IStyleSelection>()));
+            sp.GetService<AetheriumForge.App.Pages.Rules.IStyleSelection>(),
+            sp.GetRequiredService<Pages.Compare.ICompareDialogs>(),
+            sp.GetRequiredService<INavigationService>()));
 
         // ── WORKSPACE: Forge (M5b phase B) ── pre-flight, Run and Queue in one page.
         services.AddSingleton<Pages.Forge.IPreflightProbe>(sp => new Pages.Forge.PreflightProbe(
@@ -181,11 +183,18 @@ public static class AppHost
             [AppPage.Style] = sp.GetRequiredService<Pages.Style.StyleWorkspaceViewModel>(),
             [AppPage.Forge] = sp.GetRequiredService<Pages.Forge.ForgeWorkspaceViewModel>(),
         });
+        services.AddSingleton(sp => new WalkthroughViewModel(
+            sp.GetRequiredService<INavigationService>(),
+            sp.GetRequiredService<ShellStatusViewModel>(),
+            sp.GetRequiredService<Pages.Forge.ForgeWorkspaceViewModel>(),
+            sp.GetRequiredService<IAppSettingsDatabase>(),
+            sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<WalkthroughViewModel>>()));
         services.AddSingleton(sp => new MainWindowViewModel(
             sp.GetRequiredService<INavigationService>(),
             sp.GetRequiredService<IReadOnlyDictionary<AppPage, object>>(),
             sp.GetRequiredService<ShellStatusViewModel>(),
-            sp.GetService<IThemeService>()));
+            sp.GetService<IThemeService>(),
+            sp.GetRequiredService<WalkthroughViewModel>()));
         services.AddSingleton<MainWindow>();
 
         return builder.Build();
