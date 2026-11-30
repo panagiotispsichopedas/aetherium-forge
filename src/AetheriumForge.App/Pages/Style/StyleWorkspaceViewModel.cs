@@ -409,9 +409,19 @@ public sealed partial class StyleWorkspaceViewModel : ObservableObject, IUnsaved
     {
         var pending = _pendingSearchResult;
         _pendingSearchResult = null;
-        if (show && pending is not null && string.Equals(pending.Job.Group, Compare.SelectedGroup, StringComparison.OrdinalIgnoreCase))
+        if (pending is null)
+        {
+            return;
+        }
+
+        if (show && string.Equals(pending.Job.Group, Compare.SelectedGroup, StringComparison.OrdinalIgnoreCase))
         {
             Compare.SelectedSample = pending;
+        }
+        else if (ReferenceEquals(Compare.SelectedSearchResult, pending))
+        {
+            // Not shown: clear the pick so the same result can be picked again.
+            Compare.SelectedSearchResult = null;
         }
     }
 
@@ -445,7 +455,8 @@ public sealed partial class StyleWorkspaceViewModel : ObservableObject, IUnsaved
         }
 
         _confirmingSwitch = true;
-        bool discard;
+        var discard = false;
+        var answered = false;
         try
         {
             if (SynchronizationContext.Current is not null)
@@ -457,15 +468,22 @@ public sealed partial class StyleWorkspaceViewModel : ObservableObject, IUnsaved
             discard = await _dialogs!.ConfirmAsync(
                 "Unsaved look changes",
                 $"The look edits for the group '{from}' are not applied yet. Showing '{to}' discards them.\n\nDiscard them and show '{to}'? Choose No to stay on '{from}' and apply them first.");
+            answered = true;
         }
         catch (InvalidOperationException)
         {
             // The dialog could not be shown (for example the window is closing): keep the edits, as No does.
             discard = false;
+            answered = true;
         }
         finally
         {
             _confirmingSwitch = false;
+            if (!answered)
+            {
+                // Any other failure leaves the switch undecided: a waiting search result must not show up later.
+                CompletePendingSearchResult(show: false);
+            }
         }
 
         if (!ReferenceEquals(Rules.SelectedGroup, target))

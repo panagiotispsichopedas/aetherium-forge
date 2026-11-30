@@ -118,8 +118,17 @@ public sealed partial class MainWindow : Window
             if (choice is RunCloseChoice.PauseAndClose or RunCloseChoice.ForceClose)
             {
                 // The run never reaches its own end bookkeeping: close its history row now so it does not stay "unfinished".
-                using var timeout = new CancellationTokenSource(RecordRunEndTimeout);
-                await _runner.RecordRunEndAtExitAsync(timeout.Token);
+                try
+                {
+                    using var timeout = new CancellationTokenSource(RecordRunEndTimeout);
+                    await _runner.RecordRunEndAtExitAsync(timeout.Token);
+                }
+#pragma warning disable CA1031 // Closing goes ahead; the run then stays unfinished in the history, which is only cosmetic.
+                catch (Exception ex)
+#pragma warning restore CA1031
+                {
+                    LogRecordRunEndFailed(_logger, ex);
+                }
             }
         }
         catch (Exception ex)
@@ -135,6 +144,9 @@ public sealed partial class MainWindow : Window
         _closeConfirmed = true;
         Close();
     }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Could not record the run as ended while closing; it stays unfinished in the run history")]
+    private static partial void LogRecordRunEndFailed(ILogger logger, Exception exception);
 
     [LoggerMessage(Level = LogLevel.Error, Message = "The close prompt failed; closing the window")]
     private static partial void LogClosePromptFailed(ILogger logger, Exception exception);

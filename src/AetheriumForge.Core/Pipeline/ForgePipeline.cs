@@ -185,7 +185,16 @@ public sealed partial class ForgePipeline : IForgePipeline
 
                 // Abandoned jobs are still Running; return them to Queued (attempts unchanged), then close the run row.
                 requeued = await _store.RequeueInterruptedAsync(CancellationToken.None).ConfigureAwait(false);
-                if (runId is { } id)
+                // Claim the run row; when RecordRunEndAtExitAsync already claimed it (the app is closing), it writes the row instead, so
+                // two unordered writes never race on it.
+                bool ownsRow;
+                lock (_gate)
+                {
+                    ownsRow = _openRunId is not null && _openRunId == runId;
+                    _openRunId = null;
+                }
+
+                if (ownsRow && runId is { } id)
                 {
                     await _store.EndRunAsync(id, run.Done, run.Failed, CancellationToken.None).ConfigureAwait(false);
                 }
@@ -261,6 +270,9 @@ public sealed partial class ForgePipeline : IForgePipeline
             id = open;
             done = run.Done;
             failed = run.Failed;
+
+            // Claim the row so the run's own end bookkeeping does not write it a second time.
+            _openRunId = null;
         }
 
         // Only the run row: jobs still Running stay Running, so the crash recovery at the next start requeues exactly those (§11).

@@ -54,11 +54,24 @@ internal sealed class ChildHolder : IDisposable
     public static async Task<string> RunAsync(string script)
     {
         using var process = Start(script);
-        var errors = process.StandardError.ReadToEndAsync(Ct);
-        var output = await process.StandardOutput.ReadToEndAsync(Ct).WaitAsync(ReadyTimeout, Ct);
-        await process.WaitForExitAsync(Ct).WaitAsync(ExitTimeout, Ct);
-        await errors.WaitAsync(ExitTimeout, Ct);
-        return output.Trim();
+        try
+        {
+            var errors = process.StandardError.ReadToEndAsync(Ct);
+            var output = await process.StandardOutput.ReadToEndAsync(Ct).WaitAsync(ReadyTimeout, Ct);
+            await process.WaitForExitAsync(Ct).WaitAsync(ExitTimeout, Ct);
+            await errors.WaitAsync(ExitTimeout, Ct);
+            return output.Trim();
+        }
+        catch
+        {
+            // A timed-out or cancelled child must not outlive the test holding its pipes.
+            if (!process.HasExited)
+            {
+                process.Kill(entireProcessTree: true);
+            }
+
+            throw;
+        }
     }
 
     public static string Escape(string value) => value.Replace("'", "''", StringComparison.Ordinal);
@@ -130,7 +143,12 @@ internal sealed class ChildHolder : IDisposable
         }
         finally
         {
-            registration.Unregister(null);
+            // Wait until no callback can still run, because the event is disposed when this method returns.
+            using var unregistered = new ManualResetEvent(false);
+            if (registration.Unregister(unregistered))
+            {
+                unregistered.WaitOne();
+            }
         }
     }
 

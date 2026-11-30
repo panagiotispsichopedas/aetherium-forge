@@ -72,6 +72,26 @@ public sealed class JobStoreLastDoneTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task GetLastDoneAtAsync_TextWithoutOffset_IsReadAsUtc()
+    {
+        // Arrange: a row written by another tool without an offset; SQLite orders it as UTC, so it must be returned as UTC too.
+        await _store.UpsertJobsAsync([Job("a", JobState.Done, Base)], Ct);
+        await using (var connection = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={Path.Combine(_folder, "forge.db")};Pooling=False"))
+        {
+            await connection.OpenAsync(Ct);
+            var command = connection.CreateCommand();
+            command.CommandText = "UPDATE job SET finished_at = '2026-11-30T15:00:00.0000000';";
+            await command.ExecuteNonQueryAsync(Ct);
+        }
+
+        // Act
+        var last = await _store.GetLastDoneAtAsync(Ct);
+
+        // Assert
+        Assert.Equal(new DateTimeOffset(2026, 11, 30, 15, 0, 0, TimeSpan.Zero), last);
+    }
+
+    [Fact]
     public async Task GetLastDoneAtAsync_MarkDone_ReturnsItsFinishTime()
     {
         // Arrange

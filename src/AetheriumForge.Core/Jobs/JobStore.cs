@@ -924,7 +924,8 @@ public sealed partial class JobStore : IAsyncDisposable
                     """;
                 var result = await command.ExecuteScalarAsync(ct).ConfigureAwait(false);
 
-                return result is string text ? ParseTimestamp(text) : null;
+                // A value without an offset is read as UTC, as julianday() reads it, so the row chosen and the value returned agree.
+                return result is string text ? DateTimeOffset.Parse(text, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal) : null;
             }
         }
     }

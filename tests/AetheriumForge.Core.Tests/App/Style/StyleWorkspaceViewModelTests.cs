@@ -300,8 +300,9 @@ public sealed class StyleWorkspaceViewModelTests : IAsyncLifetime
         _compare.SelectedSearchResult = result;
 
         Assert.Equal(
-            (1, "Clutter", "Clutter", true, false),
-            (_dialogs.Questions.Count, _rulesEditor.SelectedGroup?.Name, _compare.SelectedGroup, _workspace.HasLookChanges, ReferenceEquals(result, _compare.SelectedSample)));
+            (1, "Clutter", "Clutter", true, false, true),
+            (_dialogs.Questions.Count, _rulesEditor.SelectedGroup?.Name, _compare.SelectedGroup, _workspace.HasLookChanges, ReferenceEquals(result, _compare.SelectedSample),
+             _compare.SelectedSearchResult is null));
     }
 
     [Fact]
