@@ -33,7 +33,9 @@ public enum StepStatus
 /// <param name="RunState">The pipeline state.</param>
 /// <param name="RunPercent">The run's progress, 0 to 100, or <see langword="null"/> before the first snapshot.</param>
 /// <param name="StyleUnsaved">Whether Rules or Compare has unsaved changes.</param>
-public sealed record ShellSnapshot(bool HasProject, int Queued, int Done, int Failed, PipelineState RunState, double? RunPercent, bool StyleUnsaved)
+/// <param name="PackageBuilding">Whether a package build is running.</param>
+/// <param name="PackageBuilt">Whether the package zip exists and is newer than the last finished texture.</param>
+public sealed record ShellSnapshot(bool HasProject, int Queued, int Done, int Failed, PipelineState RunState, double? RunPercent, bool StyleUnsaved, bool PackageBuilding = false, bool PackageBuilt = false)
 {
     /// <summary>Gets the snapshot of an app with no project and no run.</summary>
     public static ShellSnapshot Empty { get; } = new(false, 0, 0, 0, PipelineState.Idle, null, false);
@@ -146,10 +148,27 @@ public static class StepStatusRules
         return s.Done > 0 ? new StepState(StepStatus.Done, "All forged") : new StepState(StepStatus.NotStarted, "Nothing to forge");
     }
 
-    private static StepState Package(ShellSnapshot s) =>
-        !s.HasProject || s.Done == 0
-            ? new StepState(StepStatus.NotStarted, "Nothing forged yet")
+    private static StepState Package(ShellSnapshot s)
+    {
+        if (!s.HasProject || s.Done == 0)
+        {
+            return new StepState(StepStatus.NotStarted, "Nothing forged yet");
+        }
+
+        if (s.PackageBuilding)
+        {
+            return new StepState(StepStatus.Active, "Building…");
+        }
+
+        if (s.IsForging)
+        {
+            return new StepState(StepStatus.Locked, "Locked while forging");
+        }
+
+        return s.PackageBuilt
+            ? new StepState(StepStatus.Done, "Package built")
             : new StepState(StepStatus.Ready, $"{Format(s.Done)} textures ready");
+    }
 
     private static string Format(int value) => value.ToString("N0", CultureInfo.CurrentCulture);
 }

@@ -129,6 +129,31 @@ public sealed class ForgeWorkspaceViewModelTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task CanStart_PackageBuilding_IsFalseWithReason()
+    {
+        var package = new Package.FakePackageBuildState();
+        using var workspace = new ForgeWorkspaceViewModel(_run, _queue, _workspace.Preflight, _navigation, _session, _runner, package);
+        await workspace.Preflight.RecheckAsync();
+
+        package.SetBuilding(true);
+
+        Assert.Equal((false, ForgeWorkspaceViewModel.PackageBuildingReason), (workspace.StartCommand.CanExecute(null), workspace.StartBlockedReason));
+    }
+
+    [Fact]
+    public async Task CanStart_PackageBuildEnds_IsTrue()
+    {
+        var package = new Package.FakePackageBuildState();
+        using var workspace = new ForgeWorkspaceViewModel(_run, _queue, _workspace.Preflight, _navigation, _session, _runner, package);
+        await workspace.Preflight.RecheckAsync();
+        package.SetBuilding(true);
+
+        package.SetBuilding(false);
+
+        Assert.True(workspace.StartCommand.CanExecute(null));
+    }
+
+    [Fact]
     public async Task CanStart_RequiredCheckFails_IsFalseWithReason()
     {
         _probe.Models.Clear();

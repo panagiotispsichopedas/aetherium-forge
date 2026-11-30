@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Globalization;
+using AetheriumForge.App.Pages.Package;
 using AetheriumForge.App.Pages.Queue;
 using AetheriumForge.App.Pages.Run;
 using AetheriumForge.App.Services;
@@ -55,6 +56,7 @@ public sealed partial class ForgeWorkspaceViewModel : ObservableObject, IPageSho
     private readonly INavigationService _navigation;
     private readonly IProjectSession? _session;
     private readonly IForgeRunner? _runner;
+    private readonly IPackageBuildState? _package;
     private readonly SynchronizationContext? _uiContext;
 
     /// <summary>Initializes a new instance of the <see cref="ForgeWorkspaceViewModel"/> class.</summary>
@@ -64,7 +66,8 @@ public sealed partial class ForgeWorkspaceViewModel : ObservableObject, IPageSho
     /// <param name="navigation">Navigation: the checks run when the workspace is shown; Queue opens the Queued tab.</param>
     /// <param name="session">The open project; a change re-runs the checks.</param>
     /// <param name="runner">The runner; the checks run again when a run ends.</param>
-    public ForgeWorkspaceViewModel(RunViewModel run, QueueViewModel queue, PreflightViewModel preflight, INavigationService navigation, IProjectSession? session = null, IForgeRunner? runner = null)
+    /// <param name="package">The Package step; Start is locked while it builds. <see langword="null"/> never locks.</param>
+    public ForgeWorkspaceViewModel(RunViewModel run, QueueViewModel queue, PreflightViewModel preflight, INavigationService navigation, IProjectSession? session = null, IForgeRunner? runner = null, IPackageBuildState? package = null)
     {
         ArgumentNullException.ThrowIfNull(run);
         ArgumentNullException.ThrowIfNull(queue);
@@ -77,6 +80,7 @@ public sealed partial class ForgeWorkspaceViewModel : ObservableObject, IPageSho
         _navigation = navigation;
         _session = session;
         _runner = runner;
+        _package = package;
         _uiContext = SynchronizationContext.Current;
         Tabs = [.. Enum.GetValues<ForgeTab>().Select(tab => new ForgeTabItem(tab))];
 
@@ -98,6 +102,11 @@ public sealed partial class ForgeWorkspaceViewModel : ObservableObject, IPageSho
         if (runner is not null)
         {
             runner.RunStateChanged += OnRunStateChanged;
+        }
+
+        if (package is not null)
+        {
+            package.PropertyChanged += OnPackageChanged;
         }
 
         queue.ShowStates(StatesOf(SelectedTab));
@@ -134,18 +143,25 @@ public sealed partial class ForgeWorkspaceViewModel : ObservableObject, IPageSho
     /// <summary>Gets a value indicating whether the log is shown.</summary>
     public bool ShowLog => SelectedTab == ForgeTab.Log;
 
-    /// <summary>Gets a value indicating whether Start is possible: no run, a project, and every required check passed.</summary>
-    public bool CanStart => Run.StartCommand.CanExecute(null) && Preflight.RequiredPassed && !Preflight.IsChecking;
+    /// <summary>The reason shown when Start is locked by a package build.</summary>
+    public const string PackageBuildingReason = "A package build is running. Wait for it to finish or cancel it in Package.";
+
+    /// <summary>Gets a value indicating whether Start is possible: no run, no package build, a project, and every required check passed.</summary>
+    public bool CanStart => Run.StartCommand.CanExecute(null) && Preflight.RequiredPassed && !Preflight.IsChecking && !IsPackageBuilding;
+
+    /// <summary>Gets a value indicating whether a package build is running (Start is locked).</summary>
+    public bool IsPackageBuilding => _package?.IsBuilding == true;
 
     /// <summary>Gets why Start is disabled, or <see langword="null"/> when it is enabled.</summary>
     public string? StartBlockedReason =>
         Run.State != PipelineState.Idle || Run.IsStarting ? "A run is active."
+        : IsPackageBuilding ? PackageBuildingReason
         : Preflight.IsChecking ? "Checking…"
         : Preflight.BlockedReason;
 
     /// <summary>Gets the first required check that keeps Start disabled and offers a fix (the fix button of the blocked-Start banner), or <see langword="null"/>.</summary>
     public PreflightCheckViewModel? BlockingCheck =>
-        Run.State == PipelineState.Idle && !Run.IsStarting && !Preflight.IsChecking
+        Run.State == PipelineState.Idle && !Run.IsStarting && !Preflight.IsChecking && !IsPackageBuilding
             ? Preflight.Checks.FirstOrDefault(check => check.IsBlocking && check.ShowFix)
             : null;
 
@@ -192,7 +208,7 @@ public sealed partial class ForgeWorkspaceViewModel : ObservableObject, IPageSho
     public async Task StartAsync()
     {
         await Preflight.RecheckAsync();
-        if (!Preflight.RequiredPassed || !Run.StartCommand.CanExecute(null))
+        if (!Preflight.RequiredPassed || !Run.StartCommand.CanExecute(null) || IsPackageBuilding)
         {
             return;
         }
@@ -261,6 +277,11 @@ public sealed partial class ForgeWorkspaceViewModel : ObservableObject, IPageSho
         if (_runner is not null)
         {
             _runner.RunStateChanged -= OnRunStateChanged;
+        }
+
+        if (_package is not null)
+        {
+            _package.PropertyChanged -= OnPackageChanged;
         }
     }
 
@@ -338,6 +359,18 @@ public sealed partial class ForgeWorkspaceViewModel : ObservableObject, IPageSho
         if (e.PropertyName == nameof(StateFilterOption.Count))
         {
             UpdateTabTitles();
+        }
+    }
+
+    private void OnPackageChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(IPackageBuildState.IsBuilding))
+        {
+            PostToUi(() =>
+            {
+                OnPropertyChanged(nameof(IsPackageBuilding));
+                RaiseStart();
+            });
         }
     }
 

@@ -1,0 +1,167 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:package="using:AetheriumForge.App.Pages.Package"
+             xmlns:c="using:AetheriumForge.App.Controls"
+             x:Class="AetheriumForge.App.Pages.Package.PackageView"
+             x:DataType="package:PackageViewModel">
+  <!-- Ctrl+Enter (Build) is routed here by the main window (IPageShortcuts), wherever the focus is. -->
+
+  <Panel>
+    <!-- No builder registered -->
+    <c:EmptyState Glyph="⊘" Title="Packaging is unavailable" Message="This build of Aetherium Forge has no package builder. Archives, plugins and the zip cannot be written yet."
+                  IsVisible="{Binding !IsAvailable}" />
+
+    <!-- No project -->
+    <c:EmptyState Glyph="◇" Title="No project" Message="Open or scan a project, forge its textures, then package them here."
+                  IsVisible="{Binding ShowNoProject}">
+      <Button Content="Go to Project" Command="{Binding GoToProjectCommand}" />
+    </c:EmptyState>
+
+    <DockPanel IsVisible="{Binding ShowContent}">
+      <c:PageHeader DockPanel.Dock="Top" Title="Package" Subtitle="Archives, plugins and an installable zip for any mod manager" Margin="0,0,0,12">
+        <Button Content="Plan again" Command="{Binding RefreshPlanCommand}" IsEnabled="{Binding IsIdle}" ToolTip.Tip="Plan the archives again from the finished textures" />
+      </c:PageHeader>
+
+      <!-- Build: the primary action bottom-right -->
+      <c:ActionBar DockPanel.Dock="Bottom" Margin="0,12,0,0">
+        <c:ActionBar.Leading>
+          <StackPanel Spacing="4">
+            <!-- Blocked Build: why, and the fix -->
+            <c:StatusBanner Kind="Warning" Message="{Binding BuildBlockedReason, StringFormat='Build is unavailable: {0}'}"
+                            IsVisible="{Binding BuildBlockedReason, Converter={x:Static ObjectConverters.IsNotNull}}">
+              <Button Content="{Binding BuildFixLabel}" Command="{Binding FixBuildBlockedCommand}" IsVisible="{Binding HasBuildFix}" />
+            </c:StatusBanner>
+            <!-- Progress by step, with detail -->
+            <StackPanel Spacing="4" IsVisible="{Binding IsBuilding}">
+              <TextBlock Text="{Binding BuildStepText}" FontWeight="SemiBold" />
+              <ProgressBar Value="{Binding BuildPercent}" Minimum="0" Maximum="100" Height="12" AutomationProperties.Name="Package build progress" />
+              <TextBlock Text="{Binding BuildDetail}" Classes="muted" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding BuildDetail}" />
+            </StackPanel>
+          </StackPanel>
+        </c:ActionBar.Leading>
+        <StackPanel Orientation="Horizontal" Spacing="8">
+          <Button Content="Cancel" Command="{Binding CancelBuildCommand}" IsVisible="{Binding IsBuilding}" MinWidth="80"
+                  ToolTip.Tip="Stop the build; no partial zip is left behind" />
+          <Button Content="Build package" Command="{Binding BuildCommand}" Classes="accent" MinWidth="120"
+                  ToolTip.Tip="Write the archives, plugins, FOMOD metadata and readme into a zip (Ctrl+Enter)" />
+        </StackPanel>
+      </c:ActionBar>
+
+      <ScrollViewer>
+        <StackPanel Spacing="12">
+          <!-- Outcome of the last build -->
+          <c:StatusBanner Kind="{Binding StatusKind}" Message="{Binding StatusMessage}" IsVisible="{Binding StatusMessage, Converter={x:Static ObjectConverters.IsNotNull}}" />
+
+          <!-- Result -->
+          <Border Classes="card" Padding="12" IsVisible="{Binding HasResult}">
+            <DockPanel>
+              <Button DockPanel.Dock="Right" Content="Show in folder" Command="{Binding ShowResultInFolderCommand}" IsVisible="{Binding CanRevealFiles}" VerticalAlignment="Center" />
+              <StackPanel Spacing="2">
+                <TextBlock Text="✓ Package built" Classes="subtitle" />
+                <SelectableTextBlock Text="{Binding Result.ZipPath, FallbackValue=''}" TextWrapping="Wrap" />
+                <TextBlock Classes="muted">
+                  <Run Text="{Binding ResultSizeText}" />
+                  <Run Text=" · built in " />
+                  <Run Text="{Binding ResultElapsedText}" />
+                </TextBlock>
+              </StackPanel>
+            </DockPanel>
+          </Border>
+
+          <!-- Planning failed -->
+          <c:StatusBanner Kind="Danger" Message="{Binding PlanError}" IsVisible="{Binding PlanError, Converter={x:Static ObjectConverters.IsNotNull}}" />
+
+          <!-- Plan warnings -->
+          <ItemsControl ItemsSource="{Binding Warnings}">
+            <ItemsControl.ItemsPanel>
+              <ItemsPanelTemplate>
+                <StackPanel Spacing="6" />
+              </ItemsPanelTemplate>
+            </ItemsControl.ItemsPanel>
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="x:String">
+                <c:StatusBanner Kind="Warning" Message="{Binding}" />
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+
+          <!-- Stat tiles -->
+          <UniformGrid Columns="5">
+            <c:StatTile Margin="0,0,6,0" Label="Textures" Value="{Binding TexturesText}" />
+            <c:StatTile Margin="6,0" Label="Archives" Value="{Binding ArchivesText}" />
+            <c:StatTile Margin="6,0" Label="Plugins" Value="{Binding PluginsText}" />
+            <c:StatTile Margin="6,0" Label="Total size" Value="{Binding TotalSizeText}" />
+            <c:StatTile Margin="6,0,0,0" Label="Free space" Value="{Binding FreeSpaceText}" Caption="on the output drive" />
+          </UniformGrid>
+
+          <!-- Inputs and output -->
+          <Border Classes="card" Padding="12">
+            <StackPanel Spacing="8" IsEnabled="{Binding IsIdle}">
+              <TextBlock Text="Mod" Classes="subtitle" />
+              <Grid ColumnDefinitions="Auto,*,Auto,140,Auto,140,Auto" RowDefinitions="Auto" ColumnSpacing="8">
+                <TextBlock Grid.Column="0" Text="Name" VerticalAlignment="Center" />
+                <TextBox Grid.Column="1" Text="{Binding ModName}" AutomationProperties.Name="Mod name" />
+                <TextBlock Grid.Column="2" Text="Version" VerticalAlignment="Center" Margin="8,0,0,0" />
+                <TextBox Grid.Column="3" Text="{Binding Version}" AutomationProperties.Name="Version" />
+                <TextBlock Grid.Column="4" Text="Archive limit" VerticalAlignment="Center" Margin="8,0,0,0" />
+                <NumericUpDown Grid.Column="5" Value="{Binding ArchiveLimitMiB}" Minimum="64" Maximum="2000" Increment="100" FormatString="0"
+                               AutomationProperties.Name="Archive size limit in MiB" ToolTip.Tip="Each archive is filled up to this size" />
+                <TextBlock Grid.Column="6" Text="MiB" VerticalAlignment="Center" />
+              </Grid>
+              <TextBlock Text="{Binding InputError}" Classes="danger" TextWrapping="Wrap" IsVisible="{Binding InputError, Converter={x:Static ObjectConverters.IsNotNull}}" />
+              <DockPanel>
+                <Button DockPanel.Dock="Right" Content="Open folder" Command="{Binding OpenOutputFolderCommand}" IsVisible="{Binding CanRevealFiles}"
+                        ToolTip.Tip="Open the folder the zip is written to" />
+                <TextBlock Text="Output" VerticalAlignment="Center" Margin="0,0,8,0" />
+                <SelectableTextBlock Text="{Binding OutputZipPath, FallbackValue='—', TargetNullValue='—'}" VerticalAlignment="Center" TextWrapping="Wrap" />
+              </DockPanel>
+            </StackPanel>
+          </Border>
+
+          <!-- Plan: plugins with their archives -->
+          <Border Classes="card" Padding="12">
+            <StackPanel Spacing="8">
+              <DockPanel>
+                <TextBlock DockPanel.Dock="Right" Text="Planning…" Classes="muted" IsVisible="{Binding IsPlanning}" VerticalAlignment="Center" />
+                <TextBlock Text="Plan" Classes="subtitle" />
+              </DockPanel>
+              <ItemsControl ItemsSource="{Binding Plugins}">
+                <ItemsControl.ItemsPanel>
+                  <ItemsPanelTemplate>
+                    <StackPanel Spacing="10" />
+                  </ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="package:PackagePluginRow">
+                    <StackPanel Spacing="2">
+                      <DockPanel>
+                        <TextBlock DockPanel.Dock="Right" Text="{Binding Summary}" Classes="muted" />
+                        <TextBlock Text="{Binding Name}" FontWeight="SemiBold" />
+                      </DockPanel>
+                      <ItemsControl ItemsSource="{Binding Archives}" Margin="16,0,0,0">
+                        <ItemsControl.ItemTemplate>
+                          <DataTemplate x:DataType="package:PackageArchiveRow">
+                            <Grid ColumnDefinitions="*,100,120" ColumnSpacing="12">
+                              <TextBlock Grid.Column="0" Text="{Binding Name}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Name}" />
+                              <TextBlock Grid.Column="1" Text="{Binding SizeText}" HorizontalAlignment="Right" />
+                              <TextBlock Grid.Column="2" Text="{Binding FilesText}" HorizontalAlignment="Right" Classes="muted" />
+                            </Grid>
+                          </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                      </ItemsControl>
+                    </StackPanel>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </StackPanel>
+          </Border>
+
+          <!-- Notes -->
+          <c:StatusBanner Kind="Info" Message="{Binding LoadOrderNote}" />
+          <c:StatusBanner Kind="Info" Message="{Binding AfterwardsNote}" />
+          <c:StatusBanner Kind="Warning" Message="{Binding LicensingNote}" />
+        </StackPanel>
+      </ScrollViewer>
+    </DockPanel>
+  </Panel>
+</UserControl>
