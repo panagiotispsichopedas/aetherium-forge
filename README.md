@@ -97,6 +97,7 @@ The Package step writes a zip such as `Aetherium Forge Textures 1.0.0.zip` to th
 
 - After installing, open the **Plugins** tab and check that `AetheriumForge - Textures NN.esp` is enabled. Vortex can show a plugin as enabled without writing `Plugins.txt` until it restarts. If the game does not load the textures, restart Vortex and enable the plugins again.
 - Vortex ignores `fomod\info.xml` when you install a local zip, so the mod is named after the zip file and shows no version. Choose the mod name and version on the Package step so the zip name reads well.
+- Vortex may warn that the mod has no source; set Source to 'Other' (the mod is generated locally, so there are no updates to check).
 
 ## Requirements
 

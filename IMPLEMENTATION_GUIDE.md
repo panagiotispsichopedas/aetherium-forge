@@ -439,7 +439,7 @@ CREATE TABLE run (id INTEGER PRIMARY KEY, started TEXT, ended TEXT, done INT, fa
 4. **Readme** (`AetheriumForge - README.txt`) with the model(s), rules, texture count, date, and load-order guidance:
    - "Load these plugins **early**: right after the base game and Creation Club plugins. Loose textures from any mod always win, and so do later mods' archives."
    - "Re-run Aetherium Forge (Rescan → Forge → Package) after installing new texture mods."
-   - A Vortex note: check in the Plugins tab that the plugins are enabled (Vortex can show them enabled without writing `Plugins.txt` until it restarts; restart Vortex and re-enable if the game doesn't load them), and that Vortex names the mod after the zip.
+   - A Vortex note: check in the Plugins tab that the plugins are enabled (Vortex can show them enabled without writing `Plugins.txt` until it restarts; restart Vortex and re-enable if the game doesn't load them), that Vortex names the mod after the zip, and that its "no source" warning is cleared by setting Source to "Other".
 5. **Zip** everything (`System.IO.Compression.ZipFile`, store mode for the archives since they're already compressed). The zip goes to the project folder.
 6. **Afterwards:** remind the user to re-run PGPatcher/ParallaxGen (new textures) and TexGen/DynDOLOD (LOD uses textures).
 

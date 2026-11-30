@@ -46,6 +46,10 @@ public static class PackageDocuments
     public const string VortexNameGuidance =
         "Vortex ignores fomod\\info.xml when you install a local zip, so the mod is named after the zip file (for example \"Aetherium Forge Textures 1.0.0\") and shows no version.";
 
+    /// <summary>The Vortex note about the "no source assigned" warning a local zip install shows.</summary>
+    public const string VortexSourceGuidance =
+        "Vortex may warn that the mod has no source; set Source to 'Other' (the mod is generated locally, so there are no updates to check).";
+
     /// <summary>The licensing note (§13).</summary>
     public const string LicenceNote =
         "Output contains derivatives of Bethesda and mod textures and is for personal use only. Don't redistribute it.";
@@ -172,6 +176,7 @@ public static class PackageDocuments
         lines.Add("------");
         lines.Add(VortexPluginGuidance);
         lines.Add(VortexNameGuidance);
+        lines.Add(VortexSourceGuidance);
         lines.Add(string.Empty);
         lines.Add("Licence");
         lines.Add("-------");
