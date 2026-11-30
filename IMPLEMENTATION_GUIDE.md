@@ -426,7 +426,12 @@ CREATE INDEX job_state ON job(state);
 CREATE TABLE run (id INTEGER PRIMARY KEY, started TEXT, ended TEXT, done INT, failed INT);
 ```
 
-- **Import** from the prototype: every `<prototype folder>\mod\textures\...` DDS that exists → `Done` (copy or reference it), and `failed.txt` → `Failed`.
+- **Import** from the prototype (`Jobs/PrototypeImporter`, M7): every `<prototype folder>\mod\textures\...` DDS that matches a job becomes `Done`, and `failed.txt` entries become `Failed`. The user may pick the prototype root or its `mod` folder.
+  - **Match:** the file's path under `mod` is normalised (`GamePath.Normalize`) and must be a job of the project. The job must be `Queued` or `Failed` (`Done` only with force; `Running` and `Skipped` jobs are never touched). The DDS header must be BC7, its larger side must equal the job's target, and the other side must be within one pixel of the source aspect ratio. The file must be at least as long as its header's BC7 mip chain, so a file the prototype is still writing is skipped as unreadable. Mismatches, unknown paths and unreadable files are reported with a reason and are not imported.
+  - **Placement:** the file goes exactly where the pipeline writes it (`output\<path>`). It is a **hard link** when the prototype and the project are on the same volume, else a copy. Either way the project is self-contained, and the prototype folder can be deleted afterwards. Imported jobs get no time and no look hash (the prototype recorded neither), so look-change flows treat them as "different look".
+  - **failed.txt:** one game path per line; blank lines are ignored. An entry marks a `Queued` job `Failed` with the error "Failed in the prototype (imported from prototype)" and one attempt. A finished DDS for the same path wins over the entry.
+  - **Consistency:** files are staged in `output\.aetherium-tmp\import-<id>` and saved in batches of 64, one transaction per batch. Inside the transaction the rows change first, then only the files of rows that changed are moved into place (previous outputs kept as backups), then it commits; a failed move or commit restores the previous outputs, so files and rows always agree, even if a forge run starts during the import. A cancel discards only the unsaved current batch. A dry run writes nothing. A real import writes a summary to `logs\prototype-import-yyyyMMdd-HHmmss.txt`: imported, linked vs copied, skipped by reason, and every skipped entry.
+  - **Lock:** the importer never takes `ProjectLock`; the app already holds it. `aetherium-forge import <project> --prototype <folder> [--force] [--dry-run]` takes it and refuses while the app has the project open. In the app, the Project step has "Import from prototype…": folder picker, dry-run summary, confirm, progress, result banner. It is locked while a scan or forge runs.
 - **Rescan** (after the user installs mods): recompute the gap set. Jobs no longer in it become `Skipped (now provided by a mod)`; new gaps are `Queued`.
 
 ---
@@ -540,7 +545,7 @@ The app follows the workflow, not the build order. The left rail is a **stepper*
 | M5 | Rules editor + Compare, including per-group **look** controls (§8) with live preview | Per-group model choice and look (AI strength, sharpen, colour grading, normal strength, specular scale) work end to end, and neutral looks reproduce the M2 output exactly |
 | M5b | UI redesign (§14 Structure), in three phases after the M4/M5 merge: **A** design system, rail stepper, run and unsaved-changes guards; **B** Style workspace (Rules + Compare) and Forge workspace (Run + Queue + pre-flight); **C** accessibility, keyboard, wording, first-run walkthrough | A first-time user goes from launch to a running forge without leaving the stepper or hitting a dead end. No hex colours in views. Every icon button has an accessible name. |
 | M6 | Packaging: BSA/ESL/FOMOD/zip | The mod installs in Vortex, the game loads it, and xEdit opens the plugins cleanly |
-| M7 | Import from prototype, rescan, settings, polish | The prototype's finished textures aren't redone |
+| M7 | Import from prototype (§12), rescan, settings, polish | The prototype's finished textures aren't redone: after `import`, the prototype's 5 finished textures are `Done` in the project, and a second import skips them as already done |
 
 ---
 

@@ -88,6 +88,9 @@ internal static class CompositionRoot
         // IPackageBuilder only; the archive and plugin writers (IBsaArchiveWriter, IPluginWriter) are registered in their own block.
         services.AddPackageBuilder();
 
+        // ── Prototype import (M7) ──
+        services.AddPrototypeImporter();
+
         if (forge is not null)
         {
             AddForgeServices(services, forge);

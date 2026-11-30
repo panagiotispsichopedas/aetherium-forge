@@ -48,6 +48,7 @@ public sealed partial class ScanViewModel : ObservableObject
     /// <param name="logger">Logger, or <see langword="null"/>.</param>
     /// <param name="postToUi">Runs an action on the UI thread; <see langword="null"/> uses <see cref="Dispatcher.UIThread"/>. Tests pass an inline runner.</param>
     /// <param name="unsaved">Asks before scanning, rescanning or opening a project drops unsaved Style edits; <see langword="null"/> never asks.</param>
+    /// <param name="prototypeImport">"Import from prototype…" (M7); <see langword="null"/> hides it.</param>
     public ScanViewModel(
         IScanEnvironment environment,
         IScanProjectSession session,
@@ -56,7 +57,8 @@ public sealed partial class ScanViewModel : ObservableObject
         IForgeRunner? runner = null,
         ILogger<ScanViewModel>? logger = null,
         Action<Action>? postToUi = null,
-        IUnsavedChangesGuard? unsaved = null)
+        IUnsavedChangesGuard? unsaved = null,
+        PrototypeImportViewModel? prototypeImport = null)
     {
         ArgumentNullException.ThrowIfNull(environment);
         ArgumentNullException.ThrowIfNull(session);
@@ -71,6 +73,26 @@ public sealed partial class ScanViewModel : ObservableObject
         _logger = logger ?? NullLogger<ScanViewModel>.Instance;
         _postToUi = postToUi ?? (action => Dispatcher.UIThread.Post(action));
         _unsaved = unsaved;
+        PrototypeImport = prototypeImport;
+        if (prototypeImport is not null)
+        {
+            // Scan and import lock each other out; a finished import refreshes the summary cards.
+            prototypeImport.PropertyChanged += (_, e) =>
+            {
+                if (e.PropertyName == nameof(PrototypeImportViewModel.IsBusy))
+                {
+                    OnRunStateChanged();
+                }
+            };
+            prototypeImport.Imported += (_, _) =>
+            {
+                if (_session.Current is { } project)
+                {
+                    SummaryLoad = LoadSummaryFromStoreAsync(project.Root);
+                }
+            };
+        }
+
         _session.Changed += OnSessionChanged;
         if (_runner is not null)
         {
@@ -93,8 +115,11 @@ public sealed partial class ScanViewModel : ObservableObject
     /// <summary>Gets a value indicating whether a pipeline run is active (running, paused or stopping).</summary>
     public bool IsRunActive => _runner?.State is PipelineState.Running or PipelineState.Paused or PipelineState.Stopping;
 
-    /// <summary>Gets a value indicating whether the page can start work (no scan and no pipeline run).</summary>
-    public bool IsIdle => !IsScanning && !IsRunActive;
+    /// <summary>Gets the "Import from prototype…" action, or <see langword="null"/> when it is not available.</summary>
+    public PrototypeImportViewModel? PrototypeImport { get; }
+
+    /// <summary>Gets a value indicating whether the page can start work (no scan, no prototype import and no pipeline run).</summary>
+    public bool IsIdle => !IsScanning && !IsRunActive && PrototypeImport?.IsBusy != true;
 
     /// <summary>Gets the background profile load started by the last install selection (for tests).</summary>
     internal Task ProfileLoad { get; private set; } = Task.CompletedTask;
@@ -368,6 +393,14 @@ public sealed partial class ScanViewModel : ObservableObject
     private bool CanRescan() => IsIdle && HasProject;
 
     private bool CanPickFolders() => !IsScanning;
+
+    partial void OnIsScanningChanged(bool value)
+    {
+        if (PrototypeImport is not null)
+        {
+            PrototypeImport.IsHostBusy = value;
+        }
+    }
 
     partial void OnSelectedInstallChanged(GameInstallItem? value)
     {

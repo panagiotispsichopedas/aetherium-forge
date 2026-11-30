@@ -92,7 +92,8 @@ public static class AppHost
             sp.GetRequiredService<Pages.Scan.IFolderPicker>(),
             sp.GetService<IForgeRunner>(),
             sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<Pages.Scan.ScanViewModel>>(),
-            unsaved: sp.GetRequiredService<IUnsavedChangesGuard>()));
+            unsaved: sp.GetRequiredService<IUnsavedChangesGuard>(),
+            prototypeImport: sp.GetService<Pages.Scan.PrototypeImportViewModel>()));
         services.AddSingleton<ScanPagePlaceholder>(sp => new ScanPagePlaceholder(sp.GetRequiredService<Pages.Scan.ScanViewModel>()));
 
         // ── PAGE: Queue ──
@@ -193,6 +194,16 @@ public static class AppHost
         // ── CORE: Package builder (M6) ──
         // IPackageBuilder only; the archive and plugin writers (IBsaArchiveWriter, IPluginWriter) are registered in their own block.
         Core.Packaging.PackagingServiceCollectionExtensions.AddPackageBuilder(services);
+
+        // ── FEATURE: Prototype import (M7) ──
+        // IPrototypeImporter and the Project step's "Import from prototype…" view model (resolved optionally by the Scan page).
+        Core.Jobs.PrototypeImportServiceCollectionExtensions.AddPrototypeImporter(services);
+        services.AddSingleton(sp => new Pages.Scan.PrototypeImportViewModel(
+            sp.GetService<Core.Jobs.IPrototypeImporter>(),
+            sp.GetRequiredService<IProjectSession>(),
+            sp.GetRequiredService<Pages.Scan.IFolderPicker>(),
+            sp.GetService<IForgeRunner>(),
+            sp.GetService<Microsoft.Extensions.Logging.ILogger<Pages.Scan.PrototypeImportViewModel>>()));
 
         services.AddSingleton<IReadOnlyDictionary<AppPage, object>>(sp => new Dictionary<AppPage, object>
         {
