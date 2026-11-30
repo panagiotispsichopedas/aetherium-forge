@@ -416,7 +416,7 @@ public sealed partial class CompareViewModel : ObservableObject, IUnsavedChanges
         {
             _rules = await _data.LoadRulesAsync(CancellationToken.None);
         }
-        catch (Exception ex) when (ex is IOException or InvalidOperationException or System.Text.Json.JsonException)
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or InvalidDataException or Microsoft.Data.Sqlite.SqliteException or System.Text.Json.JsonException)
         {
             ReportError("Could not load the project's rules", ex);
             return;

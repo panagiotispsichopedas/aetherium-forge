@@ -79,7 +79,9 @@ public sealed partial class WalkthroughViewModel : ObservableObject, IDisposable
             {
                 dismissed = string.Equals(await _settings.GetAsync(AppSettingKeys.WalkthroughDismissed, cancellationToken), "true", StringComparison.Ordinal);
             }
-            catch (Exception ex) when (ex is SqliteException or IOException or UnauthorizedAccessException)
+#pragma warning disable CA1031 // Fire and forget from the window: any read failure is logged and shows the walkthrough, never hides it.
+            catch (Exception ex)
+#pragma warning restore CA1031
             {
                 LogReadFailed(_logger, ex, _settings.DatabasePath);
             }

@@ -369,7 +369,9 @@ public sealed partial class PreflightViewModel : ObservableObject
         var texconv = _probe.FindTexconv(out var problem);
         var texconvRow = texconv is not null
             ? (PreflightCheckKind.Texconv, ChecklistState.Passed, (string?)texconv, PreflightFix.None)
-            : (PreflightCheckKind.Texconv, ChecklistState.Failed, problem ?? "texconv.exe was not found.", PreflightFix.Recheck);
+            : (PreflightCheckKind.Texconv, ChecklistState.Failed,
+                $"{problem ?? "texconv.exe was not found."} It ships with the app in {Path.Combine(AppContext.BaseDirectory, "tools")}: reinstall the app, or copy texconv.exe there, then check again.",
+                PreflightFix.Recheck);
 
         if (project is null || store is null)
         {

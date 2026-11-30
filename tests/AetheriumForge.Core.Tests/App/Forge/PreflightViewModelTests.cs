@@ -119,7 +119,8 @@ public sealed class PreflightViewModelTests : IAsyncLifetime
 
         await preflight.RecheckAsync();
 
-        Assert.Equal((false, "texconv found: texconv.exe was not found."), (preflight.RequiredPassed, preflight.BlockedReason));
+        // The problem first, then where texconv must be (there is no in-app fix but Check again).
+        Assert.Equal((false, true), (preflight.RequiredPassed, preflight.BlockedReason?.StartsWith("texconv found: texconv.exe was not found. It ships with the app in", StringComparison.Ordinal)));
     }
 
     [Fact]

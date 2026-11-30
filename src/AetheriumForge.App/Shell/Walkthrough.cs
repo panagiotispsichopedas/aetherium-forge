@@ -88,12 +88,23 @@ public static class Walkthrough
                 WalkthroughAction.Finish);
         }
 
-        if (!inputs.HasProject || inputs.Queued == 0)
+        if (!inputs.HasProject)
         {
-            var text = inputs.HasProject
-                ? "1 of 4 · Nothing is queued in this project. Rescan it, or scan another game folder, to find textures to forge."
-                : "1 of 4 · Pick your game, keep the suggested project folder (or choose one), then press Scan. It finds the vanilla textures worth forging.";
-            return new(WalkthroughStage.Scan, text, inputs.CurrentStep == AppStep.Project ? WalkthroughAction.None : WalkthroughAction.OpenProject);
+            return new(WalkthroughStage.Scan,
+                "1 of 4 · Pick your game, keep the suggested project folder (or choose one), then press Scan. It finds the vanilla textures worth forging.",
+                inputs.CurrentStep == AppStep.Project ? WalkthroughAction.None : WalkthroughAction.OpenProject);
+        }
+
+        if (inputs.Queued == 0)
+        {
+            // Nothing queued: a rescan may find more, and Forge's Failed, Done and Skipped tabs can put textures back in the queue.
+            return inputs.CurrentStep == AppStep.Forge
+                ? new(WalkthroughStage.Scan,
+                    "1 of 4 · Nothing is queued. Retry failed textures in the Failed tab, re-queue finished ones in Done or bring skipped ones back in Skipped; or rescan in Project.",
+                    WalkthroughAction.OpenProject)
+                : new(WalkthroughStage.Scan,
+                    "1 of 4 · Nothing is queued in this project. Rescan it in Project, or open Forge to retry, re-queue or un-skip textures.",
+                    inputs.CurrentStep == AppStep.Project ? WalkthroughAction.OpenForge : WalkthroughAction.OpenProject);
         }
 
         if (!inputs.StyleAccepted)
@@ -111,7 +122,7 @@ public static class Walkthrough
         {
             var text = inputs.PreflightChecking
                 ? "3 of 4 · Pre-flight is checking the project, models, GPU, texconv and disk space…"
-                : "3 of 4 · Pre-flight found something to fix. Each failed check has a button that takes you to the fix; come back here afterwards.";
+                : "3 of 4 · Pre-flight found something to fix. Each failed check says what to do and has a button for it; come back here afterwards.";
             return new(WalkthroughStage.Preflight, text, inputs.CurrentStep == AppStep.Forge ? WalkthroughAction.None : WalkthroughAction.OpenForge);
         }
 

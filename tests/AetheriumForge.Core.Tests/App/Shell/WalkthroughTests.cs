@@ -34,6 +34,15 @@ public sealed class WalkthroughTests
     }
 
     [Fact]
+    public void Compute_NothingQueuedOnProject_OffersForgeTabs()
+    {
+        // Everything done, failed or skipped: a rescan may change nothing, so Forge's tabs are the way on.
+        var step = Walkthrough.Compute(_scanned with { Queued = 0 });
+
+        Assert.Equal(WalkthroughAction.OpenForge, step.Action);
+    }
+
+    [Fact]
     public void Compute_ScannedOnProject_OffersStyle()
     {
         var step = Walkthrough.Compute(_scanned);

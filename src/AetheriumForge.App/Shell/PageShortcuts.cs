@@ -8,7 +8,7 @@ public enum PageShortcut
     /// <summary><c>Ctrl+Enter</c>: the page's start action (Forge: Start).</summary>
     Start,
 
-    /// <summary><c>Space</c>: pause or resume (Forge), unless a text box has the focus.</summary>
+    /// <summary><c>Space</c>: pause or resume (Forge), unless a text box, list, combo box or slider has the focus.</summary>
     PauseResume,
 
     /// <summary><c>Ctrl+S</c>: the page's apply action (Style: Apply).</summary>
@@ -33,13 +33,13 @@ public static class PageShortcutKeys
     /// <summary>Gets the shortcut of a key press, or <see langword="null"/>.</summary>
     /// <param name="key">The key.</param>
     /// <param name="modifiers">The modifiers.</param>
-    /// <param name="textInputFocused">Whether a text box has the focus (Space types a space there).</param>
+    /// <param name="focusTakesSpace">Whether the focused control uses Space itself (a text box, list, combo box or slider).</param>
     /// <returns>The shortcut, or <see langword="null"/> when the key is not one.</returns>
-    public static PageShortcut? From(Key key, KeyModifiers modifiers, bool textInputFocused) => (key, modifiers) switch
+    public static PageShortcut? From(Key key, KeyModifiers modifiers, bool focusTakesSpace) => (key, modifiers) switch
     {
         (Key.Enter, KeyModifiers.Control) => PageShortcut.Start,
         (Key.S, KeyModifiers.Control) => PageShortcut.Apply,
-        (Key.Space, KeyModifiers.None) when !textInputFocused => PageShortcut.PauseResume,
+        (Key.Space, KeyModifiers.None) when !focusTakesSpace => PageShortcut.PauseResume,
         _ => null,
     };
 }

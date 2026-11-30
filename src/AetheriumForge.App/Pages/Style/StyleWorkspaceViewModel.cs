@@ -60,6 +60,7 @@ public sealed partial class StyleWorkspaceViewModel : ObservableObject, IUnsaved
     private RuleGroupViewModel? _watchedGroup;
     private bool _syncing;
     private bool _revertingSelection;
+    private bool _confirmingSwitch;
 
     /// <summary>Initializes a new instance of the <see cref="StyleWorkspaceViewModel"/> class.</summary>
     /// <param name="rules">The group editor.</param>
@@ -383,6 +384,7 @@ public sealed partial class StyleWorkspaceViewModel : ObservableObject, IUnsaved
     {
         var stored = StoredGroup(Rules.SelectedGroup?.Name.Trim());
         return stored is not null
+            && Compare.SelectedGroup is not null
             && !string.Equals(stored, Compare.SelectedGroup, StringComparison.Ordinal)
             && !Compare.Look.Working(LookScope.Group).Equals(Compare.Look.Saved(LookScope.Group));
     }
@@ -392,9 +394,40 @@ public sealed partial class StyleWorkspaceViewModel : ObservableObject, IUnsaved
     {
         var from = Compare.SelectedGroup;
         var to = target?.Name.Trim();
-        var discard = await _dialogs!.ConfirmAsync(
-            "Unsaved look changes",
-            $"The look edits for the group '{from}' are not applied yet. Showing '{to}' discards them.\n\nDiscard them and show '{to}'? Choose No to stay on '{from}' and apply them first.");
+        var stayOn = previous is not null && Rules.Groups.Contains(previous)
+            ? previous
+            : Rules.Groups.FirstOrDefault(group => string.Equals(group.Name.Trim(), from, StringComparison.OrdinalIgnoreCase));
+        if (stayOn is null || _confirmingSwitch)
+        {
+            // The edited group is gone from the list (deleted), so there is nothing to stay on; or a prompt is already open.
+            SyncPreviewGroup();
+            return;
+        }
+
+        _confirmingSwitch = true;
+        bool discard;
+        try
+        {
+            if (SynchronizationContext.Current is not null)
+            {
+                // Let the list finish its selection change before a modal dialog runs a nested message loop.
+                await Task.Yield();
+            }
+
+            discard = await _dialogs!.ConfirmAsync(
+                "Unsaved look changes",
+                $"The look edits for the group '{from}' are not applied yet. Showing '{to}' discards them.\n\nDiscard them and show '{to}'? Choose No to stay on '{from}' and apply them first.");
+        }
+        catch (InvalidOperationException)
+        {
+            // The dialog could not be shown (for example the window is closing): keep the edits, as No does.
+            discard = false;
+        }
+        finally
+        {
+            _confirmingSwitch = false;
+        }
+
         if (!ReferenceEquals(Rules.SelectedGroup, target))
         {
             // The selection moved on while the question was open.
@@ -410,9 +443,7 @@ public sealed partial class StyleWorkspaceViewModel : ObservableObject, IUnsaved
         _revertingSelection = true;
         try
         {
-            Rules.SelectedGroup = previous is not null && Rules.Groups.Contains(previous)
-                ? previous
-                : Rules.Groups.FirstOrDefault(group => string.Equals(group.Name.Trim(), from, StringComparison.OrdinalIgnoreCase));
+            Rules.SelectedGroup = stayOn;
         }
         finally
         {
