@@ -175,7 +175,7 @@ public sealed class ProjectLockTests : IDisposable
         var path = ChildHolder.Escape(projectLock.LockPath);
 
         var result = await ChildHolder.RunAsync(
-            $"try {{ $fs = New-Object IO.FileStream('{path}', 'OpenOrCreate', 'ReadWrite', 'Read'); $fs.Dispose(); 'OPENED' }} catch {{ 'LOCKED' }}");
+            $"try {{ $fs = [IO.FileStream]::new('{path}', [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::Read); $fs.Dispose(); 'OPENED' }} catch {{ 'LOCKED' }}");
 
         Assert.Equal("LOCKED", result);
     }
