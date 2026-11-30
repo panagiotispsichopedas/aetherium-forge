@@ -291,20 +291,28 @@ public sealed partial class AppSettingsDatabase : IAppSettingsDatabase, IDisposa
     /// <summary>Parses a value written by <see cref="SerializeList"/>; anything unreadable is an empty list.</summary>
     /// <param name="json">The stored value.</param>
     /// <returns>The folders.</returns>
-    internal static IReadOnlyList<string> DeserializeList(string? json)
+    internal static IReadOnlyList<string> DeserializeList(string? json) => TryDeserializeList(json, out var folders) ? folders : [];
+
+    /// <summary>Parses a value written by <see cref="SerializeList"/>.</summary>
+    /// <param name="json">The stored value; empty or missing is an empty list.</param>
+    /// <param name="folders">The folders; empty when the value is damaged.</param>
+    /// <returns><see langword="false"/> when the value is present but is not a JSON array of strings.</returns>
+    internal static bool TryDeserializeList(string? json, out IReadOnlyList<string> folders)
     {
+        folders = [];
         if (string.IsNullOrWhiteSpace(json))
         {
-            return [];
+            return true;
         }
 
         try
         {
-            return JsonSerializer.Deserialize(json, AppSettingsDbJsonContext.Default.StringArray) ?? [];
+            folders = JsonSerializer.Deserialize(json, AppSettingsDbJsonContext.Default.StringArray) ?? [];
+            return true;
         }
         catch (JsonException)
         {
-            return [];
+            return false;
         }
     }
 

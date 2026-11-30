@@ -31,6 +31,7 @@ public sealed partial class ProjectSession : IScanProjectSession, IDisposable
     private readonly Action<Action> _postToUi;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private IReadOnlyList<string> _recent = [];
+    private string? _last;
     private bool _recentLoaded;
     private bool _disposed;
 
@@ -251,7 +252,9 @@ public sealed partial class ProjectSession : IScanProjectSession, IDisposable
             _gate.Release();
         }
 
-        foreach (var folder in _recent)
+        // The last project first (it survives a damaged recent list), then the recent list.
+        IEnumerable<string> candidates = _last is null ? _recent : [_last, .. _recent];
+        foreach (var folder in candidates.Distinct(StringComparer.OrdinalIgnoreCase))
         {
             try
             {
@@ -397,7 +400,9 @@ public sealed partial class ProjectSession : IScanProjectSession, IDisposable
     {
         if (!_recentLoaded)
         {
-            _recent = (await _settings.LoadAsync(cancellationToken).ConfigureAwait(false)).RecentProjects;
+            var settings = await _settings.LoadAsync(cancellationToken).ConfigureAwait(false);
+            _recent = settings.RecentProjects;
+            _last = settings.LastProject;
             _recentLoaded = true;
         }
     }
@@ -409,7 +414,8 @@ public sealed partial class ProjectSession : IScanProjectSession, IDisposable
         {
             await LoadRecentAsync(CancellationToken.None).ConfigureAwait(false);
             _recent = AppSettingsStore.PushRecent(_recent, projectFolder);
-            await _settings.SaveAsync(new AppSettings { RecentProjects = _recent }, CancellationToken.None).ConfigureAwait(false);
+            _last = projectFolder;
+            await _settings.SaveAsync(new AppSettings { RecentProjects = _recent, LastProject = projectFolder }, CancellationToken.None).ConfigureAwait(false);
         }
         catch (IOException ex)
         {

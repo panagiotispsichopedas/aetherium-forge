@@ -1,0 +1,317 @@
+using System.ComponentModel;
+using AetheriumForge.App.Pages.Compare;
+using AetheriumForge.App.Pages.Rules;
+using AetheriumForge.App.Services;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+
+namespace AetheriumForge.App.Pages.Style;
+
+/// <summary>The tabs of the Style workspace's right panel.</summary>
+public enum StyleTab
+{
+    /// <summary>Which textures a group takes: patterns, source size range, kinds.</summary>
+    Matching,
+
+    /// <summary>What a group produces: model, largest size, scale.</summary>
+    Output,
+
+    /// <summary>How a group looks: the §8 sliders, scopes and presets.</summary>
+    Look,
+}
+
+/// <summary>
+/// The Style workspace (IMPLEMENTATION_GUIDE §14 "2 · Style"): one page over the Rules editor (<see cref="RulesViewModel"/>: groups,
+/// matching and output) and the Compare preview and Look panel (<see cref="CompareViewModel"/>). Every group setting is edited here, and one
+/// action bar applies or reverts all of it.
+/// </summary>
+/// <remarks>
+/// <para><b>Apply</b> saves the group edits first (Rules asks before finished textures change and before mass skips), then every look scope
+/// with unsaved changes (Compare asks once before re-queueing the finished textures they affect), then reloads both so they show what the
+/// project holds. A failed or cancelled rules apply stops before the looks.</para>
+/// <para><b>Relief</b> (normal strength) is a Look control here; the Rules editor's own field is hidden and its Apply keeps the stored relief
+/// (<see cref="RulesViewModel.LookOwnsNormalStrength"/>).</para>
+/// </remarks>
+public sealed partial class StyleWorkspaceViewModel : ObservableObject, IUnsavedChangesTracker
+{
+    /// <summary>The note shown when the selected group is not in the stored rules yet (added or renamed, not applied).</summary>
+    public const string UnappliedGroupNote = "This group is not applied yet, so it has no textures to preview. Apply to preview it.";
+
+    private readonly IStyleSelection? _selection;
+    private bool _syncing;
+
+    /// <summary>Initializes a new instance of the <see cref="StyleWorkspaceViewModel"/> class.</summary>
+    /// <param name="rules">The group editor.</param>
+    /// <param name="compare">The preview and Look panel.</param>
+    /// <param name="selection">The group shown in the preview, shared with <paramref name="compare"/>; <see langword="null"/> drives it directly.</param>
+    public StyleWorkspaceViewModel(RulesViewModel rules, CompareViewModel compare, IStyleSelection? selection = null)
+    {
+        ArgumentNullException.ThrowIfNull(rules);
+        ArgumentNullException.ThrowIfNull(compare);
+
+        Rules = rules;
+        Compare = compare;
+        _selection = selection;
+        rules.LookOwnsNormalStrength = true;
+
+        rules.PropertyChanged += OnRulesChanged;
+        compare.Look.PropertyChanged += OnLookChanged;
+        compare.PropertyChanged += OnCompareChanged;
+        compare.Groups.CollectionChanged += (_, _) => SyncPreviewGroup();
+        SyncPreviewGroup();
+    }
+
+    /// <summary>Gets the group editor (left list, Matching and Output tabs).</summary>
+    public RulesViewModel Rules { get; }
+
+    /// <summary>Gets the preview and the Look panel.</summary>
+    public CompareViewModel Compare { get; }
+
+    /// <summary>Gets the right panel's tabs.</summary>
+    public IReadOnlyList<StyleTab> Tabs { get; } = Enum.GetValues<StyleTab>();
+
+    /// <summary>Gets or sets the right panel's tab.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(SelectedTabIndex))]
+    public partial StyleTab SelectedTab { get; set; } = StyleTab.Matching;
+
+    /// <summary>Gets or sets the right panel's tab as an index (the view's tab control).</summary>
+    public int SelectedTabIndex
+    {
+        get => (int)SelectedTab;
+        set => SelectedTab = Enum.IsDefined((StyleTab)value) ? (StyleTab)value : StyleTab.Matching;
+    }
+
+    /// <summary>Gets a value indicating whether Apply or a reload is running.</summary>
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(ApplyCommand), nameof(RevertCommand))]
+    public partial bool IsApplying { get; private set; }
+
+    /// <summary>Gets the result of the last Apply or Revert, or <see langword="null"/>.</summary>
+    [ObservableProperty]
+    public partial string? StatusMessage { get; private set; }
+
+    /// <summary>Gets a value indicating whether the group edits differ from the project.</summary>
+    public bool HasGroupChanges => Rules.IsDirty;
+
+    /// <summary>Gets a value indicating whether a look scope differs from the project.</summary>
+    public bool HasLookChanges => Compare.Look.IsDirty;
+
+    /// <inheritdoc />
+    public bool HasUnsavedChanges => HasGroupChanges || HasLookChanges;
+
+    /// <summary>Gets the unsaved-changes indicator text, or an empty string when everything is applied.</summary>
+    public string UnsavedText => (HasGroupChanges, HasLookChanges) switch
+    {
+        (true, true) => "● Unsaved group and look changes",
+        (true, false) => "● Unsaved group changes",
+        (false, true) => "● Unsaved look changes",
+        _ => string.Empty,
+    };
+
+    /// <inheritdoc />
+    public string UnsavedChangesDescription => (HasGroupChanges, HasLookChanges) switch
+    {
+        (true, true) => "Style: group and look edits not applied yet",
+        (true, false) => "Style: group edits not applied yet",
+        _ => "Style: look edits not applied yet",
+    };
+
+    /// <summary>Gets why Apply is unavailable while there are changes, or <see langword="null"/>.</summary>
+    public string? ApplyBlockedReason =>
+        !HasUnsavedChanges ? null
+        : Rules.IsRunActive ? "Apply is locked while forging."
+        : HasGroupChanges && Rules.ValidationError is { } error ? error
+        : HasGroupChanges && !Rules.HasProject ? "Open or scan a project first."
+        : null;
+
+    /// <summary>Gets the note under the preview when the selected group cannot be previewed yet, or <see langword="null"/>.</summary>
+    [ObservableProperty]
+    public partial string? PreviewNote { get; private set; }
+
+    /// <summary>Gets a value indicating whether the previewed model differs from the edited group's model.</summary>
+    public bool CanUsePreviewModel =>
+        Rules.SelectedGroup is { } group && Compare.SelectedModel is { } model && !string.Equals(group.Model?.Trim(), model, StringComparison.OrdinalIgnoreCase);
+
+    /// <inheritdoc />
+    public void DiscardUnsavedChanges() => RevertAll();
+
+    /// <summary>Applies the group edits, then the look edits; see the remarks of <see cref="StyleWorkspaceViewModel"/>.</summary>
+    /// <returns>A task that completes when everything was applied, or the first step failed or was cancelled.</returns>
+    [RelayCommand(CanExecute = nameof(CanApply))]
+    public async Task ApplyAsync()
+    {
+        IsApplying = true;
+        var messages = new List<string>(2);
+        try
+        {
+            if (HasGroupChanges)
+            {
+                await Rules.ApplyCommand.ExecuteAsync(null);
+                if (Rules.IsDirty)
+                {
+                    // Cancelled (a confirmation said no), locked by a run that just started, or failed: the looks wait.
+                    StatusMessage = Rules.StatusMessage ?? "The group changes were not applied; the look changes are still unsaved.";
+                    return;
+                }
+
+                messages.Add(Rules.StatusMessage ?? "Group changes applied.");
+            }
+
+            var looksApplied = true;
+            if (HasLookChanges)
+            {
+                looksApplied = await Compare.ApplyAllAsync();
+                messages.Add(looksApplied ? Compare.Status : Compare.ErrorMessage ?? "The look changes were not applied.");
+            }
+
+            // Show what the project holds now: the saved looks and relief in the editor, new or renamed groups in the preview. A failed
+            // look apply keeps the preview as it is, so its unsaved look edits survive for another try.
+            await Rules.RefreshFromStoreAsync();
+            if (looksApplied)
+            {
+                await Compare.RefreshAsync();
+                SyncPreviewGroup();
+            }
+
+            StatusMessage = string.Join(" ", messages);
+        }
+        finally
+        {
+            IsApplying = false;
+            RaiseUnsaved();
+        }
+    }
+
+    /// <summary>Discards every unsaved group and look edit.</summary>
+    [RelayCommand(CanExecute = nameof(CanRevert))]
+    public void Revert()
+    {
+        RevertAll();
+        StatusMessage = "Unsaved changes reverted.";
+    }
+
+    /// <summary>Makes the model shown in the preview the edited group's model (applied with the other edits).</summary>
+    [RelayCommand]
+    public void UsePreviewModel()
+    {
+        if (Rules.SelectedGroup is { } group && Compare.SelectedModel is { } model)
+        {
+            group.Model = model;
+            SelectedTab = StyleTab.Output;
+            OnPropertyChanged(nameof(CanUsePreviewModel));
+        }
+    }
+
+    /// <summary>Moves a group (drag to reorder).</summary>
+    /// <param name="from">The group's index.</param>
+    /// <param name="to">The new index.</param>
+    public void MoveGroup(int from, int to) => Rules.MoveGroup(from, to);
+
+    private bool CanApply() => !IsApplying && HasUnsavedChanges && ApplyBlockedReason is null;
+
+    private bool CanRevert() => !IsApplying && HasUnsavedChanges;
+
+    private void RevertAll()
+    {
+        if (Rules.IsDirty)
+        {
+            Rules.DiscardUnsavedChanges();
+        }
+
+        if (Compare.Look.IsDirty)
+        {
+            Compare.DiscardUnsavedChanges();
+        }
+
+        RaiseUnsaved();
+    }
+
+    private void OnRulesChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        switch (e.PropertyName)
+        {
+            case nameof(RulesViewModel.IsDirty):
+            case nameof(RulesViewModel.ValidationError):
+            case nameof(RulesViewModel.IsRunActive):
+            case nameof(RulesViewModel.HasProject):
+            case nameof(RulesViewModel.IsBusy):
+                RaiseUnsaved();
+                break;
+            case nameof(RulesViewModel.SelectedGroup):
+                SyncPreviewGroup();
+                OnPropertyChanged(nameof(CanUsePreviewModel));
+                break;
+        }
+    }
+
+    private void OnLookChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(LookPanelViewModel.IsDirty))
+        {
+            RaiseUnsaved();
+        }
+    }
+
+    private void OnCompareChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        switch (e.PropertyName)
+        {
+            case nameof(CompareViewModel.SelectedModel):
+                OnPropertyChanged(nameof(CanUsePreviewModel));
+                break;
+            case nameof(CompareViewModel.SelectedGroup) when !_syncing:
+                // A search result from another group switched the preview: follow it in the list.
+                if (Compare.SelectedGroup is { } name
+                    && Rules.Groups.FirstOrDefault(g => string.Equals(g.Name.Trim(), name, StringComparison.OrdinalIgnoreCase)) is { } match
+                    && !ReferenceEquals(match, Rules.SelectedGroup))
+                {
+                    Rules.SelectedGroup = match;
+                }
+
+                break;
+        }
+    }
+
+    /// <summary>Shows the edited group in the preview when the project has it; otherwise explains why it cannot be previewed yet.</summary>
+    private void SyncPreviewGroup()
+    {
+        var name = Rules.SelectedGroup?.Name.Trim();
+        var stored = name is null ? null : Compare.Groups.FirstOrDefault(g => string.Equals(g, name, StringComparison.OrdinalIgnoreCase));
+        PreviewNote = name is not null && stored is null && Compare.Groups.Count > 0 ? UnappliedGroupNote : null;
+        if (stored is null || string.Equals(stored, Compare.SelectedGroup, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        _syncing = true;
+        try
+        {
+            if (_selection is not null)
+            {
+                _selection.SelectedGroup = stored;
+            }
+
+            if (!string.Equals(stored, Compare.SelectedGroup, StringComparison.Ordinal))
+            {
+                Compare.SelectedGroup = stored;
+            }
+        }
+        finally
+        {
+            _syncing = false;
+        }
+    }
+
+    private void RaiseUnsaved()
+    {
+        OnPropertyChanged(nameof(HasGroupChanges));
+        OnPropertyChanged(nameof(HasLookChanges));
+        OnPropertyChanged(nameof(HasUnsavedChanges));
+        OnPropertyChanged(nameof(UnsavedText));
+        OnPropertyChanged(nameof(UnsavedChangesDescription));
+        OnPropertyChanged(nameof(ApplyBlockedReason));
+        ApplyCommand.NotifyCanExecuteChanged();
+        RevertCommand.NotifyCanExecuteChanged();
+    }
+}

@@ -1,0 +1,148 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:forge="using:AetheriumForge.App.Pages.Forge"
+             xmlns:run="using:AetheriumForge.App.Pages.Run"
+             xmlns:queue="using:AetheriumForge.App.Pages.Queue"
+             xmlns:c="using:AetheriumForge.App.Controls"
+             x:Class="AetheriumForge.App.Pages.Forge.ForgeWorkspaceView"
+             x:DataType="forge:ForgeWorkspaceViewModel">
+  <UserControl.KeyBindings>
+    <KeyBinding Gesture="Ctrl+Enter" Command="{Binding StartCommand}" />
+  </UserControl.KeyBindings>
+
+  <DockPanel>
+    <!-- Header: project and run options -->
+    <c:PageHeader DockPanel.Dock="Top" Title="Forge" Subtitle="{Binding Run.ProjectText}" Margin="0,0,0,12">
+      <StackPanel Orientation="Horizontal" Spacing="8" IsEnabled="{Binding Run.IsIdle}">
+        <TextBlock Text="Model" VerticalAlignment="Center" />
+        <ComboBox ItemsSource="{Binding Run.ModelOptions}" SelectedItem="{Binding Run.SelectedModel}" MinWidth="200" AutomationProperties.Name="Model for every job" />
+        <Button Content="↻" Command="{Binding Run.RefreshModelsCommand}" ToolTip.Tip="Reload installed models" AutomationProperties.Name="Reload installed models" />
+        <CheckBox Content="Limit to" IsChecked="{Binding Run.LimitEnabled}" VerticalAlignment="Center" />
+        <NumericUpDown Value="{Binding Run.JobLimit}" Minimum="1" Maximum="1000000" Increment="1" FormatString="0" Width="120" IsEnabled="{Binding Run.LimitEnabled}"
+                       AutomationProperties.Name="Job limit" />
+        <TextBlock Text="jobs" VerticalAlignment="Center" />
+      </StackPanel>
+    </c:PageHeader>
+
+    <!-- Run controls: the primary action (Start) bottom-right -->
+    <c:ActionBar DockPanel.Dock="Bottom" Margin="0,12,0,0">
+      <c:ActionBar.Leading>
+        <StackPanel Spacing="2">
+          <TextBlock Text="{Binding Run.StateText, StringFormat='State: {0}'}" FontWeight="SemiBold" />
+          <TextBlock Text="{Binding StartBlockedReason}" Classes="muted" TextWrapping="Wrap"
+                     IsVisible="{Binding StartBlockedReason, Converter={x:Static ObjectConverters.IsNotNull}}" />
+        </StackPanel>
+      </c:ActionBar.Leading>
+      <StackPanel Orientation="Horizontal" Spacing="8">
+        <Button Content="Stop" Command="{Binding Run.StopCommand}" MinWidth="80" ToolTip.Tip="Finish the jobs in flight, then stop; the rest stays queued" />
+        <Button Content="Pause" Command="{Binding Run.PauseCommand}" MinWidth="80" />
+        <Button Content="Resume" Command="{Binding Run.ResumeCommand}" MinWidth="80" />
+        <Button Content="Start" Command="{Binding StartCommand}" Classes="accent" MinWidth="96" ToolTip.Tip="Start forging the queued textures (Ctrl+Enter)" />
+      </StackPanel>
+    </c:ActionBar>
+
+    <StackPanel DockPanel.Dock="Top" Spacing="12" Margin="0,0,0,12">
+      <c:StatusBanner Kind="Danger" Message="{Binding Run.StatusMessage}" IsVisible="{Binding Run.StatusMessage, Converter={x:Static ObjectConverters.IsNotNull}}" />
+
+      <!-- Pre-flight checklist -->
+      <Border Classes="card" Padding="12">
+        <DockPanel>
+          <DockPanel DockPanel.Dock="Top" Margin="0,0,0,4">
+            <Button DockPanel.Dock="Right" Content="Check again" Command="{Binding Preflight.RecheckCommand}" />
+            <TextBlock Text="Pre-flight" Classes="subtitle" VerticalAlignment="Center" />
+          </DockPanel>
+          <ItemsControl ItemsSource="{Binding Preflight.Checks}">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="forge:PreflightCheckViewModel">
+                <c:ChecklistItem State="{Binding State}" Text="{Binding DisplayTitle}" Detail="{Binding Detail}">
+                  <Button Content="{Binding FixLabel}" Command="{Binding FixCommand}" CommandParameter="{Binding Fix}" IsVisible="{Binding ShowFix}" Margin="12,0,0,0" />
+                </c:ChecklistItem>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </DockPanel>
+      </Border>
+
+      <!-- Overall progress -->
+      <StackPanel Spacing="6">
+        <ProgressBar Value="{Binding Run.ProgressPercent}" Minimum="0" Maximum="100" Height="12" AutomationProperties.Name="Overall progress" />
+        <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto" ColumnSpacing="24">
+          <TextBlock Grid.Column="0" Text="{Binding Run.CountsText}" />
+          <TextBlock Grid.Column="1" Text="{Binding Run.EtaText, StringFormat='ETA {0}'}" />
+          <TextBlock Grid.Column="2" Text="{Binding Run.ElapsedText, StringFormat='Elapsed {0}'}" />
+          <TextBlock Grid.Column="3" Text="{Binding Run.ThroughputText}" />
+          <TextBlock Grid.Column="4" Text="{Binding Run.GpuMemoryText, StringFormat='GPU memory {0}'}" Classes="muted" ToolTip.Tip="{Binding Run.GpuAdapterText}" />
+        </Grid>
+        <TextBlock Text="{Binding Run.LastError, StringFormat='Last error: {0}'}" Classes="muted" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Run.LastError}"
+                   IsVisible="{Binding Run.LastError, Converter={x:Static ObjectConverters.IsNotNull}}" />
+        <TextBlock Text="{Binding Run.LastSummary, StringFormat='Last run: {0}'}" Classes="muted" TextWrapping="Wrap"
+                   IsVisible="{Binding Run.LastSummary, Converter={x:Static ObjectConverters.IsNotNull}}" />
+      </StackPanel>
+
+      <!-- Stage lanes -->
+      <ItemsControl ItemsSource="{Binding Run.Lanes}">
+        <ItemsControl.ItemsPanel>
+          <ItemsPanelTemplate>
+            <UniformGrid Rows="1" ColumnSpacing="8" />
+          </ItemsPanelTemplate>
+        </ItemsControl.ItemsPanel>
+        <ItemsControl.ItemTemplate>
+          <DataTemplate x:DataType="run:StageLaneViewModel">
+            <c:StageLane Title="{Binding Title}" CurrentItem="{Binding CurrentItem}" CurrentItemTip="{Binding CurrentPath}" Counts="{Binding CountsText}"
+                         ShowsProgress="{Binding ShowsTiles}" Progress="{Binding TilePercent}" ProgressText="{Binding TilesText}" />
+          </DataTemplate>
+        </ItemsControl.ItemTemplate>
+      </ItemsControl>
+    </StackPanel>
+
+    <!-- Job tabs -->
+    <DockPanel>
+      <TabStrip DockPanel.Dock="Top" ItemsSource="{Binding Tabs}" SelectedIndex="{Binding SelectedTabIndex}" Margin="0,0,0,8" AutomationProperties.Name="Job tabs">
+        <TabStrip.ItemTemplate>
+          <DataTemplate x:DataType="forge:ForgeTabItem">
+            <TextBlock Text="{Binding Title}" />
+          </DataTemplate>
+        </TabStrip.ItemTemplate>
+      </TabStrip>
+
+      <!-- Bulk actions of the tab; locked with a visible reason while forging -->
+      <StackPanel DockPanel.Dock="Top" Spacing="6" Margin="0,0,0,6" IsVisible="{Binding ShowJobs}">
+        <c:StatusBanner Kind="Warning" Message="{Binding Queue.LockReason}" IsVisible="{Binding ActionsLocked}" />
+        <StackPanel Orientation="Horizontal" Spacing="6">
+          <Button Content="Retry" Command="{Binding Queue.RetryCommand}" IsVisible="{Binding ShowRetry}" ToolTip.Tip="Failed → Queued" />
+          <Button Content="Skip" Command="{Binding Queue.SkipCommand}" IsVisible="{Binding ShowSkip}" ToolTip.Tip="Queued or Failed → Skipped" />
+          <Button Content="Re-queue…" Command="{Binding Queue.RequeueCommand}" IsVisible="{Binding ShowRequeue}" ToolTip.Tip="Done → Queued; deletes the output file" />
+          <Button Content="Change model…" Command="{Binding Queue.ChangeModelCommand}" IsVisible="{Binding ShowChangeModel}" />
+          <Button Content="Clear filters" Command="{Binding ClearFiltersCommand}" ToolTip.Tip="Clear the group, kind and path filters" />
+        </StackPanel>
+      </StackPanel>
+
+      <Panel>
+        <ContentControl Content="{Binding Queue}" IsVisible="{Binding ShowJobs}">
+          <ContentControl.ContentTemplate>
+            <DataTemplate x:DataType="queue:QueueViewModel">
+              <queue:QueueView />
+            </DataTemplate>
+          </ContentControl.ContentTemplate>
+        </ContentControl>
+
+        <Border Classes="card" Padding="0" IsVisible="{Binding ShowLog}">
+          <ListBox x:Name="LogList" ItemsSource="{Binding Run.LogLines}" FontFamily="Cascadia Mono,Consolas,monospace" FontSize="12" Padding="0"
+                   AutomationProperties.Name="Log">
+            <ListBox.ItemTemplate>
+              <DataTemplate x:DataType="x:String">
+                <TextBlock Text="{Binding}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding}" />
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+            <ListBox.Styles>
+              <Style Selector="ListBoxItem">
+                <Setter Property="Padding" Value="6,1" />
+                <Setter Property="MinHeight" Value="0" />
+              </Style>
+            </ListBox.Styles>
+          </ListBox>
+        </Border>
+      </Panel>
+    </DockPanel>
+  </DockPanel>
+</UserControl>

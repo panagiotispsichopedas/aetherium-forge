@@ -39,6 +39,35 @@ public sealed class AppHostRulesRegistrationTests
     }
 
     [Fact]
+    public void Build_PageDictionary_ResolvesTheWorkspaces()
+    {
+        // Arrange
+        using var host = AppHost.Build();
+
+        // Act
+        var pages = host.Services.GetRequiredService<IReadOnlyDictionary<AppPage, object>>();
+
+        // Assert
+        Assert.Equal(
+            (typeof(AetheriumForge.App.Pages.Style.StyleWorkspaceViewModel), typeof(AetheriumForge.App.Pages.Forge.ForgeWorkspaceViewModel)),
+            (pages[AppPage.Style].GetType(), pages[AppPage.Forge].GetType()));
+    }
+
+    [Fact]
+    public void Build_UnsavedChangesGuard_ResolvesWithoutACycle()
+    {
+        // Arrange
+        using var host = AppHost.Build();
+        var guard = host.Services.GetRequiredService<IUnsavedChangesGuard>();
+
+        // Act
+        var dirty = guard.HasUnsavedChanges;
+
+        // Assert
+        Assert.False(dirty);
+    }
+
+    [Fact]
     public void Build_StyleSelection_IsOneSharedInstance()
     {
         // Arrange

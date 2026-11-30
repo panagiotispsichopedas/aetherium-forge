@@ -55,7 +55,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             theme.Changed += (_, _) => RaiseThemeChanged();
         }
 
-        CurrentPage = pages[navigation.Current];
+        CurrentPage = pages.TryGetValue(AppSteps.WorkspaceOf(navigation.Current), out var first) ? first : pages[navigation.Current];
         ShowPage(navigation.Current);
         navigation.Navigated += (_, page) => ShowPage(page);
         UpdateSteps();
@@ -156,7 +156,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
         var step = AppSteps.StepOf(page);
         _lastPageOfStep[step] = page;
         CurrentStep = step;
-        CurrentPage = _pages[page];
+
+        // Rules, Compare, Run and Queue live inside their step's workspace: navigating to one shows the workspace.
+        CurrentPage = _pages.TryGetValue(AppSteps.WorkspaceOf(page), out var workspace) ? workspace : _pages[page];
         var pagesOfStep = AppSteps.PagesOf(step);
         _syncingTab = true;
         try

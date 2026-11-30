@@ -10,10 +10,10 @@ public enum AppStep
     /// <summary>1 · Project: game detection, project folder, scan and rescan (the Scan page).</summary>
     Project,
 
-    /// <summary>2 · Style: Rules and Compare (tabs until the phase B workspace).</summary>
+    /// <summary>2 · Style: the Style workspace (groups, preview, Matching / Output / Look).</summary>
     Style,
 
-    /// <summary>3 · Forge: Run and Queue (tabs until the phase B workspace).</summary>
+    /// <summary>3 · Forge: the Forge workspace (pre-flight, progress, lanes and job tabs).</summary>
     Forge,
 
     /// <summary>4 · Package (M6).</summary>
@@ -24,6 +24,11 @@ public enum AppStep
 }
 
 /// <summary>Maps pages to steps and back.</summary>
+/// <remarks>
+/// Since phase B each step shows one page. The M4/M5 pages (Rules, Compare, Run, Queue) still exist as view models inside the workspaces;
+/// navigating to one of them shows its step's workspace (<see cref="WorkspaceOf"/>), which may open the matching part (for example the
+/// Queued tab for Queue).
+/// </remarks>
 public static class AppSteps
 {
     /// <summary>Gets the numbered workflow steps, in order (Ctrl+1 to Ctrl+4).</summary>
@@ -35,12 +40,17 @@ public static class AppSteps
     public static AppStep StepOf(AppPage page) => page switch
     {
         AppPage.Scan => AppStep.Project,
-        AppPage.Rules or AppPage.Compare => AppStep.Style,
-        AppPage.Run or AppPage.Queue => AppStep.Forge,
+        AppPage.Style or AppPage.Rules or AppPage.Compare => AppStep.Style,
+        AppPage.Forge or AppPage.Run or AppPage.Queue => AppStep.Forge,
         AppPage.Package => AppStep.Package,
         AppPage.Models => AppStep.ModelsGpu,
         _ => throw new ArgumentOutOfRangeException(nameof(page), page, "Unknown page."),
     };
+
+    /// <summary>Gets the page that is shown for <paramref name="page"/>: its step's workspace for the pages a workspace hosts, else itself.</summary>
+    /// <param name="page">The page navigated to.</param>
+    /// <returns>The page whose view model is shown.</returns>
+    public static AppPage WorkspaceOf(AppPage page) => PagesOf(StepOf(page))[0];
 
     /// <summary>Gets a step's pages, in tab order; the first is shown when the step is opened for the first time.</summary>
     /// <param name="step">The step.</param>
@@ -48,8 +58,8 @@ public static class AppSteps
     public static IReadOnlyList<AppPage> PagesOf(AppStep step) => step switch
     {
         AppStep.Project => [AppPage.Scan],
-        AppStep.Style => [AppPage.Rules, AppPage.Compare],
-        AppStep.Forge => [AppPage.Run, AppPage.Queue],
+        AppStep.Style => [AppPage.Style],
+        AppStep.Forge => [AppPage.Forge],
         AppStep.Package => [AppPage.Package],
         AppStep.ModelsGpu => [AppPage.Models],
         _ => throw new ArgumentOutOfRangeException(nameof(step), step, "Unknown step."),
@@ -79,6 +89,8 @@ public static class AppSteps
     public static string TabTitleOf(AppPage page) => page switch
     {
         AppPage.Scan => "Project",
+        AppPage.Style => "Style",
+        AppPage.Forge => "Forge",
         AppPage.Rules => "Rules",
         AppPage.Compare => "Compare",
         AppPage.Run => "Run",

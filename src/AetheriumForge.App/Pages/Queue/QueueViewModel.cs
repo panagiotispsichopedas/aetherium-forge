@@ -32,7 +32,7 @@ public sealed partial class QueueViewModel : ObservableObject, IDisposable
     public const string AnyValue = "(all)";
 
     /// <summary>The reason shown next to the actions while a run is active.</summary>
-    public const string RunLockReason = "Locked while forging";
+    public const string RunLockReason = "Locked while forging: Retry, Skip, Re-queue and Change model change jobs the run is working on. Stop the run or let it finish to use them.";
 
     /// <summary>The text-search debounce.</summary>
     public static readonly TimeSpan SearchDebounce = TimeSpan.FromMilliseconds(250);
@@ -263,6 +263,24 @@ public sealed partial class QueueViewModel : ObservableObject, IDisposable
         SortDescending = SortColumn == column && !SortDescending;
         SortColumn = column;
         LoadTask = ReloadRowsAsync(rebuild: true);
+    }
+
+    /// <summary>Shows only jobs in <paramref name="states"/> (the Forge workspace's job tabs); the group, kind and text filters stay.</summary>
+    /// <param name="states">The states to show; empty shows every state.</param>
+    public void ShowStates(IReadOnlyCollection<JobState> states)
+    {
+        ArgumentNullException.ThrowIfNull(states);
+
+        var changed = false;
+        foreach (var option in StateFilters)
+        {
+            changed |= option.SetSelectedSilently(states.Count == 0 || states.Contains(option.State));
+        }
+
+        if (changed && !_disposed)
+        {
+            LoadTask = ReloadRowsAsync(rebuild: true);
+        }
     }
 
     /// <summary>Reloads filters and rows now.</summary>

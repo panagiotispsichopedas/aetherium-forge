@@ -30,6 +30,7 @@ public sealed partial class ScanViewModel : ObservableObject
     private readonly IForgeRunner? _runner;
     private readonly ILogger<ScanViewModel> _logger;
     private readonly Action<Action> _postToUi;
+    private readonly IUnsavedChangesGuard? _unsaved;
     private IReadOnlyList<(string Root, long Free, bool IsSystem)> _drives = [];
     private string? _projectFolderOverride;
     private bool _projectFolderIsDefault;
@@ -46,6 +47,7 @@ public sealed partial class ScanViewModel : ObservableObject
     /// <param name="runner">The pipeline runner, when registered: Scan, Rescan and Open are blocked while a run is active.</param>
     /// <param name="logger">Logger, or <see langword="null"/>.</param>
     /// <param name="postToUi">Runs an action on the UI thread; <see langword="null"/> uses <see cref="Dispatcher.UIThread"/>. Tests pass an inline runner.</param>
+    /// <param name="unsaved">Asks before scanning, rescanning or opening a project drops unsaved Style edits; <see langword="null"/> never asks.</param>
     public ScanViewModel(
         IScanEnvironment environment,
         IScanProjectSession session,
@@ -53,7 +55,8 @@ public sealed partial class ScanViewModel : ObservableObject
         IFolderPicker folderPicker,
         IForgeRunner? runner = null,
         ILogger<ScanViewModel>? logger = null,
-        Action<Action>? postToUi = null)
+        Action<Action>? postToUi = null,
+        IUnsavedChangesGuard? unsaved = null)
     {
         ArgumentNullException.ThrowIfNull(environment);
         ArgumentNullException.ThrowIfNull(session);
@@ -67,6 +70,7 @@ public sealed partial class ScanViewModel : ObservableObject
         _runner = runner;
         _logger = logger ?? NullLogger<ScanViewModel>.Instance;
         _postToUi = postToUi ?? (action => Dispatcher.UIThread.Post(action));
+        _unsaved = unsaved;
         _session.Changed += OnSessionChanged;
         if (_runner is not null)
         {
@@ -270,16 +274,20 @@ public sealed partial class ScanViewModel : ObservableObject
     /// <summary>Scans the selected install into the project folder.</summary>
     /// <returns>A task that completes when the scan ended (also on cancel or error).</returns>
     [RelayCommand(CanExecute = nameof(CanScan))]
-    private Task ScanAsync() => SelectedInstall is { } install && ProjectFolder is { } folder
-        ? RunScanAsync(install.Install, folder, _projectFolderIsDefault)
-        : Task.CompletedTask;
+    private async Task ScanAsync()
+    {
+        if (SelectedInstall is { } install && ProjectFolder is { } folder && await ConfirmDiscardAsync("scan"))
+        {
+            await RunScanAsync(install.Install, folder, _projectFolderIsDefault);
+        }
+    }
 
     /// <summary>Scans the open project's game again into the open project.</summary>
     /// <returns>A task that completes when the scan ended.</returns>
     [RelayCommand(CanExecute = nameof(CanRescan))]
     private async Task RescanAsync()
     {
-        if (_session.Current is not { } project)
+        if (_session.Current is not { } project || !await ConfirmDiscardAsync("rescan"))
         {
             return;
         }
@@ -311,7 +319,7 @@ public sealed partial class ScanViewModel : ObservableObject
     private Task OpenExistingAsync() => RunGuardedAsync("Opening the project failed", async () =>
     {
         var folder = await _folderPicker.PickFolderAsync("Open an Aetherium Forge project (the folder with forge.db)", OpenProjectRoot);
-        if (folder is not null)
+        if (folder is not null && await ConfirmDiscardAsync("open another project"))
         {
             await OpenProjectAsync(folder);
         }
@@ -321,9 +329,18 @@ public sealed partial class ScanViewModel : ObservableObject
     /// <param name="folder">The project folder.</param>
     /// <returns>A task that completes when the project is open (or the error shown).</returns>
     [RelayCommand(CanExecute = nameof(IsIdle))]
-    private Task OpenRecentAsync(string? folder) => string.IsNullOrWhiteSpace(folder)
-        ? Task.CompletedTask
-        : RunGuardedAsync("Opening the project failed", () => OpenProjectAsync(folder));
+    private async Task OpenRecentAsync(string? folder)
+    {
+        if (!string.IsNullOrWhiteSpace(folder) && await ConfirmDiscardAsync("open another project"))
+        {
+            await RunGuardedAsync("Opening the project failed", () => OpenProjectAsync(folder));
+        }
+    }
+
+    /// <summary>Asks before an action that reloads the project's rules would drop unsaved Style edits.</summary>
+    /// <param name="action">The action, as a verb phrase.</param>
+    /// <returns><see langword="true"/> when the action may go ahead.</returns>
+    private Task<bool> ConfirmDiscardAsync(string action) => _unsaved?.ConfirmDiscardAsync(action) ?? Task.FromResult(true);
 
     /// <summary>Shows the Queue page.</summary>
     [RelayCommand(CanExecute = nameof(HasProject))]

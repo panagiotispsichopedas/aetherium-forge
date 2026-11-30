@@ -12,18 +12,19 @@ public sealed class MainWindowViewModelTests
     private readonly FakeProjectSession _session = new();
     private readonly NavigationService _navigation;
     private readonly MainWindowViewModel _viewModel;
+    private readonly Dictionary<AppPage, object> _pages;
 
     public MainWindowViewModelTests()
     {
-        var pages = Enum.GetValues<AppPage>().ToDictionary(page => page, page => page == AppPage.Rules ? (object)_rules : new PagePlaceholderViewModel(page.ToString()));
+        var pages = _pages = Enum.GetValues<AppPage>().ToDictionary(page => page, page => page == AppPage.Style ? (object)_rules : new PagePlaceholderViewModel(page.ToString()));
         _navigation = new NavigationService(page => pages[page], null);
         _viewModel = new MainWindowViewModel(_navigation, pages, new ShellStatusViewModel(_session, _runner, null, action => action()));
     }
 
     [Theory]
     [InlineData("1", AppPage.Scan)]
-    [InlineData("2", AppPage.Rules)]
-    [InlineData("3", AppPage.Run)]
+    [InlineData("2", AppPage.Style)]
+    [InlineData("3", AppPage.Forge)]
     [InlineData("4", AppPage.Package)]
     public async Task GoToStepNumberAsync_Number_ShowsStepsFirstPage(string number, AppPage expected)
     {
@@ -51,22 +52,24 @@ public sealed class MainWindowViewModelTests
         Assert.Equal(AppPage.Queue, _navigation.Current);
     }
 
-    [Fact]
-    public void Navigate_ToStyle_ShowsRulesAndCompareTabs()
+    [Theory]
+    [InlineData(AppPage.Rules, AppPage.Style)]
+    [InlineData(AppPage.Compare, AppPage.Style)]
+    [InlineData(AppPage.Run, AppPage.Forge)]
+    [InlineData(AppPage.Queue, AppPage.Forge)]
+    public void Navigate_ToHostedPage_ShowsItsWorkspace(AppPage page, AppPage workspace)
     {
-        _navigation.NavigateTo(AppPage.Compare);
+        _navigation.NavigateTo(page);
 
-        Assert.Equal([AppPage.Rules, AppPage.Compare], _viewModel.Tabs.Select(t => t.Page));
+        Assert.Same(_pages[workspace], _viewModel.CurrentPage);
     }
 
     [Fact]
-    public void SelectedTab_Changed_NavigatesToItsPage()
+    public void Navigate_ToStyle_ShowsNoTabs()
     {
-        _navigation.NavigateTo(AppPage.Run);
+        _navigation.NavigateTo(AppPage.Compare);
 
-        _viewModel.SelectedTab = _viewModel.Tabs.Single(t => t.Page == AppPage.Queue);
-
-        Assert.Equal(AppPage.Queue, _navigation.Current);
+        Assert.False(_viewModel.HasTabs);
     }
 
     [Fact]

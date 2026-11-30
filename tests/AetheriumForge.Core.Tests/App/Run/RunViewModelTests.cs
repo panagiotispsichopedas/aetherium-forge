@@ -261,10 +261,20 @@ public sealed class RunViewModelTests : IDisposable
     public void GpuPolling_OtherPageShown_DoesNotPoll()
     {
         // Act
-        using var vm = CreateViewModel(new FakeNavigation(AppPage.Queue), TimeSpan.FromHours(1));
+        using var vm = CreateViewModel(new FakeNavigation(AppPage.Style), TimeSpan.FromHours(1));
 
         // Assert
         Assert.False(vm.IsGpuPolling);
+    }
+
+    [Fact]
+    public void GpuPolling_ForgeWorkspaceShown_Polls()
+    {
+        // Act
+        using var vm = CreateViewModel(new FakeNavigation(AppPage.Forge), TimeSpan.FromHours(1));
+
+        // Assert
+        Assert.True(vm.IsGpuPolling);
     }
 
     [Fact]
