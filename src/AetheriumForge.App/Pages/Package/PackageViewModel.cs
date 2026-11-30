@@ -66,6 +66,7 @@ public sealed partial class PackageViewModel : ObservableObject, IPackageBuildSt
     private DateTimeOffset? _lastDoneAt;
     private int _planVersion;
     private bool _loadingSettings;
+    private bool _reloadAfterBuild;
     private bool _disposed;
 
     /// <summary>Initializes a new instance of the <see cref="PackageViewModel"/> class.</summary>
@@ -296,9 +297,11 @@ public sealed partial class PackageViewModel : ObservableObject, IPackageBuildSt
     }
 
     /// <summary>Makes the plan again with the current inputs.</summary>
-    /// <returns>A task that completes when the plan is shown (or a newer request replaced it).</returns>
+    /// <returns>A task that completes when the plan is shown (or a newer request replaced it). Does nothing while a build runs.</returns>
     [RelayCommand]
-    public async Task RefreshPlanAsync()
+    public Task RefreshPlanAsync() => IsBuilding ? Task.CompletedTask : PlanCoreAsync();
+
+    private async Task PlanCoreAsync()
     {
         var version = Interlocked.Increment(ref _planVersion);
         CancelAndDispose(ref _planCts);
@@ -462,7 +465,12 @@ public sealed partial class PackageViewModel : ObservableObject, IPackageBuildSt
 
         CancelBuild();
         var build = _buildTask;
-        await Task.WhenAny(build, Task.Delay(CloseWaitLimit)).ConfigureAwait(true);
+        if (await Task.WhenAny(build, Task.Delay(CloseWaitLimit)).ConfigureAwait(true) != build)
+        {
+            // Closing anyway: the builder works in a staging folder and moves the zip into place last, so no partial zip is left in the project.
+            LogCloseWaitTimedOut(_logger, CloseWaitLimit);
+        }
+
         return true;
     }
 
@@ -539,7 +547,10 @@ public sealed partial class PackageViewModel : ObservableObject, IPackageBuildSt
     partial void OnIsBuildingChanged(bool value) => RaiseBuild();
 
     private bool CanBuild() =>
-        IsAvailable && !IsBuilding && HasProject && !IsForging && InputError is null && Plan is { TextureCount: > 0 };
+        IsAvailable && !IsBuilding && HasProject && !IsForging && !IsRunnerActive() && InputError is null && Plan is { TextureCount: > 0 };
+
+    /// <summary>Reads the runner directly: its state changes on its own thread before the posted update reaches <see cref="IsForging"/>.</summary>
+    private bool IsRunnerActive() => _runner is not null && _runner.State != PipelineState.Idle;
 
     private bool CanCancelBuild() => IsBuilding && !IsCancelling;
 
@@ -549,7 +560,7 @@ public sealed partial class PackageViewModel : ObservableObject, IPackageBuildSt
         try
         {
             await SaveSettingsAsync().ConfigureAwait(true);
-            await RefreshPlanAsync().ConfigureAwait(true);
+            await PlanCoreAsync().ConfigureAwait(true);
             cts.Token.ThrowIfCancellationRequested();
             var root = _session?.Current?.Root;
             if (Plan is not { TextureCount: > 0 } plan || root is null || _builder is null)
@@ -559,7 +570,7 @@ public sealed partial class PackageViewModel : ObservableObject, IPackageBuildSt
                 return;
             }
 
-            if (IsForging)
+            if (IsForging || IsRunnerActive())
             {
                 StatusKind = BannerKind.Warning;
                 StatusMessage = ForgingLockReason;
@@ -603,6 +614,12 @@ public sealed partial class PackageViewModel : ObservableObject, IPackageBuildSt
             IsBuilding = false;
             UpdateBuilt();
             CancelBuildCommand.NotifyCanExecuteChanged();
+            if (_reloadAfterBuild && !_disposed)
+            {
+                // The project changed during the build: show the new project's inputs and plan now.
+                _reloadAfterBuild = false;
+                LoadingTask = LoadAsync();
+            }
         }
     }
 
@@ -626,7 +643,7 @@ public sealed partial class PackageViewModel : ObservableObject, IPackageBuildSt
 
     private void UpdateBuilt()
     {
-        var zip = Result?.ZipPath ?? Plan?.OutputZipPath;
+        var zip = Plan?.OutputZipPath;
         var built = false;
         if (zip is not null && Plan is { TextureCount: > 0 } && File.Exists(zip))
         {
@@ -766,12 +783,16 @@ public sealed partial class PackageViewModel : ObservableObject, IPackageBuildSt
     private void OnSessionChanged(object? sender, EventArgs e) => _postToUi(() =>
     {
         HasProject = _session?.Current is not null;
+        if (IsBuilding)
+        {
+            // The running build keeps its plan; the outcome stays visible and the new project loads when it ends.
+            _reloadAfterBuild = true;
+            return;
+        }
+
         Result = null;
         StatusMessage = null;
-        if (!IsBuilding)
-        {
-            LoadingTask = LoadAsync();
-        }
+        LoadingTask = LoadAsync();
     });
 
     private void OnRunStateChanged(object? sender, PipelineRunSummary? summary) => _postToUi(() =>
@@ -817,6 +838,9 @@ public sealed partial class PackageViewModel : ObservableObject, IPackageBuildSt
 
     [LoggerMessage(EventId = 504, Level = LogLevel.Error, Message = "Package build failed")]
     private static partial void LogBuildFailed(ILogger logger, Exception exception);
+
+    [LoggerMessage(EventId = 507, Level = LogLevel.Warning, Message = "The cancelled package build did not end within {Limit}; closing anyway")]
+    private static partial void LogCloseWaitTimedOut(ILogger logger, TimeSpan limit);
 
     [LoggerMessage(EventId = 505, Level = LogLevel.Warning, Message = "Reading or writing the remembered package name and version failed")]
     private static partial void LogSettingsFailed(ILogger logger, Exception exception);

@@ -20,6 +20,7 @@ public sealed partial class MainWindow : Window
     private readonly IPackageBuildState? _package;
     private readonly ILogger _logger = NullLogger.Instance;
     private bool _closeConfirmed;
+    private bool _closePrompting;
 
     /// <summary>Initializes a new instance of the <see cref="MainWindow"/> class (designer).</summary>
     public MainWindow() => InitializeComponent();
@@ -75,6 +76,13 @@ public sealed partial class MainWindow : Window
         }
 
         e.Cancel = true;
+        if (_closePrompting)
+        {
+            // A close prompt (or the wait for a cancelled package build) is already in progress.
+            return;
+        }
+
+        _closePrompting = true;
         try
         {
             // Unsaved edits first: "Keep editing" must leave a run untouched. Only ask: if the run prompt below is cancelled, the window stays
@@ -108,6 +116,10 @@ public sealed partial class MainWindow : Window
         {
             // An async void handler must not crash the app: log and close anyway (crash recovery requeues interrupted jobs).
             LogClosePromptFailed(_logger, ex);
+        }
+        finally
+        {
+            _closePrompting = false;
         }
 
         _closeConfirmed = true;

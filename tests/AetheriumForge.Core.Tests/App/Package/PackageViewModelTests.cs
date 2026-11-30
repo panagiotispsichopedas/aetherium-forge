@@ -426,6 +426,71 @@ public sealed class PackageViewModelTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task IsBuilt_ModNameChangedAfterBuild_IsFalse()
+    {
+        var viewModel = await CreateAsync();
+        var build = viewModel.BuildCommand.ExecuteAsync(null);
+        await _builder.BuildStarted.Task.WaitAsync(Ct);
+        await File.WriteAllTextAsync(viewModel.OutputZipPath!, "zip", Ct);
+        _builder.Build.SetResult(Result(viewModel));
+        await build;
+
+        viewModel.ModName = "Other Name";
+        await WaitUntilAsync(() => !viewModel.IsPlanning);
+
+        Assert.False(viewModel.IsBuilt);
+    }
+
+    [Fact]
+    public async Task InputChanges_WithDelay_PlanOnceAfterTheLast()
+    {
+        _viewModel = new PackageViewModel(_builder, _session, _runner, _navigation, _services, action => action(), TimeSpan.FromMilliseconds(50));
+        await _viewModel.LoadingTask;
+        var before = _builder.PlanCalls;
+
+        _viewModel.ModName = "A";
+        _viewModel.ModName = "AB";
+        _viewModel.ModName = "ABC";
+        await WaitUntilAsync(() => _builder.PlanCalls > before && !_viewModel.IsPlanning);
+        await Task.Delay(100, Ct);
+
+        Assert.Equal((before + 1, "ABC"), (_builder.PlanCalls, _builder.LastOptions!.ModName));
+    }
+
+    [Fact]
+    public async Task RefreshPlan_WhileBuilding_KeepsBuildPlan()
+    {
+        var viewModel = await CreateAsync();
+        var build = viewModel.BuildCommand.ExecuteAsync(null);
+        await _builder.BuildStarted.Task.WaitAsync(Ct);
+        var before = _builder.PlanCalls;
+
+        await viewModel.RefreshPlanCommand.ExecuteAsync(null);
+        var after = _builder.PlanCalls;
+        _builder.Build.SetResult(Result(viewModel));
+        await build;
+
+        Assert.Equal(before, after);
+    }
+
+    [Fact]
+    public async Task SessionChanged_WhileBuilding_ReloadsAfterBuild()
+    {
+        var viewModel = await CreateAsync();
+        var build = viewModel.BuildCommand.ExecuteAsync(null);
+        await _builder.BuildStarted.Task.WaitAsync(Ct);
+        var before = _builder.PlanCalls;
+
+        _session.RaiseChanged();
+        var duringBuild = _builder.PlanCalls;
+        _builder.Build.SetResult(Result(viewModel));
+        await build;
+        await viewModel.LoadingTask;
+
+        Assert.Equal((before, before + 1, true), (duringBuild, _builder.PlanCalls, viewModel.HasResult));
+    }
+
+    [Fact]
     public async Task IsBuilt_NoZip_IsFalse()
     {
         var viewModel = await CreateAsync();
