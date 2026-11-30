@@ -160,7 +160,7 @@ public sealed class PackageBuilderTests : IAsyncLifetime
         using var reader = new StreamReader(zip.GetEntry(PackageNames.ReadmeFileName)!.Open(), Encoding.UTF8);
         var readme = await reader.ReadToEndAsync(Ct);
         Assert.All(
-            [PackageDocuments.LoadEarlyGuidance, PackageDocuments.RerunGuidance, "PGPatcher/ParallaxGen", "TexGen/DynDOLOD", "realesrgan-x4plus", "Textures:  3", "- Clutter:"],
+            [PackageDocuments.LoadEarlyGuidance, PackageDocuments.RerunGuidance, PackageDocuments.VortexPluginGuidance, PackageDocuments.VortexNameGuidance, "PGPatcher/ParallaxGen", "TexGen/DynDOLOD", "realesrgan-x4plus", "Textures:  3", "- Clutter:"],
             expected => Assert.Contains(expected, readme, StringComparison.Ordinal));
     }
 

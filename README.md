@@ -25,6 +25,7 @@ It **fills gaps only**. If a mod you installed already replaces a texture (as a 
 - [How it works](#how-it-works)
 - [Status](#status)
 - [Features](#features)
+- [Installing the package](#installing-the-package)
 - [Requirements](#requirements)
 - [Building from source](#building-from-source)
 - [Models](#models)
@@ -87,6 +88,15 @@ Planned for the first release. Items marked ✅ exist in `AetheriumForge.Core` t
 - **Interruptible jobs.** Start, Pause, Resume and Stop, with no lost work beyond the item in progress.
 - **Complete mod output.** ESL-flagged plugins, SSE BSA archives, FOMOD metadata, zipped.
 - **Avalonia desktop UI** with live progress, a before/after compare view, and a filterable queue.
+
+## Installing the package
+
+The Package step writes a zip such as `Aetherium Forge Textures 1.0.0.zip` to the project folder. Install it like any other mod with Vortex or Mod Organizer 2, and load its plugins early: right after the base game and Creation Club plugins. The zip also holds `AetheriumForge - README.txt` with the details.
+
+**Vortex notes:**
+
+- After installing, open the **Plugins** tab and check that `AetheriumForge - Textures NN.esp` is enabled. Vortex can show a plugin as enabled without writing `Plugins.txt` until it restarts. If the game does not load the textures, restart Vortex and enable the plugins again.
+- Vortex ignores `fomod\info.xml` when you install a local zip, so the mod is named after the zip file and shows no version. Choose the mod name and version on the Package step so the zip name reads well.
 
 ## Requirements
 

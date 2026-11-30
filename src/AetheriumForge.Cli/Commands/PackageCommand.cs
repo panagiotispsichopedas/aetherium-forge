@@ -185,6 +185,7 @@ internal sealed class PackageCommand
         output.WriteLine($"Built in {Rendering.ProgressFormatter.FormatElapsed(result.Elapsed)}: {result.ZipPath} ({ProjectLocator.FormatBytes(result.ZipLength)})");
         output.WriteLine($"Install it with Vortex or Mod Organizer 2. {PackageDocuments.LoadEarlyGuidance}");
         output.WriteLine(PackageDocuments.ToolsReminder);
+        output.WriteLine(PackageDocuments.VortexPluginGuidance);
         output.WriteLine(PackageDocuments.LicenceNote);
         return ExitCodes.Ok;
     }
