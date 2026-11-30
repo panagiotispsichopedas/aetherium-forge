@@ -40,6 +40,8 @@ public sealed partial class ForgePipeline : IForgePipeline
     private readonly PauseTokenSource _pause = new();
     private readonly Stopwatch _activeClock = new();
     private PipelineState _state;
+    private long? _openRunId;
+    private RunContext? _openRun;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="ForgePipeline"/> class.
@@ -139,6 +141,11 @@ public sealed partial class ForgePipeline : IForgePipeline
             var recovered = await _store.RequeueInterruptedAsync(CancellationToken.None).ConfigureAwait(false);
             WipeWorkRoot();
             runId = await _store.StartRunAsync(CancellationToken.None).ConfigureAwait(false);
+            lock (_gate)
+            {
+                _openRunId = runId;
+                _openRun = run;
+            }
 
             _eta.Seed(NoModelKey, _options.NoModelSecondsPerMegapixel);
 
@@ -188,6 +195,8 @@ public sealed partial class ForgePipeline : IForgePipeline
                 TimeSpan elapsedAtEnd;
                 lock (_gate)
                 {
+                    _openRunId = null;
+                    _openRun = null;
                     _activeClock.Stop();
                     _pause.Resume();
                     _state = PipelineState.Idle;
@@ -234,6 +243,30 @@ public sealed partial class ForgePipeline : IForgePipeline
                 _state = PipelineState.Running;
             }
         }
+    }
+
+    /// <inheritdoc />
+    public async Task<bool> RecordRunEndAtExitAsync(CancellationToken ct = default)
+    {
+        long id;
+        int done;
+        int failed;
+        lock (_gate)
+        {
+            if (_openRunId is not { } open || _openRun is not { } run)
+            {
+                return false;
+            }
+
+            id = open;
+            done = run.Done;
+            failed = run.Failed;
+        }
+
+        // Only the run row: jobs still Running stay Running, so the crash recovery at the next start requeues exactly those (§11).
+        await _store.EndRunAsync(id, done, failed, ct).ConfigureAwait(false);
+        LogRunEndRecordedAtExit(id, done, failed);
+        return true;
     }
 
     /// <summary>
@@ -842,6 +875,9 @@ public sealed partial class ForgePipeline : IForgePipeline
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Pipeline run ended: {Done} done, {Failed} failed, {Requeued} requeued, stopped {Stopped}, {Seconds:F1} s")]
     private partial void LogRunEnded(int done, int failed, int requeued, bool stopped, double seconds);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Run {RunId} recorded as ended because the app is closing: {Done} done, {Failed} failed; jobs in flight are requeued on the next start")]
+    private partial void LogRunEndRecordedAtExit(long runId, int done, int failed);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "{Path} failed (attempt {Attempt} of {MaxAttempts}), retrying: {Error}")]
     private partial void LogJobRetry(Exception exception, string path, int attempt, int maxAttempts, string error);

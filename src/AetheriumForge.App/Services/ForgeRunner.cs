@@ -254,6 +254,18 @@ public sealed partial class ForgeRunner : IForgeRunner, IDisposable
         LogStopRequested(_logger);
     }
 
+    /// <inheritdoc />
+    public Task<bool> RecordRunEndAtExitAsync(CancellationToken ct = default)
+    {
+        IForgePipeline? pipeline;
+        lock (_gate)
+        {
+            pipeline = _active?.Pipeline;
+        }
+
+        return pipeline is null ? Task.FromResult(false) : pipeline.RecordRunEndAtExitAsync(ct);
+    }
+
     /// <summary>Kills tracked texconv processes. A run still in progress is left to the process exit.</summary>
     public void Dispose()
     {

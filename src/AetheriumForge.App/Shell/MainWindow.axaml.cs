@@ -15,6 +15,9 @@ namespace AetheriumForge.App.Shell;
 /// </summary>
 public sealed partial class MainWindow : Window
 {
+    /// <summary>How long closing waits to record a paused or force-closed run as ended in the run history.</summary>
+    private static readonly TimeSpan RecordRunEndTimeout = TimeSpan.FromSeconds(5);
+
     private readonly IForgeRunner? _runner;
     private readonly IUnsavedChangesGuard? _unsaved;
     private readonly IPackageBuildState? _package;
@@ -110,6 +113,13 @@ public sealed partial class MainWindow : Window
             if (choice == RunCloseChoice.Cancel)
             {
                 return;
+            }
+
+            if (choice is RunCloseChoice.PauseAndClose or RunCloseChoice.ForceClose)
+            {
+                // The run never reaches its own end bookkeeping: close its history row now so it does not stay "unfinished".
+                using var timeout = new CancellationTokenSource(RecordRunEndTimeout);
+                await _runner.RecordRunEndAtExitAsync(timeout.Token);
             }
         }
         catch (Exception ex)
