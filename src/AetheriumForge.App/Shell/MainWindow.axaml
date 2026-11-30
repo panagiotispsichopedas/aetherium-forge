@@ -1,7 +1,6 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:shell="using:AetheriumForge.App.Shell"
-        xmlns:services="using:AetheriumForge.App.Services"
         xmlns:c="using:AetheriumForge.App.Controls"
         x:Class="AetheriumForge.App.Shell.MainWindow"
         x:DataType="shell:MainWindowViewModel"
@@ -61,7 +60,7 @@
       <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="24">
         <TextBlock Grid.Column="0" Classes="caption" TextTrimming="CharacterEllipsis"
                    Text="{Binding Status.ProjectFolder, TargetNullValue='No project open', FallbackValue='No project open'}" />
-        <TextBlock Grid.Column="1" Classes="caption" Text="{Binding Status.GpuMemoryText}" ToolTip.Tip="This app's video memory use / budget on the first GPU" />
+        <TextBlock Grid.Column="1" Classes="caption" Text="{Binding Status.GpuMemoryText}" ToolTip.Tip="This app's video memory use / budget on the GPU the runs use (Models &amp; GPU → Settings)" />
         <TextBlock Grid.Column="2" Classes="caption" Text="{Binding Status.RunText}" />
       </Grid>
     </Border>
@@ -71,17 +70,11 @@
       <DockPanel>
         <!-- Brand and menu -->
         <DockPanel DockPanel.Dock="Top" Margin="4,4,0,12">
-          <Button DockPanel.Dock="Right" Content="☰" Padding="8,4" Background="Transparent" AutomationProperties.Name="Menu" ToolTip.Tip="Menu" IsVisible="{Binding HasThemeSwitch}">
+          <Button DockPanel.Dock="Right" Content="☰" Padding="8,4" Background="Transparent" AutomationProperties.Name="Menu" ToolTip.Tip="Menu">
             <Button.Flyout>
               <MenuFlyout Placement="BottomEdgeAlignedRight">
-                <MenuItem Header="Theme">
-                  <MenuItem Header="Follow system" ToggleType="Radio" GroupName="theme" IsChecked="{Binding IsThemeSystem, Mode=OneWay}"
-                            Command="{Binding SetThemeCommand}" CommandParameter="{x:Static services:ThemePreference.System}" />
-                  <MenuItem Header="Light" ToggleType="Radio" GroupName="theme" IsChecked="{Binding IsThemeLight, Mode=OneWay}"
-                            Command="{Binding SetThemeCommand}" CommandParameter="{x:Static services:ThemePreference.Light}" />
-                  <MenuItem Header="Dark" ToggleType="Radio" GroupName="theme" IsChecked="{Binding IsThemeDark, Mode=OneWay}"
-                            Command="{Binding SetThemeCommand}" CommandParameter="{x:Static services:ThemePreference.Dark}" />
-                </MenuItem>
+                <!-- The theme switch lives in Models & GPU → Settings; this entry is a shortcut to it. -->
+                <MenuItem Header="Settings (theme, GPU, tools)…" Command="{Binding OpenSettingsCommand}" />
               </MenuFlyout>
             </Button.Flyout>
           </Button>

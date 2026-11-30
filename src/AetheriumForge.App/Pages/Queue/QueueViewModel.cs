@@ -472,7 +472,7 @@ public sealed partial class QueueViewModel : ObservableObject, IDisposable
         SelectedModel = models.Count > 0 ? models[0] : null;
         if (models.Count == 0)
         {
-            StatusMessage = $"No models installed in {ModelCatalog.DefaultModelsFolder}.";
+            StatusMessage = "No models installed. Download one in Models & GPU (or check the models folder in its Settings tab).";
             return;
         }
 

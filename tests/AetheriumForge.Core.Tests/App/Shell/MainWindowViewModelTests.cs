@@ -134,4 +134,20 @@ public sealed class MainWindowViewModelTests
 
         Assert.False(_viewModel.ShowForgingBanner);
     }
+
+    [Fact]
+    public async Task OpenSettingsAsync_RailMenuShortcut_ShowsTheSettingsTabOfModelsAndGpu()
+    {
+        await _viewModel.OpenSettingsAsync();
+
+        Assert.Equal(
+            (AppPage.Settings, AppStep.ModelsGpu, AppPage.Settings, true, (object)_pages[AppPage.Settings]),
+            (_navigation.Current, _viewModel.CurrentStep, _viewModel.SelectedTab?.Page, _viewModel.HasTabs, _viewModel.CurrentPage));
+    }
+
+    [Fact]
+    public void ModelsGpuStep_Tabs_AreModelsThenSettings()
+    {
+        Assert.Equal([AppPage.Models, AppPage.Settings], AppSteps.PagesOf(AppStep.ModelsGpu));
+    }
 }

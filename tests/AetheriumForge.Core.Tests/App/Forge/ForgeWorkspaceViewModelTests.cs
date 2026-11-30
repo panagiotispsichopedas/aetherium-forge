@@ -259,7 +259,7 @@ public sealed class ForgeWorkspaceViewModelTests : IAsyncLifetime
 
         await _workspace.Preflight.RecheckAsync();
 
-        Assert.Equal((PreflightCheckKind.Texconv, "Check again"), (_workspace.BlockingCheck?.Kind, _workspace.BlockingCheck?.FixLabel));
+        Assert.Equal((PreflightCheckKind.Texconv, "Open Settings"), (_workspace.BlockingCheck?.Kind, _workspace.BlockingCheck?.FixLabel));
     }
 
     [Fact]

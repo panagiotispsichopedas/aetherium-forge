@@ -45,6 +45,7 @@ public sealed partial class RunViewModel : ObservableObject, IDisposable
     private readonly IForgeRunner _runner;
     private readonly IProjectSession _session;
     private readonly IGpuAdapterProvider _adapters;
+    private readonly Services.IForgeSettingsService? _settings;
     private readonly ForgeRunnerLogSink _logSink;
     private readonly IRunUiDispatcher _dispatcher;
     private readonly INavigationService _navigation;
@@ -69,6 +70,7 @@ public sealed partial class RunViewModel : ObservableObject, IDisposable
     /// <param name="navigation">Navigation: the GPU memory bar is polled only while the Run page is shown; also the "open Scan" link.</param>
     /// <param name="timeProvider">Clock for GPU polling.</param>
     /// <param name="logger">Logger.</param>
+    /// <param name="settings">The app settings (models folder), or <see langword="null"/> for the default folder.</param>
     public RunViewModel(
         IForgeRunner runner,
         IProjectSession session,
@@ -76,9 +78,11 @@ public sealed partial class RunViewModel : ObservableObject, IDisposable
         ForgeRunnerLogSink logSink,
         INavigationService navigation,
         TimeProvider timeProvider,
-        ILogger<RunViewModel> logger)
-        : this(runner, session, adapters, logSink, new AvaloniaRunUiDispatcher(), navigation, () => ModelCatalog.Discover(ModelCatalog.DefaultModelsFolder), timeProvider, GpuPollInterval, logger)
+        ILogger<RunViewModel> logger,
+        Services.IForgeSettingsService? settings = null)
+        : this(runner, session, adapters, logSink, new AvaloniaRunUiDispatcher(), navigation, () => ModelCatalog.Discover(settings?.ModelsFolder ?? ModelCatalog.DefaultModelsFolder), timeProvider, GpuPollInterval, logger)
     {
+        _settings = settings;
     }
 
     /// <summary>Initializes a new instance of the <see cref="RunViewModel"/> class (tests).</summary>
@@ -600,7 +604,12 @@ public sealed partial class RunViewModel : ObservableObject, IDisposable
         {
             do
             {
-                adapter ??= profiler.SelectAdapter(_adapters.GetAdapters());
+                if (adapter is null)
+                {
+                    // The adapter the next run uses: the preferred one of Models & GPU → Settings, else the automatic choice.
+                    var list = _adapters.GetAdapters();
+                    adapter = _settings?.SelectAdapter(list) ?? profiler.SelectAdapter(list);
+                }
                 var memory = adapter is null ? null : _adapters.QueryVideoMemory(adapter.Luid);
                 if (adapter is not null && memory is null)
                 {

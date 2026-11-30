@@ -16,6 +16,7 @@ namespace AetheriumForge.App.Services;
 /// <param name="InstalledModels">The installed models.</param>
 /// <param name="Models">The plan of each model the queued jobs use, keyed by the model name on the job (or the override).</param>
 /// <param name="DefaultDeviceId">DirectML device for a model that is not in <paramref name="Models"/>.</param>
+/// <param name="TileOverlap">The upscaler tile overlap in source pixels (Settings → Processing).</param>
 internal sealed record ForgeRunPlan(
     ProjectInfo Project,
     JobStore Store,
@@ -24,7 +25,8 @@ internal sealed record ForgeRunPlan(
     int? TexconvDevice,
     IReadOnlyList<ModelInfo> InstalledModels,
     IReadOnlyDictionary<string, ModelRunPlan> Models,
-    int DefaultDeviceId);
+    int DefaultDeviceId,
+    int TileOverlap = ForgeSettingLimits.DefaultTileOverlap);
 
 /// <summary>
 /// How one model runs: the installed variant, the adapter, the tile size and the ETA seed from the GPU profile.
@@ -121,8 +123,12 @@ internal static class ForgeRunPlanning
     /// <param name="model">The model name on the job (or the override).</param>
     /// <param name="profile">The GPU profile of the model family, or <see langword="null"/>.</param>
     /// <param name="installed">The installed models.</param>
+    /// <param name="precisionOverride">
+    /// The precision override of Settings → GPU, or <see langword="null"/>. For a family base name it wins over the profile's precision when that
+    /// variant is installed; an explicit variant name is still honoured exactly.
+    /// </param>
     /// <returns>The chosen model and its precision, or <see langword="null"/> when nothing suitable is installed.</returns>
-    public static ModelVariant? ChooseVariant(string model, GpuProfile? profile, IReadOnlyList<ModelInfo> installed)
+    public static ModelVariant? ChooseVariant(string model, GpuProfile? profile, IReadOnlyList<ModelInfo> installed, string? precisionOverride = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(model);
         ArgumentNullException.ThrowIfNull(installed);
@@ -144,7 +150,8 @@ internal static class ForgeRunPlanning
             return null;
         }
 
-        var chosen = (profile is null ? null : variants.FirstOrDefault(m => string.Equals(m.Precision, profile.Precision, StringComparison.OrdinalIgnoreCase)))
+        var chosen = (precisionOverride is null ? null : variants.FirstOrDefault(m => string.Equals(m.Precision, precisionOverride, StringComparison.OrdinalIgnoreCase)))
+            ?? (profile is null ? null : variants.FirstOrDefault(m => string.Equals(m.Precision, profile.Precision, StringComparison.OrdinalIgnoreCase)))
             ?? variants.FirstOrDefault(m => string.Equals(m.Name, model, StringComparison.OrdinalIgnoreCase))
             ?? variants.FirstOrDefault(m => string.Equals(m.Precision, ModelCatalog.DefaultPrecision, StringComparison.OrdinalIgnoreCase))
             ?? variants[0];

@@ -26,6 +26,7 @@ public sealed partial class ForgeRunner : IForgeRunner, IDisposable
     private readonly IGpuAdapterProvider _adapters;
     private readonly IForgeRunBackend _backend;
     private readonly ChildProcessTracker _processes;
+    private readonly IForgeSettingsService? _settings;
     private readonly ILogger _logger;
     private readonly Lock _gate = new();
 
@@ -45,8 +46,9 @@ public sealed partial class ForgeRunner : IForgeRunner, IDisposable
     /// <param name="adapters">Enumerates GPU adapters.</param>
     /// <param name="profiles">The GPU profile store.</param>
     /// <param name="loggerFactory">Logger factory.</param>
-    public ForgeRunner(IProjectSession session, IGpuAdapterProvider adapters, GpuProfileStore profiles, ILoggerFactory loggerFactory)
-        : this(session, adapters, new ChildProcessTracker(), profiles, loggerFactory)
+    /// <param name="settings">The app settings (adapter, overrides, overlap, workers, texconv, models folder); <see langword="null"/> uses the defaults.</param>
+    public ForgeRunner(IProjectSession session, IGpuAdapterProvider adapters, GpuProfileStore profiles, ILoggerFactory loggerFactory, IForgeSettingsService? settings = null)
+        : this(session, adapters, new ChildProcessTracker(), profiles, loggerFactory, settings)
     {
     }
 
@@ -56,7 +58,8 @@ public sealed partial class ForgeRunner : IForgeRunner, IDisposable
     /// <param name="backend">The backend.</param>
     /// <param name="processes">The child-process tracker.</param>
     /// <param name="logger">Logger.</param>
-    internal ForgeRunner(IProjectSession session, IGpuAdapterProvider adapters, IForgeRunBackend backend, ChildProcessTracker processes, ILogger logger)
+    /// <param name="settings">The app settings, or <see langword="null"/> for the defaults.</param>
+    internal ForgeRunner(IProjectSession session, IGpuAdapterProvider adapters, IForgeRunBackend backend, ChildProcessTracker processes, ILogger logger, IForgeSettingsService? settings = null)
     {
         ArgumentNullException.ThrowIfNull(session);
         ArgumentNullException.ThrowIfNull(adapters);
@@ -68,12 +71,13 @@ public sealed partial class ForgeRunner : IForgeRunner, IDisposable
         _adapters = adapters;
         _backend = backend;
         _processes = processes;
+        _settings = settings;
         _logger = logger;
         AppDomain.CurrentDomain.ProcessExit += OnProcessExit;
     }
 
-    private ForgeRunner(IProjectSession session, IGpuAdapterProvider adapters, ChildProcessTracker processes, GpuProfileStore profiles, ILoggerFactory loggerFactory)
-        : this(session, adapters, new ForgeRunBackend(profiles, processes, loggerFactory), processes, loggerFactory.CreateLogger<ForgeRunner>())
+    private ForgeRunner(IProjectSession session, IGpuAdapterProvider adapters, ChildProcessTracker processes, GpuProfileStore profiles, ILoggerFactory loggerFactory, IForgeSettingsService? settings)
+        : this(session, adapters, new ForgeRunBackend(profiles, processes, loggerFactory, settings), processes, loggerFactory.CreateLogger<ForgeRunner>(), settings)
     {
     }
 
@@ -299,6 +303,8 @@ public sealed partial class ForgeRunner : IForgeRunner, IDisposable
             throw new ArgumentOutOfRangeException(nameof(request), request.MaxJobs, "The job limit must be 1 or greater.");
         }
 
+        // One snapshot for the whole run: a change on the Settings page applies to the next run, never to this one.
+        var settings = _settings?.Current ?? ForgeSettings.Default;
         var texconv = _backend.FindTexconv();
         var installed = _backend.DiscoverModels();
 
@@ -307,7 +313,8 @@ public sealed partial class ForgeRunner : IForgeRunner, IDisposable
         var required = ForgeRunPlanning.RequiredModels(jobs, modelOverride);
 
         var adapters = _adapters.GetAdapters();
-        var selected = new GpuProfiler(_adapters).SelectAdapter(adapters);
+        var profiler = new GpuProfiler(_adapters);
+        var selected = ForgeSettingsResolver.SelectAdapter(settings, adapters, profiler.SelectAdapter);
         if (selected is null)
         {
             LogNoAdapter(_logger);
@@ -320,7 +327,7 @@ public sealed partial class ForgeRunner : IForgeRunner, IDisposable
         {
             var family = GpuProfiler.GetModelFamily(model);
             var profile = selected is null ? null : await _backend.FindProfileAsync(selected, family, cancellationToken).ConfigureAwait(false);
-            var variant = ForgeRunPlanning.ChooseVariant(model, profile, installed);
+            var variant = ForgeRunPlanning.ChooseVariant(model, profile, installed, settings.PrecisionOverride);
             if (variant is null)
             {
                 missing.Add(model);
@@ -328,26 +335,31 @@ public sealed partial class ForgeRunner : IForgeRunner, IDisposable
             }
 
             var (name, precision) = variant.Value;
+
+            // Precedence: the tile override, then the profile's tile (only for the precision it measured), then the default.
+            var tile = ForgeSettingsResolver.ResolveTileSize(settings, profile, precision).Value;
             ModelRunPlan plan;
             if (profile is null)
             {
-                plan = new ModelRunPlan(model, name, defaultDevice, ForgeRunPlanning.DefaultTileSize, null, null);
-                LogNoProfile(_logger, model, name, precision, defaultDevice, ForgeRunPlanning.DefaultTileSize);
+                plan = new ModelRunPlan(model, name, defaultDevice, tile, null, null);
+                LogNoProfile(_logger, model, name, precision, defaultDevice, tile);
             }
             else
             {
-                // The profile's device index is a snapshot; resolve it again from the current adapters.
-                var device = GpuProfiler.ResolveAdapter(profile, adapters)?.DirectMLDeviceId ?? defaultDevice;
+                // The profile's device index is a snapshot; resolve it again from the current adapters. A different preferred adapter wins.
+                var device = selected is not null && !profile.MatchesHardware(selected)
+                    ? defaultDevice
+                    : GpuProfiler.ResolveAdapter(profile, adapters)?.DirectMLDeviceId ?? defaultDevice;
                 if (string.Equals(precision, profile.Precision, StringComparison.OrdinalIgnoreCase))
                 {
-                    plan = new ModelRunPlan(model, name, device, profile.TileSize, profile.SecondsPerMegapixel, profile);
-                    LogProfileUsed(_logger, model, name, precision, device, profile.TileSize, profile.SecondsPerMegapixel);
+                    plan = new ModelRunPlan(model, name, device, tile, profile.SecondsPerMegapixel, profile);
+                    LogProfileUsed(_logger, model, name, precision, device, tile, profile.SecondsPerMegapixel);
                 }
                 else
                 {
                     // The profile measured another precision: its tile and throughput do not apply to this variant.
-                    plan = new ModelRunPlan(model, name, device, ForgeRunPlanning.DefaultTileSize, null, profile);
-                    LogProfilePrecisionMismatch(_logger, model, name, precision, profile.Precision, device, ForgeRunPlanning.DefaultTileSize);
+                    plan = new ModelRunPlan(model, name, device, tile, null, profile);
+                    LogProfilePrecisionMismatch(_logger, model, name, precision, profile.Precision, device, tile);
                 }
             }
 
@@ -362,14 +374,14 @@ public sealed partial class ForgeRunner : IForgeRunner, IDisposable
                 + "Install them on the Models page, or pick an installed model as the override.");
         }
 
-        var options = new PipelineOptions
+        var options = ForgeSettingsResolver.ApplyWorkers(settings, new PipelineOptions
         {
             WorkRoot = project.WorkRoot,
             OutputRoot = project.OutputRoot,
             MaxJobs = request.MaxJobs,
             ModelOverride = modelOverride,
-        };
-        return new ForgeRunPlan(project, store, options, texconv, selected?.DirectMLDeviceId, installed, models, defaultDevice);
+        });
+        return new ForgeRunPlan(project, store, options, texconv, selected?.DirectMLDeviceId, installed, models, defaultDevice, ForgeSettingsResolver.TileOverlap(settings));
     }
 
     private static async Task<List<JobRecord>> PeekJobsAsync(JobStore store, int? limit, CancellationToken cancellationToken)

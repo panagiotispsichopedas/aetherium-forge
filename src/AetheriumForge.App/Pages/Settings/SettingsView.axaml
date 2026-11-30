@@ -1,0 +1,204 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:AetheriumForge.App.Pages.Settings"
+             xmlns:c="using:AetheriumForge.App.Controls"
+             x:Class="AetheriumForge.App.Pages.Settings.SettingsView"
+             x:DataType="vm:SettingsViewModel">
+  <UserControl.Styles>
+    <Style Selector="Border.card">
+      <Setter Property="Padding" Value="16" />
+    </Style>
+    <Style Selector="TextBlock.label">
+      <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+  </UserControl.Styles>
+
+  <DockPanel>
+    <c:PageHeader DockPanel.Dock="Top" Title="Settings" Subtitle="GPU, processing, tools, logging and appearance" Margin="0,0,0,12" />
+
+    <!-- Apply / Revert: the primary action bottom-right -->
+    <c:ActionBar DockPanel.Dock="Bottom" Margin="0,12,0,0">
+      <c:ActionBar.Leading>
+        <StackPanel Spacing="2">
+          <TextBlock Text="● Unsaved changes" Classes="warning" IsVisible="{Binding HasUnsavedChanges}" />
+          <TextBlock Text="{x:Static vm:SettingsViewModel.NextRunNote}" Classes="muted" TextWrapping="Wrap" />
+        </StackPanel>
+      </c:ActionBar.Leading>
+      <StackPanel Orientation="Horizontal" Spacing="8">
+        <Button Content="Revert" Command="{Binding RevertCommand}" ToolTip.Tip="Discard the unsaved settings" />
+        <Button Content="Apply" Command="{Binding ApplyCommand}" Classes="accent" MinWidth="96" ToolTip.Tip="Save the settings; the next run uses them" />
+      </StackPanel>
+    </c:ActionBar>
+
+    <ScrollViewer HorizontalScrollBarVisibility="Disabled">
+      <StackPanel Spacing="12" Margin="0,0,12,0">
+        <c:StatusBanner Kind="Danger" Message="{Binding StatusMessage}" IsVisible="{Binding HasErrorStatus}" />
+        <c:StatusBanner Kind="Success" Message="{Binding StatusMessage}" IsVisible="{Binding HasSuccessStatus}" />
+        <c:StatusBanner Kind="Warning" Message="A run is forging. Changes you apply now are used by the next run, not by this one." IsVisible="{Binding IsRunActive}" />
+
+        <!-- ── GPU ── -->
+        <Border Classes="card">
+          <StackPanel Spacing="10">
+            <TextBlock Text="GPU" Classes="subtitle" />
+            <c:StatusBanner Kind="Warning" IsVisible="{Binding Gpu.HasVramWarning}" Message="{Binding Gpu.VramWarning}" />
+
+            <Grid ColumnDefinitions="160,*" RowDefinitions="Auto,Auto,Auto" RowSpacing="8" ColumnSpacing="12">
+              <TextBlock Text="Adapter" Classes="label" />
+              <ComboBox Grid.Column="1" ItemsSource="{Binding AdapterOptions}" SelectedItem="{Binding SelectedAdapter}" MinWidth="420"
+                        AutomationProperties.Name="GPU adapter" />
+              <TextBlock Grid.Row="1" Text="In use" Classes="label" />
+              <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding Gpu.SelectedAdapterText}" FontWeight="SemiBold" TextWrapping="Wrap" />
+              <TextBlock Grid.Row="2" Text="Tier" Classes="label" />
+              <TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding Gpu.TierText}" />
+            </Grid>
+            <TextBlock Text="{Binding AdapterWarning, StringFormat='⚠ {0}'}" Classes="warning" TextWrapping="Wrap"
+                       IsVisible="{Binding AdapterWarning, Converter={x:Static ObjectConverters.IsNotNull}}" />
+
+            <TextBlock Text="Auto profile per installed model family" FontWeight="SemiBold" Margin="0,6,0,0" />
+            <c:StatusBanner Kind="Warning" Message="{x:Static vm:SettingsViewModel.RecalibrateLockedReason}" IsVisible="{Binding IsRecalibrateLocked}" />
+            <TextBlock Text="No model is installed: download one on the Models tab, then calibrate it here." Classes="muted" TextWrapping="Wrap"
+                       IsVisible="{Binding !HasEffectiveRows}" />
+            <ItemsControl ItemsSource="{Binding EffectiveRows}">
+              <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate>
+                  <StackPanel Spacing="6" />
+                </ItemsPanelTemplate>
+              </ItemsControl.ItemsPanel>
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="vm:EffectiveGpuRow">
+                  <Border Classes="card" Padding="12,8">
+                    <DockPanel>
+                      <Button DockPanel.Dock="Right" Content="{Binding Source.CalibrateLabel}" Command="{Binding Source.CalibrateCommand}" VerticalAlignment="Center"
+                              ToolTip.Tip="Measure precision, tile size and throughput on this GPU (takes a minute; the GPU must be free)" />
+                      <StackPanel Spacing="2">
+                        <TextBlock Text="{Binding Family}" FontWeight="SemiBold" />
+                        <TextBlock Text="{Binding ProfileText, StringFormat='Auto profile: {0}'}" Classes="muted" TextWrapping="Wrap" />
+                        <TextBlock TextWrapping="Wrap">
+                          <Run Text="Next run: precision " /><Run Text="{Binding PrecisionText}" /><Run Text=", tile " /><Run Text="{Binding TileText}" />
+                        </TextBlock>
+                      </StackPanel>
+                    </DockPanel>
+                  </Border>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+            <StackPanel Spacing="6" IsVisible="{Binding Gpu.CalibrationStatus, Converter={x:Static ObjectConverters.IsNotNull}}">
+              <TextBlock Text="{Binding Gpu.CalibrationStatus}" TextWrapping="Wrap" />
+              <DockPanel IsVisible="{Binding Gpu.IsCalibrating}">
+                <Button DockPanel.Dock="Right" Content="Cancel" Command="{Binding Gpu.CancelCalibrationCommand}" Margin="12,0,0,0" />
+                <ProgressBar Value="{Binding Gpu.CalibrationPercent}" Minimum="0" Maximum="100" VerticalAlignment="Center" AutomationProperties.Name="Calibration progress" />
+              </DockPanel>
+            </StackPanel>
+
+            <TextBlock Text="Manual overrides" FontWeight="SemiBold" Margin="0,6,0,0" />
+            <TextBlock Text="An override wins over the auto profile; without one the auto profile applies, and without a profile the default (FP32, 384 px)."
+                       Classes="muted" TextWrapping="Wrap" />
+            <Grid ColumnDefinitions="160,Auto,*" RowDefinitions="Auto,Auto" RowSpacing="8" ColumnSpacing="12">
+              <TextBlock Text="Precision" Classes="label" />
+              <ComboBox Grid.Column="1" ItemsSource="{Binding PrecisionOptions}" SelectedItem="{Binding SelectedPrecision}" MinWidth="220"
+                        AutomationProperties.Name="Precision override" />
+              <TextBlock Grid.Column="2" Text="FP16 is faster on RTX-class GPUs and slower on GTX 10xx. It needs the FP16 model installed." Classes="muted" TextWrapping="Wrap" VerticalAlignment="Center" />
+
+              <CheckBox Grid.Row="1" Content="Tile size" IsChecked="{Binding IsTileOverrideEnabled}" AutomationProperties.Name="Override the tile size" />
+              <NumericUpDown Grid.Row="1" Grid.Column="1" Value="{Binding TileSizeOverride}" Minimum="{Binding MinTileSize}" Maximum="{Binding MaxTileSize}"
+                             Increment="32" FormatString="0" MinWidth="220" IsEnabled="{Binding IsTileOverrideEnabled}" AutomationProperties.Name="Tile size override" />
+              <TextBlock Grid.Row="1" Grid.Column="2" Text="{Binding TileSizeHelp}" Classes="muted" TextWrapping="Wrap" VerticalAlignment="Center" />
+            </Grid>
+            <TextBlock Text="{Binding TileError, StringFormat='✖ {0}'}" Classes="danger" TextWrapping="Wrap" IsVisible="{Binding TileError, Converter={x:Static ObjectConverters.IsNotNull}}" />
+            <Button Content="Reset to auto" Command="{Binding ResetGpuToAutoCommand}" ToolTip.Tip="Clear the precision and tile size overrides (apply to save)" />
+          </StackPanel>
+        </Border>
+
+        <!-- ── Processing ── -->
+        <Border Classes="card">
+          <StackPanel Spacing="10">
+            <TextBlock Text="Processing" Classes="subtitle" />
+            <TextBlock Text="Leave a field empty to use the default. Each box only accepts values in its safe range." Classes="muted" TextWrapping="Wrap" />
+            <Grid ColumnDefinitions="160,Auto,*" RowDefinitions="Auto,Auto,Auto,Auto" RowSpacing="8" ColumnSpacing="12">
+              <TextBlock Text="Tile overlap" Classes="label" />
+              <NumericUpDown Grid.Column="1" Value="{Binding TileOverlap}" Minimum="{Binding MinTileOverlap}" Maximum="{Binding MaxTileOverlap}" Increment="4" FormatString="0"
+                             MinWidth="160" AutomationProperties.Name="Tile overlap" />
+              <TextBlock Grid.Column="2" Text="{Binding TileOverlapHelp}" Classes="muted" TextWrapping="Wrap" VerticalAlignment="Center" />
+
+              <TextBlock Grid.Row="1" Text="Decode workers" Classes="label" />
+              <NumericUpDown Grid.Row="1" Grid.Column="1" Value="{Binding DecodeWorkers}" Minimum="1" Maximum="{Binding MaxCpuWorkers}" Increment="1" FormatString="0"
+                             MinWidth="160" AutomationProperties.Name="Decode workers" />
+              <TextBlock Grid.Row="1" Grid.Column="2" Text="{Binding DecodeWorkersHelp}" Classes="muted" TextWrapping="Wrap" VerticalAlignment="Center" />
+
+              <TextBlock Grid.Row="2" Text="Post-process workers" Classes="label" />
+              <NumericUpDown Grid.Row="2" Grid.Column="1" Value="{Binding PostProcessWorkers}" Minimum="1" Maximum="{Binding MaxCpuWorkers}" Increment="1" FormatString="0"
+                             MinWidth="160" AutomationProperties.Name="Post-process workers" />
+              <TextBlock Grid.Row="2" Grid.Column="2" Text="{Binding PostProcessWorkersHelp}" Classes="muted" TextWrapping="Wrap" VerticalAlignment="Center" />
+
+              <TextBlock Grid.Row="3" Text="Encode workers" Classes="label" />
+              <NumericUpDown Grid.Row="3" Grid.Column="1" Value="{Binding EncodeWorkers}" Minimum="1" Maximum="{Binding MaxEncodeWorkers}" Increment="1" FormatString="0"
+                             MinWidth="160" AutomationProperties.Name="Encode workers" />
+              <TextBlock Grid.Row="3" Grid.Column="2" Text="{Binding EncodeWorkersHelp}" Classes="muted" TextWrapping="Wrap" VerticalAlignment="Center" />
+            </Grid>
+            <TextBlock Text="{Binding ProcessingError, StringFormat='✖ {0}'}" Classes="danger" TextWrapping="Wrap" IsVisible="{Binding ProcessingError, Converter={x:Static ObjectConverters.IsNotNull}}" />
+          </StackPanel>
+        </Border>
+
+        <!-- ── Tools ── -->
+        <Border Classes="card">
+          <StackPanel Spacing="10">
+            <TextBlock Text="Tools" Classes="subtitle" />
+
+            <TextBlock Text="texconv (DDS encoder)" FontWeight="SemiBold" />
+            <DockPanel>
+              <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8" Margin="8,0,0,0">
+                <Button Content="Browse…" Command="{Binding BrowseTexconvCommand}" ToolTip.Tip="Pick texconv.exe" />
+                <Button Content="Use bundled" Command="{Binding ResetTexconvCommand}" ToolTip.Tip="Use the texconv that ships with the app" />
+              </StackPanel>
+              <TextBox Text="{Binding TexconvPath}" PlaceholderText="Bundled texconv" AutomationProperties.Name="texconv path" />
+            </DockPanel>
+            <TextBlock Text="{Binding BundledTexconvText}" Classes="muted" TextWrapping="Wrap" />
+            <TextBlock Text="{Binding TexconvError, StringFormat='✖ {0}'}" Classes="danger" TextWrapping="Wrap" IsVisible="{Binding TexconvError, Converter={x:Static ObjectConverters.IsNotNull}}" />
+
+            <TextBlock Text="Models folder" FontWeight="SemiBold" Margin="0,6,0,0" />
+            <DockPanel>
+              <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8" Margin="8,0,0,0">
+                <Button Content="Browse…" Command="{Binding BrowseModelsFolderCommand}" ToolTip.Tip="Pick the folder that holds the .onnx models" />
+                <Button Content="Use default" Command="{Binding ResetModelsFolderCommand}" ToolTip.Tip="Use the default models folder" />
+              </StackPanel>
+              <TextBox Text="{Binding ModelsFolder}" PlaceholderText="Default models folder" AutomationProperties.Name="Models folder" />
+            </DockPanel>
+            <TextBlock Text="{Binding DefaultModelsFolderText}" Classes="muted" TextWrapping="Wrap" />
+            <TextBlock Text="{Binding ModelsFolderWarning, StringFormat='⚠ {0}'}" Classes="warning" TextWrapping="Wrap"
+                       IsVisible="{Binding ModelsFolderWarning, Converter={x:Static ObjectConverters.IsNotNull}}" />
+            <TextBlock Text="{Binding ModelsFolderError, StringFormat='✖ {0}'}" Classes="danger" TextWrapping="Wrap" IsVisible="{Binding ModelsFolderError, Converter={x:Static ObjectConverters.IsNotNull}}" />
+          </StackPanel>
+        </Border>
+
+        <!-- ── Logging ── -->
+        <Border Classes="card">
+          <StackPanel Spacing="10">
+            <TextBlock Text="Logging" Classes="subtitle" />
+            <Grid ColumnDefinitions="160,Auto,*" ColumnSpacing="12">
+              <TextBlock Text="Log level" Classes="label" />
+              <ComboBox Grid.Column="1" ItemsSource="{Binding LogLevels}" SelectedItem="{Binding SelectedLogLevel}" MinWidth="160" AutomationProperties.Name="Log level" />
+              <TextBlock Grid.Column="2" Text="Applies as soon as you press Apply, also during a run. Debug and Verbose write much more; Warning and Error also hide the progress lines of the Run log tail." Classes="muted" TextWrapping="Wrap" VerticalAlignment="Center" />
+            </Grid>
+            <DockPanel>
+              <Button DockPanel.Dock="Right" Content="Open log folder" Command="{Binding OpenLogFolderCommand}" Margin="8,0,0,0" />
+              <TextBlock Text="{Binding LogFolder}" Classes="muted" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" ToolTip.Tip="{Binding LogFolder}" />
+            </DockPanel>
+          </StackPanel>
+        </Border>
+
+        <!-- ── Appearance ── -->
+        <Border Classes="card" IsVisible="{Binding HasThemeSwitch}">
+          <StackPanel Spacing="8">
+            <TextBlock Text="Appearance" Classes="subtitle" />
+            <TextBlock Text="The theme applies at once; it does not need Apply." Classes="muted" />
+            <StackPanel Orientation="Horizontal" Spacing="16">
+              <RadioButton GroupName="theme" Content="Follow system" IsChecked="{Binding IsThemeSystem}" />
+              <RadioButton GroupName="theme" Content="Light" IsChecked="{Binding IsThemeLight}" />
+              <RadioButton GroupName="theme" Content="Dark" IsChecked="{Binding IsThemeDark}" />
+            </StackPanel>
+          </StackPanel>
+        </Border>
+      </StackPanel>
+    </ScrollViewer>
+  </DockPanel>
+</UserControl>

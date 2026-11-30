@@ -14,11 +14,14 @@ public sealed class ProjectPreviewBackend : IPreviewBackend, IDisposable
 {
     private readonly IProjectSession? _session;
     private readonly ILoggerFactory _loggerFactory;
-    private readonly string _modelsFolder;
+    private readonly string _fixedModelsFolder;
+    private readonly IForgeSettingsService? _settings;
+    private readonly Core.Gpu.IGpuAdapterProvider? _adapters;
     private readonly Lock _gate = new();
     private ArchiveTextureSource? _source;
     private string? _sourceDataFolder;
     private Texconv? _codec;
+    private string? _codecPath;
     private UpscalerFactory? _upscalers;
     private string _upscalerModels = string.Empty;
     private bool _disposed;
@@ -28,16 +31,22 @@ public sealed class ProjectPreviewBackend : IPreviewBackend, IDisposable
     /// </summary>
     /// <param name="session">The project session, or <see langword="null"/> when none is registered yet.</param>
     /// <param name="loggerFactory">Logger factory; <see langword="null"/> disables logging.</param>
-    /// <param name="modelsFolder">The models folder; defaults to <see cref="ModelCatalog.DefaultModelsFolder"/>.</param>
-    public ProjectPreviewBackend(IProjectSession? session, ILoggerFactory? loggerFactory = null, string? modelsFolder = null)
+    /// <param name="modelsFolder">The models folder when <paramref name="settings"/> is <see langword="null"/>; defaults to <see cref="ModelCatalog.DefaultModelsFolder"/>.</param>
+    /// <param name="settings">The app settings (models folder, texconv, preferred adapter, tile override and overlap), or <see langword="null"/> for the defaults.</param>
+    /// <param name="adapters">The GPU adapters, to run the preview on the preferred adapter; <see langword="null"/> uses DirectML device 0.</param>
+    public ProjectPreviewBackend(IProjectSession? session, ILoggerFactory? loggerFactory = null, string? modelsFolder = null, IForgeSettingsService? settings = null, Core.Gpu.IGpuAdapterProvider? adapters = null)
     {
         _session = session;
         _loggerFactory = loggerFactory ?? NullLoggerFactory.Instance;
-        _modelsFolder = modelsFolder ?? ModelCatalog.DefaultModelsFolder;
+        _fixedModelsFolder = modelsFolder ?? ModelCatalog.DefaultModelsFolder;
+        _settings = settings;
+        _adapters = adapters;
     }
 
-    /// <summary>Gets the texconv path the backend uses when it exists.</summary>
+    /// <summary>Gets the bundled texconv path, used when no settings are given.</summary>
     public static string TexconvPath { get; } = Path.Combine(AppContext.BaseDirectory, "tools", "texconv.exe");
+
+    private string ModelsFolder => _settings?.ModelsFolder ?? _fixedModelsFolder;
 
     /// <inheritdoc />
     public ITextureSource? Source
@@ -75,9 +84,17 @@ public sealed class ProjectPreviewBackend : IPreviewBackend, IDisposable
         {
             lock (_gate)
             {
-                if (_codec is null && File.Exists(TexconvPath))
+                // The texconv of Models & GPU → Settings, or the bundled one; a changed path gets a new codec.
+                var path = _settings is not null ? _settings.FindTexconv(out _) : File.Exists(TexconvPath) ? TexconvPath : null;
+                if (path is null)
                 {
-                    _codec = new Texconv(new TexconvOptions { ExecutablePath = TexconvPath }, _loggerFactory.CreateLogger<Texconv>());
+                    return null;
+                }
+
+                if (_codec is null || !string.Equals(_codecPath, path, StringComparison.OrdinalIgnoreCase))
+                {
+                    _codec = new Texconv(new TexconvOptions { ExecutablePath = path }, _loggerFactory.CreateLogger<Texconv>());
+                    _codecPath = path;
                 }
 
                 return _codec;
@@ -92,14 +109,18 @@ public sealed class ProjectPreviewBackend : IPreviewBackend, IDisposable
     public string? DiskCacheFolder => _session?.Current is { } project ? Path.Combine(project.Root, "work", "preview") : null;
 
     /// <inheritdoc />
-    public IReadOnlyList<ModelInfo> Models => ModelCatalog.Discover(_modelsFolder, _loggerFactory.CreateLogger(typeof(ModelCatalog)));
+    public IReadOnlyList<ModelInfo> Models => ModelCatalog.Discover(ModelsFolder, _loggerFactory.CreateLogger(typeof(ModelCatalog)));
 
     /// <inheritdoc />
     public IUpscaler GetUpscaler(string model)
     {
         ArgumentNullException.ThrowIfNull(model);
         var models = Models;
-        var names = string.Join('|', models.Select(info => info.Name));
+        // The GPU settings of Models & GPU → Settings (device, tile override, overlap) as the forge uses them; a change starts a new factory.
+        var settings = _settings?.Current ?? ForgeSettings.Default;
+        var device = _adapters is not null && _settings is not null ? _settings.SelectAdapter(_adapters.GetAdapters())?.DirectMLDeviceId ?? 0 : 0;
+        var tiling = new TilingOptions { TileSize = settings.TileSizeOverride ?? ForgeSettingLimits.DefaultTileSize, Overlap = ForgeSettingsResolver.TileOverlap(settings) };
+        var names = string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{ModelsFolder}|{device}|{tiling.TileSize}|{tiling.Overlap}|") + string.Join('|', models.Select(info => info.Name));
         lock (_gate)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
@@ -108,7 +129,7 @@ public sealed class ProjectPreviewBackend : IPreviewBackend, IDisposable
             if (_upscalers is null || _upscalerModels != names)
             {
                 _upscalers?.Dispose();
-                _upscalers = new UpscalerFactory(models, new OnnxRunnerOptions(), new TilingOptions(), _loggerFactory);
+                _upscalers = new UpscalerFactory(models, new OnnxRunnerOptions { DeviceId = device }, tiling, _loggerFactory);
                 _upscalerModels = names;
             }
 

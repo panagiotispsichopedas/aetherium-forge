@@ -46,6 +46,7 @@ public sealed partial class ModelsViewModel : ObservableObject
     private readonly INavigationService? _navigation;
     private readonly IForgeRunner? _runner;
     private readonly GpuWorkLock? _gpuLock;
+    private readonly IForgeSettingsService? _forgeSettings;
     private readonly Action<Action> _post;
     private readonly ILogger _logger;
     private readonly HashSet<string> _offerCalibrationFor = new(StringComparer.OrdinalIgnoreCase);
@@ -158,6 +159,7 @@ public sealed partial class ModelsViewModel : ObservableObject
     /// <param name="gpuLock">The machine-wide GPU work lock held for a whole calibration, or <see langword="null"/> to calibrate without it.</param>
     /// <param name="post">Runs an action on the UI thread; defaults to running it inline.</param>
     /// <param name="logger">Receives page events.</param>
+    /// <param name="forgeSettings">The app settings (preferred adapter), or <see langword="null"/> for the automatic choice.</param>
     public ModelsViewModel(
         Func<ModelLibrary> libraryFactory,
         ModelDownloadCoordinator downloads,
@@ -170,7 +172,8 @@ public sealed partial class ModelsViewModel : ObservableObject
         IForgeRunner? runner = null,
         GpuWorkLock? gpuLock = null,
         Action<Action>? post = null,
-        ILogger<ModelsViewModel>? logger = null)
+        ILogger<ModelsViewModel>? logger = null,
+        IForgeSettingsService? forgeSettings = null)
     {
         ArgumentNullException.ThrowIfNull(libraryFactory);
         ArgumentNullException.ThrowIfNull(downloads);
@@ -192,6 +195,7 @@ public sealed partial class ModelsViewModel : ObservableObject
         _gpuLock = gpuLock;
         _post = post ?? (action => action());
         _logger = logger ?? (ILogger)NullLogger.Instance;
+        _forgeSettings = forgeSettings;
 
         downloads.OperationChanged += (_, operation) => _post(() => OnDownloadChanged(operation));
         if (runner is not null)
@@ -204,11 +208,31 @@ public sealed partial class ModelsViewModel : ObservableObject
         {
             navigation.Navigated += (_, page) =>
             {
-                if (page == AppPage.Models)
+                if (page is AppPage.Models or AppPage.Settings)
                 {
                     Track(OnVisitedAsync);
                 }
             };
+        }
+
+        if (forgeSettings is not null)
+        {
+            // Another adapter or models folder was applied on the Settings page: list the models and profiles again (not for other settings).
+            var applied = (forgeSettings.Current.AdapterKey, forgeSettings.ModelsFolder);
+            forgeSettings.Changed += (_, _) => _post(() =>
+            {
+                var now = (forgeSettings.Current.AdapterKey, forgeSettings.ModelsFolder);
+                if (now == applied)
+                {
+                    return;
+                }
+
+                applied = now;
+                if (_loaded)
+                {
+                    Track(RefreshAsync);
+                }
+            });
         }
     }
 
@@ -412,7 +436,9 @@ public sealed partial class ModelsViewModel : ObservableObject
                 return;
             }
 
-            var profile = await _profiler.CalibrateAsync(adapter, row.Variants, null, progress, cancellation.Token);
+            // Calibrate with the overlap the runs use (Settings → Processing): each benchmark tile is tile + 2 × overlap.
+            var options = new CalibrationOptions { Overlap = ForgeSettingsResolver.TileOverlap(_forgeSettings?.Current ?? ForgeSettings.Default) };
+            var profile = await _profiler.CalibrateAsync(adapter, row.Variants, options, progress, cancellation.Token);
             var saved = await _profileStore.SaveAsync(profile, CancellationToken.None);
             var summary = $"{row.Family}: {ModelFormatting.Precision(profile.Precision)}, tile {profile.TileSize}, {ModelFormatting.Number(profile.SecondsPerMegapixel, "0.00")} s/MP";
             CalibrationStatus = saved
@@ -723,6 +749,10 @@ public sealed partial class ModelsViewModel : ObservableObject
         CustomError = null;
     }
 
+    /// <summary>Opens Models &amp; GPU → Settings (adapter, calibration and overrides).</summary>
+    [RelayCommand]
+    private void OpenSettings() => _navigation?.NavigateTo(AppPage.Settings);
+
     /// <summary>Cancels the running calibration.</summary>
     [RelayCommand(CanExecute = nameof(IsCalibrating))]
     private void CancelCalibration() => _calibrationCts?.Cancel();
@@ -881,7 +911,7 @@ public sealed partial class ModelsViewModel : ObservableObject
     {
         // DXGI enumeration can take a while (driver calls, a waking dGPU): never on the UI thread.
         var adapters = await Task.Run(_adapterProvider.GetAdapters);
-        _selectedAdapter = _profiler.SelectAdapter(adapters);
+        _selectedAdapter = _forgeSettings?.SelectAdapter(adapters) ?? _profiler.SelectAdapter(adapters);
         Adapters.Clear();
         foreach (var adapter in adapters)
         {

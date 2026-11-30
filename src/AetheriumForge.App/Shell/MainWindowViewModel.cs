@@ -8,14 +8,13 @@ namespace AetheriumForge.App.Shell;
 
 /// <summary>
 /// The main window: the rail stepper (1 Project, 2 Style, 3 Forge, 4 Package and the Models &amp; GPU tool, each with its status), the tabs
-/// of the current step, the current page, the forging lock banner, the theme menu and the shell status (project card, mini-progress,
-/// status bar).
+/// of the current step, the current page, the forging lock banner, the rail menu (a shortcut to Models &amp; GPU → Settings, where the theme
+/// lives) and the shell status (project card, mini-progress, status bar).
 /// </summary>
 public sealed partial class MainWindowViewModel : ObservableObject
 {
     private readonly INavigationService _navigation;
     private readonly IReadOnlyDictionary<AppPage, object> _pages;
-    private readonly IThemeService? _theme;
     private readonly Dictionary<AppStep, AppPage> _lastPageOfStep = [];
     private readonly IReadOnlyList<IUnsavedChangesTracker> _styleTrackers;
     private readonly IPackageBuildState? _package;
@@ -25,9 +24,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
     /// <param name="navigation">Navigation.</param>
     /// <param name="pages">The view model of each page.</param>
     /// <param name="status">The shell status (project card, run, GPU).</param>
-    /// <param name="theme">The theme switch, or <see langword="null"/> to hide it.</param>
     /// <param name="walkthrough">The first-run walkthrough banner, or <see langword="null"/> for none; it is loaded here.</param>
-    public MainWindowViewModel(INavigationService navigation, IReadOnlyDictionary<AppPage, object> pages, ShellStatusViewModel status, IThemeService? theme = null, WalkthroughViewModel? walkthrough = null)
+    public MainWindowViewModel(INavigationService navigation, IReadOnlyDictionary<AppPage, object> pages, ShellStatusViewModel status, WalkthroughViewModel? walkthrough = null)
     {
         ArgumentNullException.ThrowIfNull(navigation);
         ArgumentNullException.ThrowIfNull(pages);
@@ -35,7 +33,6 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
         _navigation = navigation;
         _pages = pages;
-        _theme = theme;
         Status = status;
         Walkthrough = walkthrough;
         Steps = [.. AppSteps.Workflow.Select(step => new StepViewModel(step))];
@@ -60,11 +57,6 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 OnPropertyChanged(nameof(ShowForgingBanner));
             }
         };
-        if (theme is not null)
-        {
-            theme.Changed += (_, _) => RaiseThemeChanged();
-        }
-
         CurrentPage = pages.TryGetValue(AppSteps.WorkspaceOf(navigation.Current), out var first) ? first : pages[navigation.Current];
         ShowPage(navigation.Current);
         navigation.Navigated += (_, page) => ShowPage(page);
@@ -115,18 +107,6 @@ public sealed partial class MainWindowViewModel : ObservableObject
     /// <summary>Gets the forging lock banner's text.</summary>
     public string ForgingLockReason { get; } = StepStatusRules.ForgingLockReason;
 
-    /// <summary>Gets a value indicating whether the theme menu is available.</summary>
-    public bool HasThemeSwitch => _theme is not null;
-
-    /// <summary>Gets a value indicating whether the theme follows the OS.</summary>
-    public bool IsThemeSystem => _theme?.Current == ThemePreference.System;
-
-    /// <summary>Gets a value indicating whether the theme is forced light.</summary>
-    public bool IsThemeLight => _theme?.Current == ThemePreference.Light;
-
-    /// <summary>Gets a value indicating whether the theme is forced dark.</summary>
-    public bool IsThemeDark => _theme?.Current == ThemePreference.Dark;
-
     /// <summary>Shows a step: the page last shown in it, or its first page.</summary>
     /// <param name="step">The step.</param>
     /// <returns><see langword="true"/> when the step is now shown.</returns>
@@ -143,11 +123,10 @@ public sealed partial class MainWindowViewModel : ObservableObject
             ? GoToStepAsync(AppSteps.Workflow[n - 1])
             : Task.CompletedTask;
 
-    /// <summary>Sets the theme.</summary>
-    /// <param name="preference">The preference.</param>
-    /// <returns>A task that completes when it is stored.</returns>
+    /// <summary>Opens Models &amp; GPU → Settings (the rail menu's shortcut; the theme switch lives there).</summary>
+    /// <returns><see langword="true"/> when the Settings tab is now shown.</returns>
     [RelayCommand]
-    public Task SetThemeAsync(ThemePreference preference) => _theme?.SetAsync(preference) ?? Task.CompletedTask;
+    public Task<bool> OpenSettingsAsync() => _navigation.NavigateToAsync(AppPage.Settings);
 
     /// <summary>Runs a page shortcut (Ctrl+Enter, Space, Ctrl+S) on the current page.</summary>
     /// <param name="shortcut">The shortcut.</param>
@@ -222,12 +201,5 @@ public sealed partial class MainWindowViewModel : ObservableObject
         {
             UpdateSteps();
         }
-    }
-
-    private void RaiseThemeChanged()
-    {
-        OnPropertyChanged(nameof(IsThemeSystem));
-        OnPropertyChanged(nameof(IsThemeLight));
-        OnPropertyChanged(nameof(IsThemeDark));
     }
 }

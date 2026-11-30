@@ -22,8 +22,11 @@ public static class AppHost
     public static IHost Build()
     {
         var builder = Host.CreateApplicationBuilder();
+
+        // The minimum level is live: Models & GPU → Settings → Logging changes it through this switch (IForgeSettingsService).
+        builder.Services.AddSingleton(new Serilog.Core.LoggingLevelSwitch(ForgeSettingLimits.DefaultLogLevel));
         builder.Services.AddSerilog((sp, logger) => logger
-            .MinimumLevel.Information()
+            .MinimumLevel.ControlledBy(sp.GetRequiredService<Serilog.Core.LoggingLevelSwitch>())
             .WriteTo.File(Path.Combine(AppDataFolder, "logs", "app-.log"), formatProvider: System.Globalization.CultureInfo.InvariantCulture, rollingInterval: RollingInterval.Day, retainedFileCountLimit: 14)
             .WriteTo.Sink(sp.GetRequiredService<ForgeRunnerLogSink>()));
 
@@ -66,7 +69,33 @@ public static class AppHost
             sp.GetService<Core.Gpu.IGpuAdapterProvider>(),
             timeProvider: sp.GetRequiredService<TimeProvider>(),
             gpuPollInterval: ShellStatusViewModel.GpuPollInterval,
-            logger: sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<ShellStatusViewModel>>()));
+            logger: sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<ShellStatusViewModel>>(),
+            selectAdapter: adapters => sp.GetRequiredService<IForgeSettingsService>().SelectAdapter(adapters)));
+
+        // ── SETTINGS: Models & GPU → Settings (M7) ──
+        // One settings service (app.db) that the runner, pre-flight, Models page, model store and texconv lookup read. Registered before the
+        // pages so its hosted loader runs before the first-run model prompt reads the models folder.
+        services.AddSingleton<IForgeSettingsService>(sp => new ForgeSettingsService(
+            sp.GetRequiredService<IAppSettingsDatabase>(),
+            adapters => new Core.Gpu.GpuProfiler(sp.GetRequiredService<Core.Gpu.IGpuAdapterProvider>()).SelectAdapter(adapters),
+            sp.GetService<Core.Models.ModelSourceOptions>(),
+            sp.GetRequiredService<Serilog.Core.LoggingLevelSwitch>(),
+            logger: sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<ForgeSettingsService>>()));
+        services.AddHostedService<ForgeSettingsStartup>();
+        services.AddSingleton<Pages.Settings.ISettingsPageServices>(sp => new Pages.Settings.AvaloniaSettingsPageServices(
+            sp.GetService<Microsoft.Extensions.Logging.ILogger<Pages.Settings.AvaloniaSettingsPageServices>>()));
+        services.AddSingleton(sp => new Pages.Settings.SettingsViewModel(
+            sp.GetRequiredService<IForgeSettingsService>(),
+            sp.GetRequiredService<Core.Gpu.IGpuAdapterProvider>(),
+            sp.GetRequiredService<Pages.Models.ModelsViewModel>(),
+            sp.GetRequiredService<Pages.Settings.ISettingsPageServices>(),
+            Path.Combine(AppDataFolder, "logs"),
+            sp.GetService<IThemeService>(),
+            sp.GetService<IForgeRunner>(),
+            sp.GetRequiredService<INavigationService>(),
+            () => sp.GetRequiredService<ModelDownloadCoordinator>().HasActiveDownloads,
+            post: action => Avalonia.Threading.Dispatcher.UIThread.Post(action),
+            logger: sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<Pages.Settings.SettingsViewModel>>()));
 
         // ── PAGE: Scan (also owns IProjectSession) ──
         services.AddSingleton<IAppSettingsStore>(sp => new DatabaseAppSettingsStore(
@@ -105,7 +134,7 @@ public static class AppHost
             sp.GetRequiredService<INavigationService>(),
             sp.GetRequiredService<TimeProvider>(),
             new Pages.Queue.AvaloniaUiDispatcher(),
-            () => Core.Imaging.ModelCatalog.Discover(Core.Imaging.ModelCatalog.DefaultModelsFolder),
+            () => Core.Imaging.ModelCatalog.Discover(sp.GetRequiredService<IForgeSettingsService>().ModelsFolder),
             sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<Pages.Queue.QueueViewModel>>()));
         services.AddSingleton<QueuePagePlaceholder>(sp => new QueuePagePlaceholder(sp.GetRequiredService<Pages.Queue.QueueViewModel>()));
 
@@ -129,7 +158,7 @@ public static class AppHost
 
         // ── PAGE: Compare (M5) ──
         Microsoft.Extensions.DependencyInjection.Extensions.ServiceCollectionDescriptorExtensions.TryAddSingleton<AetheriumForge.App.Pages.Rules.IStyleSelection, AetheriumForge.App.Pages.Rules.StyleSelection>(services);
-        services.AddSingleton(sp => new Pages.Compare.ProjectPreviewBackend(sp.GetService<IProjectSession>(), sp.GetService<Microsoft.Extensions.Logging.ILoggerFactory>()));
+        services.AddSingleton(sp => new Pages.Compare.ProjectPreviewBackend(sp.GetService<IProjectSession>(), sp.GetService<Microsoft.Extensions.Logging.ILoggerFactory>(), settings: sp.GetService<IForgeSettingsService>(), adapters: sp.GetService<Core.Gpu.IGpuAdapterProvider>()));
         services.AddSingleton(sp =>
         {
             // The runner is optional (the Run page registers it); without one there is no run to yield the GPU to.
@@ -161,7 +190,8 @@ public static class AppHost
         // ── WORKSPACE: Forge (M5b phase B) ── pre-flight, Run and Queue in one page.
         services.AddSingleton<Pages.Forge.IPreflightProbe>(sp => new Pages.Forge.PreflightProbe(
             sp.GetRequiredService<Core.Gpu.IGpuAdapterProvider>(),
-            sp.GetRequiredService<Core.Gpu.GpuProfileStore>()));
+            sp.GetRequiredService<Core.Gpu.GpuProfileStore>(),
+            sp.GetService<IForgeSettingsService>()));
         services.AddSingleton(sp => new Pages.Forge.PreflightViewModel(
             sp.GetService<IProjectSession>(),
             sp.GetRequiredService<Pages.Forge.IPreflightProbe>(),
@@ -216,6 +246,7 @@ public static class AppHost
             [AppPage.Package] = sp.GetRequiredService<Pages.Package.PackageViewModel>(),
             [AppPage.Style] = sp.GetRequiredService<Pages.Style.StyleWorkspaceViewModel>(),
             [AppPage.Forge] = sp.GetRequiredService<Pages.Forge.ForgeWorkspaceViewModel>(),
+            [AppPage.Settings] = sp.GetRequiredService<Pages.Settings.SettingsViewModel>(),
         });
         services.AddSingleton(sp => new WalkthroughViewModel(
             sp.GetRequiredService<INavigationService>(),
@@ -227,7 +258,6 @@ public static class AppHost
             sp.GetRequiredService<INavigationService>(),
             sp.GetRequiredService<IReadOnlyDictionary<AppPage, object>>(),
             sp.GetRequiredService<ShellStatusViewModel>(),
-            sp.GetService<IThemeService>(),
             sp.GetRequiredService<WalkthroughViewModel>()));
         services.AddSingleton<MainWindow>();
 
