@@ -1,5 +1,6 @@
 using AetheriumForge.Cli.Hosting;
 using AetheriumForge.Cli.Pipeline;
+using AetheriumForge.Core.Archives;
 using AetheriumForge.Core.Discovery;
 using AetheriumForge.Core.Imaging;
 using AetheriumForge.Core.Jobs;
@@ -78,6 +79,10 @@ internal static class CompositionRoot
             sp.GetRequiredService<ILogger<GameLocator>>()));
         services.AddSingleton(_ => new ProfileLocator());
         services.AddSingleton(sp => new TextureScanner(sp.GetRequiredService<ILogger<TextureScanner>>()));
+
+        // Packaging writers (M6)
+        services.AddSingleton<IBsaArchiveWriter>(sp => new BsaWriter(sp.GetRequiredService<ILogger<BsaWriter>>()));
+        services.AddSingleton<IPluginWriter>(sp => new EslPluginWriter(sp.GetRequiredService<ILogger<EslPluginWriter>>()));
 
         // ── Package builder (M6) ──
         // IPackageBuilder only; the archive and plugin writers (IBsaArchiveWriter, IPluginWriter) are registered in their own block.
