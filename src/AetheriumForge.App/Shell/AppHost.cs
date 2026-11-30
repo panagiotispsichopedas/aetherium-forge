@@ -30,6 +30,10 @@ public static class AppHost
         var services = builder.Services;
         services.AddSingleton(TimeProvider.System);
 
+        // ── CORE: packaging writers (M6) ── BSA archive and ESL plugin writers (IMPLEMENTATION_GUIDE §6, §7).
+        services.AddSingleton<Core.Packaging.IBsaArchiveWriter>(sp => new Core.Archives.BsaWriter(sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<Core.Archives.BsaWriter>>()));
+        services.AddSingleton<Core.Packaging.IPluginWriter>(sp => new Core.Packaging.EslPluginWriter(sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<Core.Packaging.EslPluginWriter>>()));
+
         // ── SHELL: app settings (app.db), theme, navigation guards (M5b) ──
         // app.db replaces app-settings.json and models-page.json; it imports them once on first use. AppSettingsStartup runs first so the
         // window opens in the stored theme.
@@ -169,7 +173,26 @@ public static class AppHost
             sp.GetRequiredService<Pages.Forge.PreflightViewModel>(),
             sp.GetRequiredService<INavigationService>(),
             sp.GetService<IProjectSession>(),
-            sp.GetService<IForgeRunner>()));
+            sp.GetService<IForgeRunner>(),
+            sp.GetService<Pages.Package.IPackageBuildState>()));
+
+        // ── PAGE: Package (M6) ──
+        // IPackageBuilder is registered by the packaging builder work; until then it resolves to null and the page says packaging is
+        // unavailable. The view model is also IPackageBuildState: Forge locks Start and the window asks before closing during a build.
+        services.AddSingleton<Pages.Package.IPackagePageServices>(sp => new Pages.Package.AvaloniaPackagePageServices(
+            sp.GetService<Microsoft.Extensions.Logging.ILogger<Pages.Package.AvaloniaPackagePageServices>>()));
+        services.AddSingleton(sp => new Pages.Package.PackageViewModel(
+            sp.GetService<Core.Packaging.IPackageBuilder>(),
+            sp.GetService<IProjectSession>(),
+            sp.GetService<IForgeRunner>(),
+            sp.GetRequiredService<INavigationService>(),
+            sp.GetRequiredService<Pages.Package.IPackagePageServices>(),
+            logger: sp.GetService<Microsoft.Extensions.Logging.ILogger<Pages.Package.PackageViewModel>>()));
+        services.AddSingleton<Pages.Package.IPackageBuildState>(sp => sp.GetRequiredService<Pages.Package.PackageViewModel>());
+
+        // ── CORE: Package builder (M6) ──
+        // IPackageBuilder only; the archive and plugin writers (IBsaArchiveWriter, IPluginWriter) are registered in their own block.
+        Core.Packaging.PackagingServiceCollectionExtensions.AddPackageBuilder(services);
 
         services.AddSingleton<IReadOnlyDictionary<AppPage, object>>(sp => new Dictionary<AppPage, object>
         {
@@ -179,7 +202,7 @@ public static class AppHost
             [AppPage.Models] = sp.GetRequiredService<ModelsPagePlaceholder>().ViewModel,
             [AppPage.Rules] = sp.GetRequiredService<RulesPagePlaceholder>().ViewModel,
             [AppPage.Compare] = sp.GetRequiredService<ComparePagePlaceholder>().ViewModel,
-            [AppPage.Package] = new PagePlaceholderViewModel("Package", "Packaging (archives, plugins, FOMOD and the zip) arrives in M6."),
+            [AppPage.Package] = sp.GetRequiredService<Pages.Package.PackageViewModel>(),
             [AppPage.Style] = sp.GetRequiredService<Pages.Style.StyleWorkspaceViewModel>(),
             [AppPage.Forge] = sp.GetRequiredService<Pages.Forge.ForgeWorkspaceViewModel>(),
         });

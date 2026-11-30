@@ -80,6 +80,30 @@ public sealed class StepStatusRulesTests
     }
 
     [Fact]
+    public void Compute_PackageBuilt_PackageDone()
+    {
+        Assert.Equal(new StepState(StepStatus.Done, "Package built"), StepStatusRules.Compute(AppStep.Package, Open with { PackageBuilt = true }));
+    }
+
+    [Fact]
+    public void Compute_PackageBuilding_PackageActive()
+    {
+        Assert.Equal(StepStatus.Active, StepStatusRules.Compute(AppStep.Package, Open with { PackageBuilding = true, PackageBuilt = true }).Status);
+    }
+
+    [Fact]
+    public void Compute_Forging_PackageLocked()
+    {
+        Assert.Equal(StepStatus.Locked, StepStatusRules.Compute(AppStep.Package, Open with { RunState = PipelineState.Running, PackageBuilt = true }).Status);
+    }
+
+    [Fact]
+    public void Compute_BuiltButNothingDone_PackageNotStarted()
+    {
+        Assert.Equal(StepStatus.NotStarted, StepStatusRules.Compute(AppStep.Package, Open with { Done = 0, PackageBuilt = true }).Status);
+    }
+
+    [Fact]
     public void GlyphOf_EveryStatus_IsDistinct()
     {
         var glyphs = Enum.GetValues<StepStatus>().Select(StepStatusRules.GlyphOf).ToList();
