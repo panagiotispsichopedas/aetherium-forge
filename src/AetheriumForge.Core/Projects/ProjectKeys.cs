@@ -22,4 +22,7 @@ public static class ProjectKeys
 
     /// <summary>The version of the last package build (the Package step remembers it per project).</summary>
     public const string PackageVersion = "packageVersion";
+
+    /// <summary>The archive size limit of the last package build, in MiB (the Package step remembers it per project).</summary>
+    public const string PackageArchiveLimitMiB = "packageArchiveLimitMiB";
 }

@@ -297,6 +297,42 @@ public sealed class PackageViewModelTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Build_RemembersArchiveLimitInProject()
+    {
+        var viewModel = await CreateAsync();
+        viewModel.ArchiveLimitMiB = 700;
+        var build = viewModel.BuildCommand.ExecuteAsync(null);
+        await _builder.BuildStarted.Task.WaitAsync(Ct);
+        _builder.Build.SetResult(Result(viewModel));
+        await build;
+
+        Assert.Equal("700", await _store.GetProjectValueAsync(ProjectKeys.PackageArchiveLimitMiB, Ct));
+    }
+
+    [Fact]
+    public async Task Load_RememberedArchiveLimit_FillsInputAndPlan()
+    {
+        await _store.SetProjectValueAsync(ProjectKeys.PackageArchiveLimitMiB, "700", Ct);
+
+        var viewModel = await CreateAsync();
+
+        Assert.Equal((700m, 700L * 1024 * 1024), (viewModel.ArchiveLimitMiB, _builder.LastOptions!.MaxArchiveBytes));
+    }
+
+    [Theory]
+    [InlineData("junk")]
+    [InlineData("0")]
+    [InlineData("999999")]
+    public async Task Load_InvalidRememberedArchiveLimit_UsesDefault(string stored)
+    {
+        await _store.SetProjectValueAsync(ProjectKeys.PackageArchiveLimitMiB, stored, Ct);
+
+        var viewModel = await CreateAsync();
+
+        Assert.Equal((decimal)(PackageOptions.DefaultMaxArchiveBytes / (1024 * 1024)), viewModel.ArchiveLimitMiB);
+    }
+
+    [Fact]
     public async Task Forging_LocksBuildWithGoToForge()
     {
         _runner.State = PipelineState.Running;
