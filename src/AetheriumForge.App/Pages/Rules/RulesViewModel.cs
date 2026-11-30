@@ -85,8 +85,11 @@ public sealed partial class RulesViewModel : ObservableObject, IDisposable, IUns
         _selection = selection;
         _runner = serviceProvider.GetService<IForgeRunner>();
 
+        // Not an edit: before the first load the editor is empty and must not report unsaved changes (the close guard would ask).
+        _populating = true;
         ExclusionsText = string.Empty;
         MinSourceText = string.Empty;
+        _populating = false;
         UpdateRunState();
 
         _session.Changed += OnSessionChanged;

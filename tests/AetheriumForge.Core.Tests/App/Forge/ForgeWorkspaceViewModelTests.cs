@@ -44,6 +44,13 @@ public sealed class ForgeWorkspaceViewModelTests : IAsyncLifetime
 
     public async ValueTask DisposeAsync()
     {
+        // Navigation starts a background pre-flight read of the store; let it finish before the store goes away.
+        var deadline = DateTime.UtcNow.AddSeconds(10);
+        while (_workspace.Preflight.IsChecking && DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(10, CancellationToken.None);
+        }
+
         _workspace.Dispose();
         _queue.Dispose();
         _run.Dispose();

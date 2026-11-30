@@ -73,6 +73,15 @@ public sealed class StyleWorkspaceViewModelTests : IAsyncLifetime
     }
 
     [Fact]
+    public void HasUnsavedChanges_EditorNotLoadedYet_IsFalse()
+    {
+        // At start-up the Rules editor is empty until its project loads; that must not count as unsaved (closing would ask).
+        using var unloaded = new RulesViewModel(_session, _navigation, _services, _time, new StyleSelection(), new SingleServiceProvider(_runner), NullLogger<RulesViewModel>.Instance);
+
+        Assert.False(unloaded.HasUnsavedChanges);
+    }
+
+    [Fact]
     public void HasUnsavedChanges_NothingEdited_IsFalse()
     {
         Assert.Equal((false, string.Empty), (_workspace.HasUnsavedChanges, _workspace.UnsavedText));

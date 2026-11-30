@@ -88,8 +88,9 @@ public sealed class StepStatusRulesTests
     }
 
     [Fact]
-    public void StepOf_EveryPage_IsInItsStepsPages()
+    public void StepOf_EveryPage_ItsWorkspaceIsInItsStepsPages()
     {
-        Assert.All(Enum.GetValues<AetheriumForge.App.Services.AppPage>(), page => Assert.Contains(page, AppSteps.PagesOf(AppSteps.StepOf(page))));
+        // Rules, Compare, Run and Queue are hosted by their step's workspace page.
+        Assert.All(Enum.GetValues<AetheriumForge.App.Services.AppPage>(), page => Assert.Contains(AppSteps.WorkspaceOf(page), AppSteps.PagesOf(AppSteps.StepOf(page))));
     }
 }
