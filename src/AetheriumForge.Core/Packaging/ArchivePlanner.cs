@@ -115,7 +115,7 @@ public static class ArchivePlanner
         var segments = canonical.Split('\\');
         if (segments.Length < 2
             || !string.Equals(segments[0], TexturesFolder, StringComparison.Ordinal)
-            || segments.Any(s => s is "" or "." or ".." || string.Equals(s, TextureProcessor.StagingFolderName, StringComparison.OrdinalIgnoreCase)))
+            || segments.Any(s => s is "" or "." or ".." || string.Equals(s, TextureProcessor.StagingFolderName, StringComparison.OrdinalIgnoreCase) || IsDeviceName(s)))
         {
             return false;
         }
@@ -141,5 +141,52 @@ public static class ArchivePlanner
         archivePath = canonical;
         outputFile = fullPath;
         return true;
+    }
+
+    /// <summary>
+    /// Checks that nothing between <c>&lt;outputRoot&gt;\textures</c> and <paramref name="outputFile"/> is a reparse point (junction or
+    /// symbolic link), so a package never picks up files from outside the output folder through a link.
+    /// </summary>
+    /// <param name="outputRoot">The project's output root.</param>
+    /// <param name="outputFile">A file accepted by <see cref="TryResolveOutput"/>.</param>
+    /// <returns><see langword="true"/> when the textures folder, every folder below it on the way to the file and the file itself (those
+    /// that exist) are ordinary entries.</returns>
+    public static bool IsFreeOfLinks(string outputRoot, string outputFile)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(outputRoot);
+        ArgumentException.ThrowIfNullOrWhiteSpace(outputFile);
+
+        var texturesRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(Path.Combine(outputRoot, TexturesFolder)));
+        var current = Path.GetFullPath(outputFile);
+        if (!current.StartsWith(texturesRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        while (current.Length >= texturesRoot.Length)
+        {
+            // FileSystemInfo.Attributes reads the entry itself (a link is not followed) and is -1 when the entry is missing.
+            var attributes = new FileInfo(current).Attributes;
+            if ((int)attributes != -1 && attributes.HasFlag(FileAttributes.ReparsePoint))
+            {
+                return false;
+            }
+
+            if (current.Length == texturesRoot.Length)
+            {
+                break;
+            }
+
+            current = Path.GetDirectoryName(current) ?? string.Empty;
+        }
+
+        return true;
+    }
+
+    private static bool IsDeviceName(string segment)
+    {
+        var stem = segment.Split('.')[0].TrimEnd(' ');
+        return stem is "con" or "prn" or "aux" or "nul"
+            || (stem.Length == 4 && (stem.StartsWith("com", StringComparison.Ordinal) || stem.StartsWith("lpt", StringComparison.Ordinal)) && char.IsAsciiDigit(stem[3]));
     }
 }

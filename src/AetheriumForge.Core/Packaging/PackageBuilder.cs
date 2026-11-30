@@ -123,6 +123,8 @@ public sealed partial class PackageBuilder : IPackageBuilder
             throw new InvalidOperationException("There are no finished textures to package. Run Forge first.");
         }
 
+        EnsurePlanFilesAreOutputs(layout, plan);
+
         var started = _timeProvider.GetTimestamp();
         var builtAt = _timeProvider.GetLocalNow();
         var staging = Path.Combine(layout.Root, PackageNames.StagingFolderName);
@@ -152,7 +154,9 @@ public sealed partial class PackageBuilder : IPackageBuilder
             progress?.Report(new PackageProgress(PackageStep.Done, 1, zipPath));
             LogBuilt(zipPath, zipLength, elapsed.TotalSeconds);
             succeeded = true;
-            return new PackageResult(zipPath, zipLength, plugins, archives, elapsed);
+            // The staged archives are deleted below, so each result names its entry in the zip instead of a staging path.
+            var archiveResults = archives.Select(a => a with { Path = Path.GetFileName(a.Path) }).ToList();
+            return new PackageResult(zipPath, zipLength, plugins, archiveResults, elapsed);
         }
         finally
         {
@@ -179,6 +183,25 @@ public sealed partial class PackageBuilder : IPackageBuilder
         ArgumentException.ThrowIfNullOrWhiteSpace(options.ModName, nameof(options));
         ArgumentException.ThrowIfNullOrWhiteSpace(options.Version, nameof(options));
         ArchivePlanner.ValidateMaxArchiveBytes(options.MaxArchiveBytes);
+        PackageNames.ValidateText(options.ModName, nameof(options));
+        PackageNames.ValidateText(options.Version, nameof(options));
+    }
+
+    /// <summary>
+    /// Checks that every planned file is still the finished output of its archive path: inside <c>output\textures</c> and not reached
+    /// through a link, so a hand-built or stale plan cannot pack other files.
+    /// </summary>
+    private static void EnsurePlanFilesAreOutputs(ProjectLayout layout, PackagePlan plan)
+    {
+        foreach (var file in plan.Plugins.SelectMany(p => p.Archives).SelectMany(a => a.Files))
+        {
+            if (!ArchivePlanner.TryResolveOutput(layout.OutputRoot, file.ArchivePath, out _, out var expected)
+                || !string.Equals(expected, Path.GetFullPath(file.SourcePath), StringComparison.OrdinalIgnoreCase)
+                || !ArchivePlanner.IsFreeOfLinks(layout.OutputRoot, expected))
+            {
+                throw new ArgumentException($"The planned file {file.SourcePath} is not the finished output of {file.ArchivePath}. Plan the package again.", nameof(plan));
+            }
+        }
     }
 
     private static long? ReadFreeSpace(string folder)
@@ -217,7 +240,8 @@ public sealed partial class PackageBuilder : IPackageBuilder
         {
             await foreach (var job in store.GetJobsAsync(JobState.Done, cancellationToken).ConfigureAwait(false))
             {
-                if (!ArchivePlanner.TryResolveOutput(layout.OutputRoot, job.Path, out var archivePath, out var outputFile))
+                if (!ArchivePlanner.TryResolveOutput(layout.OutputRoot, job.Path, out var archivePath, out var outputFile)
+                    || !ArchivePlanner.IsFreeOfLinks(layout.OutputRoot, outputFile))
                 {
                     rejected.Add(job.Path);
                     continue;
@@ -255,7 +279,7 @@ public sealed partial class PackageBuilder : IPackageBuilder
         if (rejected.Count > 0)
         {
             warnings.Add(string.Create(CultureInfo.InvariantCulture,
-                $"{rejected.Count:N0} finished job(s) have a path outside output\\textures (or in the temporary folder) and are left out: {DescribeExamples(rejected)}"));
+                $"{rejected.Count:N0} finished job(s) have a path outside output\\textures (or in the temporary folder, or through a link) and are left out: {DescribeExamples(rejected)}"));
         }
 
         foreach (var warning in warnings)

@@ -115,6 +115,10 @@ internal sealed class PackageCommand
         {
             result.AddError($"{name} must not be empty.");
         }
+        else if (result.Tokens.Count == 1 && !PackageNames.IsValidText(result.Tokens[0].Value))
+        {
+            result.AddError($"{name} must not contain control characters.");
+        }
     }
 
     private static ProjectLock AcquireProjectLock(string projectRoot)

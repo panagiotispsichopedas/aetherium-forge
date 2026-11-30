@@ -226,6 +226,40 @@ public sealed class PackageBuilderTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task BuildAsync_Success_ArchiveResultsNameZipEntries()
+    {
+        var plan = await SeedAndPlanAsync(new PackageOptions());
+
+        var result = await Builder().BuildAsync(_root, plan, new PackageOptions(), null, Ct);
+
+        Assert.Equal(["AetheriumForge - Textures 01.bsa"], result.Archives.Select(a => a.Path));
+    }
+
+    [Fact]
+    public async Task BuildAsync_PlanFileOutsideOutput_ThrowsBeforeWriting()
+    {
+        var plan = await SeedAndPlanAsync(new PackageOptions());
+        var outside = Path.Combine(_root, ProjectLayout.DatabaseFileName);
+        var archive = plan.Plugins[0].Archives[0];
+        var tampered = plan with
+        {
+            Plugins = [plan.Plugins[0] with { Archives = [archive with { Files = [.. archive.Files.Skip(1), new ArchiveFile(archive.Files[0].ArchivePath, outside, 1)] }] }],
+        };
+
+        await Assert.ThrowsAsync<ArgumentException>(() => Builder().BuildAsync(_root, tampered, new PackageOptions(), null, Ct));
+
+        Assert.Equal((0, false), (_plugins.Headers.Count, Directory.Exists(Staging)));
+    }
+
+    [Fact]
+    public async Task PlanAsync_ControlCharacterInName_Throws()
+    {
+        await SeedAsync(("textures\\a.dds", JobState.Done, 10));
+
+        await Assert.ThrowsAsync<ArgumentException>(() => Builder().PlanAsync(_root, new PackageOptions("Bad\u0007Name"), Ct));
+    }
+
+    [Fact]
     public async Task BuildAsync_ArchiveNotValidated_FailsWithoutZip()
     {
         var plan = await SeedAndPlanAsync(new PackageOptions());

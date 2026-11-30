@@ -65,6 +65,30 @@ public static class PackageNames
         return safeVersion.Length == 0 ? $"{name}.zip" : $"{name} {safeVersion}.zip";
     }
 
+    /// <summary>
+    /// Checks that a mod name or version holds no control characters, so it can be written to <c>fomod\info.xml</c>.
+    /// </summary>
+    /// <param name="value">The text.</param>
+    /// <param name="paramName">The parameter name for the exception.</param>
+    /// <exception cref="ArgumentException">The text contains a control or other XML-invalid character.</exception>
+    public static void ValidateText(string value, string paramName)
+    {
+        if (!IsValidText(value))
+        {
+            throw new ArgumentException("The mod name and version must not contain control characters.", paramName);
+        }
+    }
+
+    /// <summary>Gets whether a mod name or version holds only XML 1.0 characters and no control characters.</summary>
+    /// <param name="value">The text.</param>
+    /// <returns><see langword="true"/> when the text can be written to <c>fomod\info.xml</c>.</returns>
+    public static bool IsValidText(string value)
+    {
+        ArgumentNullException.ThrowIfNull(value);
+
+        return !value.Any(char.IsControl) && System.Xml.XmlConvert.VerifyXmlChars(value) is not null;
+    }
+
     private static string Stem(int number)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(number, 1);

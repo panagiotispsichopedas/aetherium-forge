@@ -42,7 +42,12 @@ public static class PackageDocuments
     public const string LicenceNote =
         "Output contains derivatives of Bethesda and mod textures and is for personal use only. Don't redistribute it.";
 
+    /// <summary>The longest plugin description in characters; editors such as the Creation Kit expect a short SNAM.</summary>
+    public const int MaxPluginDescriptionLength = 500;
+
     private const string NoModels = "unknown";
+
+    private const int ModelsInPluginDescription = 3;
 
     /// <summary>
     /// Gets the SNAM description of one plugin: models, date, texture count and "fills gaps only" (§7).
@@ -54,9 +59,13 @@ public static class PackageDocuments
     {
         ArgumentNullException.ThrowIfNull(facts);
 
-        return string.Create(
+        var models = facts.Models.Count <= ModelsInPluginDescription
+            ? FormatModels(facts.Models)
+            : string.Create(CultureInfo.InvariantCulture, $"{string.Join(", ", facts.Models.Take(ModelsInPluginDescription))} +{facts.Models.Count - ModelsInPluginDescription} more");
+        var text = string.Create(
             CultureInfo.InvariantCulture,
-            $"{facts.ModName} {facts.Version}: {pluginTextureCount:N0} of {facts.TextureCount:N0} AI-upscaled vanilla textures. Fills gaps only: textures that installed mods provide are not replaced. Models: {FormatModels(facts.Models)}. Built {facts.BuiltAt:yyyy-MM-dd} with {Author}.");
+            $"{pluginTextureCount:N0} of {facts.TextureCount:N0} AI-upscaled vanilla textures. Fills gaps only: textures that installed mods provide are not replaced. Models: {models}. Built {facts.BuiltAt:yyyy-MM-dd} with {Author}. {facts.ModName} {facts.Version}");
+        return text.Length <= MaxPluginDescriptionLength ? text : text[..MaxPluginDescriptionLength];
     }
 
     /// <summary>

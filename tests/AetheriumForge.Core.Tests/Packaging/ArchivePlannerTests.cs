@@ -107,6 +107,8 @@ public sealed class ArchivePlannerTests
     [InlineData(@"textures")]
     [InlineData(@"C:\textures\a.dds")]
     [InlineData("")]
+    [InlineData(@"textures\con.dds")]
+    [InlineData(@"textures\lpt1\a.dds")]
     public void TryResolveOutput_UnsafeOrStagingPath_IsRejected(string jobPath)
     {
         Assert.False(ArchivePlanner.TryResolveOutput(OutputRoot, jobPath, out _, out _));
@@ -120,6 +122,26 @@ public sealed class ArchivePlannerTests
     public void Zip_NameAndVersion_GivesSafeFileName(string name, string version, string expected)
     {
         Assert.Equal(expected, PackageNames.Zip(name, version));
+    }
+
+    [Theory]
+    [InlineData("Gap\u0001Filler", false)]
+    [InlineData("Gap\nFiller", false)]
+    [InlineData("Gap Filler ü", true)]
+    public void IsValidText_Text_RejectsControlCharacters(string text, bool expected)
+    {
+        Assert.Equal(expected, PackageNames.IsValidText(text));
+    }
+
+    [Fact]
+    public void PluginDescription_ManyModels_StaysWithinLimit()
+    {
+        var models = Enumerable.Range(0, 200).Select(i => $"some-very-long-model-name-{i:000}").ToList();
+        var facts = new PackageFacts("Mod", "1.0", models, null, 10, DateTimeOffset.UnixEpoch);
+
+        var description = PackageDocuments.PluginDescription(facts, 10);
+
+        Assert.Equal((true, true), (description.Length <= PackageDocuments.MaxPluginDescriptionLength, description.Contains("+197 more", StringComparison.Ordinal)));
     }
 
     private static ArchiveFile File(string path, long length) => new(path, $@"D:\Project\output\{path}", length);

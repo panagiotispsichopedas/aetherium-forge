@@ -32,6 +32,7 @@ public sealed class PackageCommandParsingTests
     [InlineData("package --max-archive-mb lots")]
     [InlineData(@"package --name """"")]
     [InlineData("package --version \" \"")]
+    [InlineData("package --name \"a\u0001b\"")]
     public void Parse_PackageInvalidInput_ReportsError(string commandLine)
     {
         var result = _app.Root.Parse(commandLine);
