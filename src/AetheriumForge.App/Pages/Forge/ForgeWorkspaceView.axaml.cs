@@ -41,7 +41,16 @@ public sealed partial class ForgeWorkspaceView : UserControl
             return;
         }
 
-        // Scroll after layout so the new item has been realized.
-        Dispatcher.UIThread.Post(() => LogList.ScrollIntoView(viewModel.Run.LogLines.Count - 1), DispatcherPriority.Background);
+        // Scroll after layout so the new item has been realized; the list may have been trimmed or cleared by then.
+        Dispatcher.UIThread.Post(
+            () =>
+            {
+                var last = viewModel.Run.LogLines.Count - 1;
+                if (last >= 0)
+                {
+                    LogList.ScrollIntoView(last);
+                }
+            },
+            DispatcherPriority.Background);
     }
 }

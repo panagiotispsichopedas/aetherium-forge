@@ -156,6 +156,18 @@ public sealed class PreflightViewModelTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task RecheckAsync_ProbeThrows_FailsClosedAfterAnEarlierPass()
+    {
+        var preflight = Create();
+        await preflight.RecheckAsync();
+        _probe.Throw = new System.ComponentModel.Win32Exception(5, "DXGI gone");
+
+        await preflight.RecheckAsync();
+
+        Assert.Equal((false, ChecklistState.Failed), (preflight.RequiredPassed, preflight[PreflightCheckKind.Project].State));
+    }
+
+    [Fact]
     public void BlockedReason_BeforeFirstCheck_SaysChecking()
     {
         var preflight = Create();

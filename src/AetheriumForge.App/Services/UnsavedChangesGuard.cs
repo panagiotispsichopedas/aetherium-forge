@@ -13,6 +13,11 @@ public interface IUnsavedChangesGuard
     /// <param name="action">What the user is about to do, as a verb phrase (for example "close the app").</param>
     /// <returns><see langword="true"/> when the action may go ahead (nothing unsaved, or the user chose to discard).</returns>
     Task<bool> ConfirmDiscardAsync(string action);
+
+    /// <summary>Asks whether unsaved changes may be lost by <paramref name="action"/>, without dropping them (closing the app, where a later prompt can still cancel).</summary>
+    /// <param name="action">What the user is about to do, as a verb phrase.</param>
+    /// <returns><see langword="true"/> when nothing is unsaved or the user agreed to lose the changes.</returns>
+    Task<bool> AskDiscardAsync(string action);
 }
 
 /// <summary>Shows the "discard unsaved changes?" question.</summary>
@@ -36,16 +41,8 @@ public sealed class UnsavedChangesGuard(Func<IEnumerable<IUnsavedChangesTracker>
     /// <inheritdoc />
     public async Task<bool> ConfirmDiscardAsync(string action)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(action);
-        ArgumentNullException.ThrowIfNull(prompt);
-
         var dirty = Dirty();
-        if (dirty.Count == 0)
-        {
-            return true;
-        }
-
-        if (!await prompt.AskDiscardAsync(action, [.. dirty.Select(t => t.UnsavedChangesDescription)]).ConfigureAwait(true))
+        if (!await AskAsync(action, dirty).ConfigureAwait(true))
         {
             return false;
         }
@@ -56,6 +53,17 @@ public sealed class UnsavedChangesGuard(Func<IEnumerable<IUnsavedChangesTracker>
         }
 
         return true;
+    }
+
+    /// <inheritdoc />
+    public Task<bool> AskDiscardAsync(string action) => AskAsync(action, Dirty());
+
+    private Task<bool> AskAsync(string action, List<IUnsavedChangesTracker> dirty)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(action);
+        ArgumentNullException.ThrowIfNull(prompt);
+
+        return dirty.Count == 0 ? Task.FromResult(true) : prompt.AskDiscardAsync(action, [.. dirty.Select(t => t.UnsavedChangesDescription)]);
     }
 
     private List<IUnsavedChangesTracker> Dirty()

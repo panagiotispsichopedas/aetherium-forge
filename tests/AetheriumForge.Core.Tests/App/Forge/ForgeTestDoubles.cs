@@ -27,8 +27,10 @@ internal sealed class FakePreflightProbe : IPreflightProbe
         return TexconvProblem is null ? @"C:\tools\texconv.exe" : null;
     }
 
+    public Exception? Throw { get; set; }
+
     public Task<GpuCalibrationStatus> GetCalibrationAsync(IReadOnlyCollection<string> families, CancellationToken cancellationToken) =>
-        Task.FromResult(new GpuCalibrationStatus(AdapterName, AdapterName is null ? [.. families] : [.. families.Where(f => !Calibrated.Contains(f))]));
+        Throw is { } failure ? Task.FromException<GpuCalibrationStatus>(failure) : Task.FromResult(new GpuCalibrationStatus(AdapterName, AdapterName is null ? [.. families] : [.. families.Where(f => !Calibrated.Contains(f))]));
 
     public long? GetAvailableFreeSpace(string folder)
     {

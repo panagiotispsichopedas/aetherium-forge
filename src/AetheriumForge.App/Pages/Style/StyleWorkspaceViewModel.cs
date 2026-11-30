@@ -38,6 +38,7 @@ public sealed partial class StyleWorkspaceViewModel : ObservableObject, IUnsaved
     public const string UnappliedGroupNote = "This group is not applied yet, so it has no textures to preview. Apply to preview it.";
 
     private readonly IStyleSelection? _selection;
+    private RuleGroupViewModel? _watchedGroup;
     private bool _syncing;
 
     /// <summary>Initializes a new instance of the <see cref="StyleWorkspaceViewModel"/> class.</summary>
@@ -58,6 +59,7 @@ public sealed partial class StyleWorkspaceViewModel : ObservableObject, IUnsaved
         compare.Look.PropertyChanged += OnLookChanged;
         compare.PropertyChanged += OnCompareChanged;
         compare.Groups.CollectionChanged += (_, _) => SyncPreviewGroup();
+        WatchSelectedGroup();
         SyncPreviewGroup();
     }
 
@@ -239,6 +241,7 @@ public sealed partial class StyleWorkspaceViewModel : ObservableObject, IUnsaved
                 RaiseUnsaved();
                 break;
             case nameof(RulesViewModel.SelectedGroup):
+                WatchSelectedGroup();
                 SyncPreviewGroup();
                 OnPropertyChanged(nameof(CanUsePreviewModel));
                 break;
@@ -270,6 +273,33 @@ public sealed partial class StyleWorkspaceViewModel : ObservableObject, IUnsaved
                 }
 
                 break;
+        }
+    }
+
+    /// <summary>Follows the selected group's name (the preview and its note) and model ("Use for group").</summary>
+    private void WatchSelectedGroup()
+    {
+        if (_watchedGroup is not null)
+        {
+            _watchedGroup.PropertyChanged -= OnSelectedGroupEdited;
+        }
+
+        _watchedGroup = Rules.SelectedGroup;
+        if (_watchedGroup is not null)
+        {
+            _watchedGroup.PropertyChanged += OnSelectedGroupEdited;
+        }
+    }
+
+    private void OnSelectedGroupEdited(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(RuleGroupViewModel.Name))
+        {
+            SyncPreviewGroup();
+        }
+        else if (e.PropertyName == nameof(RuleGroupViewModel.Model))
+        {
+            OnPropertyChanged(nameof(CanUsePreviewModel));
         }
     }
 

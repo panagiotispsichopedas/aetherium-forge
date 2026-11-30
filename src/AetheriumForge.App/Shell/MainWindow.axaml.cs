@@ -50,8 +50,9 @@ public sealed partial class MainWindow : Window
         e.Cancel = true;
         try
         {
-            // Unsaved edits first: "Keep editing" must leave a run untouched.
-            if (asksUnsaved && !await _unsaved!.ConfirmDiscardAsync("close the app"))
+            // Unsaved edits first: "Keep editing" must leave a run untouched. Only ask: if the run prompt below is cancelled, the window stays
+            // open and the edits must still be there.
+            if (asksUnsaved && !await _unsaved!.AskDiscardAsync("close the app"))
             {
                 return;
             }

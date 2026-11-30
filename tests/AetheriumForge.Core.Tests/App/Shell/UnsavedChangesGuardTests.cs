@@ -41,6 +41,18 @@ public sealed class UnsavedChangesGuardTests
     }
 
     [Fact]
+    public async Task AskDiscardAsync_UserAgrees_KeepsEditsUntilTheActionHappens()
+    {
+        // Closing asks first and may still be cancelled by the run prompt: the edits must survive that.
+        _style.HasUnsavedChanges = true;
+        _prompt.Answer = true;
+
+        var ok = await _guard.AskDiscardAsync("close the app");
+
+        Assert.Equal((true, 0, true), (ok, _style.Discarded, _style.HasUnsavedChanges));
+    }
+
+    [Fact]
     public async Task ConfirmDiscardAsync_Dirty_ListsWhatIsUnsavedAndTheAction()
     {
         _style.HasUnsavedChanges = true;

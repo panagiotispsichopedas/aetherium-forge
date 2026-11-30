@@ -112,7 +112,8 @@
           <ListBox.ItemTemplate>
             <DataTemplate x:DataType="rules:RuleGroupViewModel">
               <DockPanel>
-                <TextBlock DockPanel.Dock="Left" Classes="dragHandle" Text="⠿" ToolTip.Tip="Drag to reorder" PointerPressed="OnDragHandlePressed" />
+                <TextBlock DockPanel.Dock="Left" Classes="dragHandle" Text="⠿" ToolTip.Tip="Drag to reorder" PointerPressed="OnDragHandlePressed"
+                           AutomationProperties.Name="Drag to reorder (or use the move up and down buttons)" />
                 <TextBlock DockPanel.Dock="Right" Text="{Binding CountText}" Classes="muted" Margin="8,0,0,0" VerticalAlignment="Center" />
                 <TextBlock DockPanel.Dock="Left" Text="⚠ " Classes="danger" IsVisible="{Binding HasError}" ToolTip.Tip="{Binding Error}" VerticalAlignment="Center"
                            AutomationProperties.Name="Has a problem" />

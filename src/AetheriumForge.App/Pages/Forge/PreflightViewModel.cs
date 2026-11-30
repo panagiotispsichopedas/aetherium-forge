@@ -231,9 +231,14 @@ public sealed partial class PreflightViewModel : ObservableObject
     {
         var version = ++_version;
         IsChecking = true;
+
+        // Read on the UI thread: the model override comes from the Run options.
+        var project = _session?.Current;
+        var store = _session?.Store;
+        var modelOverride = _modelOverride();
         try
         {
-            var result = await Task.Run(() => EvaluateAsync(_session?.Current, _session?.Store, _modelOverride())).ConfigureAwait(true);
+            var result = await Task.Run(() => EvaluateAsync(project, store, modelOverride)).ConfigureAwait(true);
             if (version != _version)
             {
                 return;
@@ -245,6 +250,21 @@ public sealed partial class PreflightViewModel : ObservableObject
             }
 
             QueuedCount = result.Queued;
+        }
+#pragma warning disable CA1031 // A probe fault (DXGI, file system, database) must not leave old "passed" rows enabling Start: fail closed instead.
+        catch (Exception ex)
+#pragma warning restore CA1031
+        {
+            LogCheckFailed(_logger, ex);
+            if (version == _version)
+            {
+                foreach (var check in Checks)
+                {
+                    check.Set(ChecklistState.Pending, "Not checked: the pre-flight check failed.", PreflightFix.Recheck);
+                }
+
+                this[PreflightCheckKind.Project].Set(ChecklistState.Failed, $"The pre-flight check failed: {ex.Message}", PreflightFix.Recheck);
+            }
         }
         finally
         {
@@ -395,6 +415,9 @@ public sealed partial class PreflightViewModel : ObservableObject
 
     [LoggerMessage(EventId = 482, Level = LogLevel.Warning, Message = "Pre-flight could not read the GPU profiles")]
     private static partial void LogGpuFailed(ILogger logger, Exception exception);
+
+    [LoggerMessage(EventId = 483, Level = LogLevel.Error, Message = "The pre-flight check failed")]
+    private static partial void LogCheckFailed(ILogger logger, Exception exception);
 
     private sealed record Evaluation(IReadOnlyList<(PreflightCheckKind Kind, ChecklistState State, string? Detail, PreflightFix Fix)> Rows, int Queued);
 }
