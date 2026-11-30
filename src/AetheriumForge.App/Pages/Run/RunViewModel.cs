@@ -69,6 +69,7 @@ public sealed partial class RunViewModel : ObservableObject, IDisposable
     /// <param name="navigation">Navigation: the GPU memory bar is polled only while the Run page is shown; also the "open Scan" link.</param>
     /// <param name="timeProvider">Clock for GPU polling.</param>
     /// <param name="logger">Logger.</param>
+    /// <param name="settings">The app settings (models folder), or <see langword="null"/> for the default folder.</param>
     public RunViewModel(
         IForgeRunner runner,
         IProjectSession session,
@@ -76,8 +77,9 @@ public sealed partial class RunViewModel : ObservableObject, IDisposable
         ForgeRunnerLogSink logSink,
         INavigationService navigation,
         TimeProvider timeProvider,
-        ILogger<RunViewModel> logger)
-        : this(runner, session, adapters, logSink, new AvaloniaRunUiDispatcher(), navigation, () => ModelCatalog.Discover(ModelCatalog.DefaultModelsFolder), timeProvider, GpuPollInterval, logger)
+        ILogger<RunViewModel> logger,
+        Services.IForgeSettingsService? settings = null)
+        : this(runner, session, adapters, logSink, new AvaloniaRunUiDispatcher(), navigation, () => ModelCatalog.Discover(settings?.ModelsFolder ?? ModelCatalog.DefaultModelsFolder), timeProvider, GpuPollInterval, logger)
     {
     }
 

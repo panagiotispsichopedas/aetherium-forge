@@ -14,11 +14,13 @@ public sealed class ProjectPreviewBackend : IPreviewBackend, IDisposable
 {
     private readonly IProjectSession? _session;
     private readonly ILoggerFactory _loggerFactory;
-    private readonly string _modelsFolder;
+    private readonly string _fixedModelsFolder;
+    private readonly IForgeSettingsService? _settings;
     private readonly Lock _gate = new();
     private ArchiveTextureSource? _source;
     private string? _sourceDataFolder;
     private Texconv? _codec;
+    private string? _codecPath;
     private UpscalerFactory? _upscalers;
     private string _upscalerModels = string.Empty;
     private bool _disposed;
@@ -28,16 +30,20 @@ public sealed class ProjectPreviewBackend : IPreviewBackend, IDisposable
     /// </summary>
     /// <param name="session">The project session, or <see langword="null"/> when none is registered yet.</param>
     /// <param name="loggerFactory">Logger factory; <see langword="null"/> disables logging.</param>
-    /// <param name="modelsFolder">The models folder; defaults to <see cref="ModelCatalog.DefaultModelsFolder"/>.</param>
-    public ProjectPreviewBackend(IProjectSession? session, ILoggerFactory? loggerFactory = null, string? modelsFolder = null)
+    /// <param name="modelsFolder">The models folder when <paramref name="settings"/> is <see langword="null"/>; defaults to <see cref="ModelCatalog.DefaultModelsFolder"/>.</param>
+    /// <param name="settings">The app settings (models folder and texconv), or <see langword="null"/> for the defaults.</param>
+    public ProjectPreviewBackend(IProjectSession? session, ILoggerFactory? loggerFactory = null, string? modelsFolder = null, IForgeSettingsService? settings = null)
     {
         _session = session;
         _loggerFactory = loggerFactory ?? NullLoggerFactory.Instance;
-        _modelsFolder = modelsFolder ?? ModelCatalog.DefaultModelsFolder;
+        _fixedModelsFolder = modelsFolder ?? ModelCatalog.DefaultModelsFolder;
+        _settings = settings;
     }
 
-    /// <summary>Gets the texconv path the backend uses when it exists.</summary>
+    /// <summary>Gets the bundled texconv path, used when no settings are given.</summary>
     public static string TexconvPath { get; } = Path.Combine(AppContext.BaseDirectory, "tools", "texconv.exe");
+
+    private string ModelsFolder => _settings?.ModelsFolder ?? _fixedModelsFolder;
 
     /// <inheritdoc />
     public ITextureSource? Source
@@ -75,9 +81,17 @@ public sealed class ProjectPreviewBackend : IPreviewBackend, IDisposable
         {
             lock (_gate)
             {
-                if (_codec is null && File.Exists(TexconvPath))
+                // The texconv of Models & GPU → Settings, or the bundled one; a changed path gets a new codec.
+                var path = _settings is not null ? _settings.FindTexconv(out _) : File.Exists(TexconvPath) ? TexconvPath : null;
+                if (path is null)
                 {
-                    _codec = new Texconv(new TexconvOptions { ExecutablePath = TexconvPath }, _loggerFactory.CreateLogger<Texconv>());
+                    return null;
+                }
+
+                if (_codec is null || !string.Equals(_codecPath, path, StringComparison.OrdinalIgnoreCase))
+                {
+                    _codec = new Texconv(new TexconvOptions { ExecutablePath = path }, _loggerFactory.CreateLogger<Texconv>());
+                    _codecPath = path;
                 }
 
                 return _codec;
@@ -92,14 +106,14 @@ public sealed class ProjectPreviewBackend : IPreviewBackend, IDisposable
     public string? DiskCacheFolder => _session?.Current is { } project ? Path.Combine(project.Root, "work", "preview") : null;
 
     /// <inheritdoc />
-    public IReadOnlyList<ModelInfo> Models => ModelCatalog.Discover(_modelsFolder, _loggerFactory.CreateLogger(typeof(ModelCatalog)));
+    public IReadOnlyList<ModelInfo> Models => ModelCatalog.Discover(ModelsFolder, _loggerFactory.CreateLogger(typeof(ModelCatalog)));
 
     /// <inheritdoc />
     public IUpscaler GetUpscaler(string model)
     {
         ArgumentNullException.ThrowIfNull(model);
         var models = Models;
-        var names = string.Join('|', models.Select(info => info.Name));
+        var names = ModelsFolder + "|" + string.Join('|', models.Select(info => info.Name));
         lock (_gate)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);

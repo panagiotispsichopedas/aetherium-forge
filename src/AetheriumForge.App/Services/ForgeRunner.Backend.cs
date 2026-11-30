@@ -14,17 +14,28 @@ namespace AetheriumForge.App.Services;
 /// <param name="profiles">The GPU profile store.</param>
 /// <param name="processes">Tracks texconv processes so the app can kill them on shutdown.</param>
 /// <param name="loggerFactory">Logger factory.</param>
-/// <param name="modelsFolder">The models folder; defaults to <see cref="ModelCatalog.DefaultModelsFolder"/>.</param>
-internal sealed class ForgeRunBackend(GpuProfileStore profiles, ChildProcessTracker processes, ILoggerFactory loggerFactory, string? modelsFolder = null) : IForgeRunBackend
+/// <param name="settings">The app settings (models folder, texconv); <see langword="null"/> uses the defaults.</param>
+/// <param name="modelsFolder">The models folder when <paramref name="settings"/> is <see langword="null"/>; defaults to <see cref="ModelCatalog.DefaultModelsFolder"/>.</param>
+internal sealed class ForgeRunBackend(GpuProfileStore profiles, ChildProcessTracker processes, ILoggerFactory loggerFactory, IForgeSettingsService? settings = null, string? modelsFolder = null) : IForgeRunBackend
 {
+    private readonly string _fixedModelsFolder = Path.GetFullPath(modelsFolder ?? ModelCatalog.DefaultModelsFolder);
+
     /// <inheritdoc />
-    public string ModelsFolder { get; } = Path.GetFullPath(modelsFolder ?? ModelCatalog.DefaultModelsFolder);
+    public string ModelsFolder => settings?.ModelsFolder ?? _fixedModelsFolder;
 
     /// <inheritdoc />
     public IReadOnlyList<ModelInfo> DiscoverModels() => ModelCatalog.Discover(ModelsFolder, loggerFactory.CreateLogger(nameof(ModelCatalog)));
 
     /// <inheritdoc />
-    public string FindTexconv() => ForgeRunPlanning.FindTexconv(AppContext.BaseDirectory, File.Exists);
+    public string FindTexconv()
+    {
+        if (settings is null)
+        {
+            return ForgeRunPlanning.FindTexconv(AppContext.BaseDirectory, File.Exists);
+        }
+
+        return settings.FindTexconv(out var problem) ?? throw new FileNotFoundException(problem, ForgeRunPlanning.TexconvFileName);
+    }
 
     /// <inheritdoc />
     public Task<GpuProfile?> FindProfileAsync(GpuAdapterInfo adapter, string family, CancellationToken cancellationToken) =>
@@ -50,7 +61,7 @@ internal sealed class ForgeRunBackend(GpuProfileStore profiles, ChildProcessTrac
             {
                 if (!factories.TryGetValue((device, tile), out var factory))
                 {
-                    factory = new UpscalerFactory(plan.InstalledModels, new OnnxRunnerOptions { DeviceId = device }, new TilingOptions { TileSize = tile }, loggerFactory);
+                    factory = new UpscalerFactory(plan.InstalledModels, new OnnxRunnerOptions { DeviceId = device }, new TilingOptions { TileSize = tile, Overlap = plan.TileOverlap }, loggerFactory);
                     factories.Add((device, tile), factory);
                     resources.Add(factory);
                 }

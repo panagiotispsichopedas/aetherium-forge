@@ -112,6 +112,9 @@ public enum AppPage
 
     /// <summary>The Forge workspace (M5b phase B): pre-flight checklist, progress, stage lanes and the job tabs; hosts Run and Queue.</summary>
     Forge,
+
+    /// <summary>Models &amp; GPU → Settings (M7): GPU adapter and overrides, processing, tools, logging and appearance.</summary>
+    Settings,
 }
 
 /// <summary>

@@ -119,7 +119,7 @@ public sealed class PreflightViewModelTests : IAsyncLifetime
 
         await preflight.RecheckAsync();
 
-        // The problem first, then where texconv must be (there is no in-app fix but Check again).
+        // The problem first, then where texconv must be; the fix opens Models & GPU → Settings (texconv path).
         Assert.Equal((false, true), (preflight.RequiredPassed, preflight.BlockedReason?.StartsWith("texconv found: texconv.exe was not found. It ships with the app in", StringComparison.Ordinal)));
     }
 
@@ -180,6 +180,7 @@ public sealed class PreflightViewModelTests : IAsyncLifetime
     [InlineData(PreflightFix.OpenProject, AppPage.Scan)]
     [InlineData(PreflightFix.OpenModels, AppPage.Models)]
     [InlineData(PreflightFix.OpenStyle, AppPage.Style)]
+    [InlineData(PreflightFix.OpenSettings, AppPage.Settings)]
     public void FixCommand_Fix_OpensItsPage(PreflightFix fix, AppPage expected)
     {
         var preflight = Create();

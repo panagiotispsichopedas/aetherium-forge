@@ -47,6 +47,9 @@ public enum PreflightFix
 
     /// <summary>Check again (after the user fixed it outside the app).</summary>
     Recheck,
+
+    /// <summary>Open Models &amp; GPU → Settings (texconv path, GPU adapter and calibration).</summary>
+    OpenSettings,
 }
 
 /// <summary>One row of the pre-flight checklist.</summary>
@@ -102,6 +105,7 @@ public sealed partial class PreflightCheckViewModel : ObservableObject
         PreflightFix.OpenModels => "Open Models & GPU",
         PreflightFix.OpenStyle => "Open Style",
         PreflightFix.Recheck => "Check again",
+        PreflightFix.OpenSettings => "Open Settings",
         _ => string.Empty,
     };
 
@@ -352,6 +356,9 @@ public sealed partial class PreflightViewModel : ObservableObject
             case PreflightFix.OpenModels:
                 _navigation.NavigateTo(AppPage.Models);
                 break;
+            case PreflightFix.OpenSettings:
+                _navigation.NavigateTo(AppPage.Settings);
+                break;
             case PreflightFix.OpenStyle:
                 _navigation.NavigateTo(AppPage.Style);
                 break;
@@ -370,8 +377,8 @@ public sealed partial class PreflightViewModel : ObservableObject
         var texconvRow = texconv is not null
             ? (PreflightCheckKind.Texconv, ChecklistState.Passed, (string?)texconv, PreflightFix.None)
             : (PreflightCheckKind.Texconv, ChecklistState.Failed,
-                $"{problem ?? "texconv.exe was not found."} It ships with the app in {Path.Combine(AppContext.BaseDirectory, "tools")}: reinstall the app, or copy texconv.exe there, then check again.",
-                PreflightFix.Recheck);
+                $"{problem ?? "texconv.exe was not found."} It ships with the app in {Path.Combine(AppContext.BaseDirectory, "tools")}: set its path in Models & GPU → Settings, reinstall the app, or copy texconv.exe there.",
+                PreflightFix.OpenSettings);
 
         if (project is null || store is null)
         {
@@ -438,17 +445,17 @@ public sealed partial class PreflightViewModel : ObservableObject
                 var gpu = await _probe.GetCalibrationAsync(families, CancellationToken.None).ConfigureAwait(false);
                 rows.Add(gpu switch
                 {
-                    { AdapterName: null } => (PreflightCheckKind.Gpu, ChecklistState.Warning, "No DirectX 12 GPU was found; the run may fail or be slow.", PreflightFix.OpenModels),
+                    { AdapterName: null } => (PreflightCheckKind.Gpu, ChecklistState.Warning, "No DirectX 12 GPU was found; the run may fail or be slow.", PreflightFix.OpenSettings),
                     { Uncalibrated.Count: 0 } => (PreflightCheckKind.Gpu, ChecklistState.Passed, $"Calibrated on {gpu.AdapterName}.", PreflightFix.None),
                     _ => (PreflightCheckKind.Gpu, ChecklistState.Warning,
                         $"Not calibrated on {gpu.AdapterName}: {string.Join(", ", gpu.Uncalibrated)}. The run uses safe defaults and starts without a time estimate.",
-                        PreflightFix.OpenModels),
+                        PreflightFix.OpenSettings),
                 });
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
             {
                 LogGpuFailed(_logger, ex);
-                rows.Add((PreflightCheckKind.Gpu, ChecklistState.Warning, $"Could not read the GPU profiles: {ex.Message}", PreflightFix.OpenModels));
+                rows.Add((PreflightCheckKind.Gpu, ChecklistState.Warning, $"Could not read the GPU profiles: {ex.Message}", PreflightFix.OpenSettings));
             }
         }
 

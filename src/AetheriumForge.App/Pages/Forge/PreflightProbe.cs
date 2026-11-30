@@ -6,21 +6,31 @@ namespace AetheriumForge.App.Pages.Forge;
 
 /// <summary>
 /// The real <see cref="IPreflightProbe"/>: the same model catalog, texconv lookup, adapter choice and GPU profile store the forge runner uses,
-/// and <see cref="DriveInfo"/> for free space.
+/// and <see cref="DriveInfo"/> for free space. With an <see cref="IForgeSettingsService"/> it checks the configured models folder, texconv and
+/// preferred adapter (Models &amp; GPU → Settings), exactly as the next run will use them.
 /// </summary>
 /// <param name="adapters">The GPU adapters.</param>
 /// <param name="profiles">The GPU profile store.</param>
-/// <param name="modelsFolder">The models folder; defaults to <see cref="ModelCatalog.DefaultModelsFolder"/>.</param>
-public sealed class PreflightProbe(IGpuAdapterProvider adapters, GpuProfileStore profiles, string? modelsFolder = null) : IPreflightProbe
+/// <param name="settings">The app settings, or <see langword="null"/> for the defaults.</param>
+/// <param name="modelsFolder">The models folder when <paramref name="settings"/> is <see langword="null"/>; defaults to <see cref="ModelCatalog.DefaultModelsFolder"/>.</param>
+public sealed class PreflightProbe(IGpuAdapterProvider adapters, GpuProfileStore profiles, IForgeSettingsService? settings = null, string? modelsFolder = null) : IPreflightProbe
 {
-    private readonly string _modelsFolder = Path.GetFullPath(modelsFolder ?? ModelCatalog.DefaultModelsFolder);
+    private readonly string _fixedModelsFolder = Path.GetFullPath(modelsFolder ?? ModelCatalog.DefaultModelsFolder);
+
+    /// <summary>Gets the models folder the checks read.</summary>
+    public string ModelsFolder => settings?.ModelsFolder ?? _fixedModelsFolder;
 
     /// <inheritdoc />
-    public IReadOnlyList<ModelInfo> DiscoverModels() => ModelCatalog.Discover(_modelsFolder);
+    public IReadOnlyList<ModelInfo> DiscoverModels() => ModelCatalog.Discover(ModelsFolder);
 
     /// <inheritdoc />
     public string? FindTexconv(out string? problem)
     {
+        if (settings is not null)
+        {
+            return settings.FindTexconv(out problem);
+        }
+
         try
         {
             problem = null;
@@ -38,7 +48,9 @@ public sealed class PreflightProbe(IGpuAdapterProvider adapters, GpuProfileStore
     {
         ArgumentNullException.ThrowIfNull(families);
 
-        var adapter = new GpuProfiler(adapters).SelectAdapter();
+        var list = adapters.GetAdapters();
+        var profiler = new GpuProfiler(adapters);
+        var adapter = settings?.SelectAdapter(list) ?? profiler.SelectAdapter(list);
         if (adapter is null)
         {
             return new GpuCalibrationStatus(null, [.. families]);

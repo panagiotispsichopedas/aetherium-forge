@@ -50,7 +50,8 @@ public static class ModelsPageServiceCollectionExtensions
             sp.GetService<IForgeRunner>(),
             sp.GetRequiredService<GpuWorkLock>(),
             action => Dispatcher.UIThread.Post(action),
-            sp.GetService<ILogger<ModelsViewModel>>()));
+            sp.GetService<ILogger<ModelsViewModel>>(),
+            sp.GetService<IForgeSettingsService>()));
         services.AddHostedService<ModelFirstRunService>();
         return services;
     }

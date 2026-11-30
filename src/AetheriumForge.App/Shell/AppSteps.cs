@@ -43,14 +43,19 @@ public static class AppSteps
         AppPage.Style or AppPage.Rules or AppPage.Compare => AppStep.Style,
         AppPage.Forge or AppPage.Run or AppPage.Queue => AppStep.Forge,
         AppPage.Package => AppStep.Package,
-        AppPage.Models => AppStep.ModelsGpu,
+        AppPage.Models or AppPage.Settings => AppStep.ModelsGpu,
         _ => throw new ArgumentOutOfRangeException(nameof(page), page, "Unknown page."),
     };
 
     /// <summary>Gets the page that is shown for <paramref name="page"/>: its step's workspace for the pages a workspace hosts, else itself.</summary>
     /// <param name="page">The page navigated to.</param>
     /// <returns>The page whose view model is shown.</returns>
-    public static AppPage WorkspaceOf(AppPage page) => PagesOf(StepOf(page))[0];
+    public static AppPage WorkspaceOf(AppPage page) => page switch
+    {
+        AppPage.Rules or AppPage.Compare => AppPage.Style,
+        AppPage.Run or AppPage.Queue => AppPage.Forge,
+        _ => page,
+    };
 
     /// <summary>Gets a step's pages, in tab order; the first is shown when the step is opened for the first time.</summary>
     /// <param name="step">The step.</param>
@@ -61,7 +66,7 @@ public static class AppSteps
         AppStep.Style => [AppPage.Style],
         AppStep.Forge => [AppPage.Forge],
         AppStep.Package => [AppPage.Package],
-        AppStep.ModelsGpu => [AppPage.Models],
+        AppStep.ModelsGpu => [AppPage.Models, AppPage.Settings],
         _ => throw new ArgumentOutOfRangeException(nameof(step), step, "Unknown step."),
     };
 
@@ -96,7 +101,8 @@ public static class AppSteps
         AppPage.Run => "Run",
         AppPage.Queue => "Queue",
         AppPage.Package => "Package",
-        AppPage.Models => "Models & GPU",
+        AppPage.Models => "Models",
+        AppPage.Settings => "Settings",
         _ => throw new ArgumentOutOfRangeException(nameof(page), page, "Unknown page."),
     };
 }
