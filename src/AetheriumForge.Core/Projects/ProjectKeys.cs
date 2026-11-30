@@ -16,4 +16,10 @@ public static class ProjectKeys
 
     /// <summary>When the last scan finished (ISO 8601, UTC).</summary>
     public const string ScannedAt = "scannedAt";
+
+    /// <summary>The mod name of the last package build (the Package step remembers it per project).</summary>
+    public const string PackageModName = "packageModName";
+
+    /// <summary>The version of the last package build (the Package step remembers it per project).</summary>
+    public const string PackageVersion = "packageVersion";
 }

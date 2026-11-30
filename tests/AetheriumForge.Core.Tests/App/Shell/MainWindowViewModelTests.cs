@@ -34,6 +34,34 @@ public sealed class MainWindowViewModelTests
     }
 
     [Fact]
+    public async Task PackageBuilt_PackageStepDone()
+    {
+        var folder = Path.Combine(Path.GetTempPath(), "aetherium-forge-tests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(folder);
+        var store = await Core.Jobs.JobStore.OpenAsync(Path.Combine(folder, "forge.db"), TestContext.Current.CancellationToken);
+        try
+        {
+            await store.UpsertJobsAsync([Run.RunTestData.Job(@"textures\a.dds", null) with { State = Core.Jobs.JobState.Done }], TestContext.Current.CancellationToken);
+            var package = new Package.FakePackageBuildState();
+            var pages = new Dictionary<AppPage, object>(_pages) { [AppPage.Package] = package };
+            var status = new ShellStatusViewModel(_session, _runner, null, action => action());
+            var viewModel = new MainWindowViewModel(new NavigationService(page => pages[page], null), pages, status);
+            _session.Open(folder, store);
+            await status.RefreshCountsAsync();
+
+            package.SetBuilt(true);
+
+            Assert.Equal(StepStatus.Done, viewModel.Steps.Single(s => s.Step == AppStep.Package).State.Status);
+            status.Dispose();
+        }
+        finally
+        {
+            await store.DisposeAsync();
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task GoToStepNumberAsync_OutOfRange_StaysPut()
     {
         await _viewModel.GoToStepNumberAsync("9");

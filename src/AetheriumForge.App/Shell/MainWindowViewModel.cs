@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using AetheriumForge.App.Pages.Package;
 using AetheriumForge.App.Services;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -17,6 +18,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
     private readonly IThemeService? _theme;
     private readonly Dictionary<AppStep, AppPage> _lastPageOfStep = [];
     private readonly IReadOnlyList<IUnsavedChangesTracker> _styleTrackers;
+    private readonly IPackageBuildState? _package;
     private bool _syncingTab;
 
     /// <summary>Initializes a new instance of the <see cref="MainWindowViewModel"/> class.</summary>
@@ -42,6 +44,12 @@ public sealed partial class MainWindowViewModel : ObservableObject
         foreach (var tracker in _styleTrackers.OfType<INotifyPropertyChanged>())
         {
             tracker.PropertyChanged += OnTrackerChanged;
+        }
+
+        _package = pages.GetValueOrDefault(AppPage.Package) as IPackageBuildState;
+        if (_package is not null)
+        {
+            _package.PropertyChanged += OnPackageChanged;
         }
 
         status.StatusChanged += (_, _) => UpdateSteps();
@@ -149,7 +157,11 @@ public sealed partial class MainWindowViewModel : ObservableObject
     /// <summary>Recomputes every step's status (also called when Rules or Compare report unsaved changes).</summary>
     internal void UpdateSteps()
     {
-        var snapshot = Status.Snapshot(_styleTrackers.Any(t => t.HasUnsavedChanges));
+        var snapshot = Status.Snapshot(_styleTrackers.Any(t => t.HasUnsavedChanges)) with
+        {
+            PackageBuilding = _package?.IsBuilding == true,
+            PackageBuilt = _package?.IsBuilt == true,
+        };
         foreach (var step in Steps)
         {
             step.State = StepStatusRules.Compute(step.Step, snapshot);
@@ -199,6 +211,14 @@ public sealed partial class MainWindowViewModel : ObservableObject
     private void OnTrackerChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName == nameof(IUnsavedChangesTracker.HasUnsavedChanges))
+        {
+            UpdateSteps();
+        }
+    }
+
+    private void OnPackageChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(IPackageBuildState.IsBuilding) or nameof(IPackageBuildState.IsBuilt))
         {
             UpdateSteps();
         }

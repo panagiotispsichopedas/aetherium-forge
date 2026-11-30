@@ -169,7 +169,22 @@ public static class AppHost
             sp.GetRequiredService<Pages.Forge.PreflightViewModel>(),
             sp.GetRequiredService<INavigationService>(),
             sp.GetService<IProjectSession>(),
-            sp.GetService<IForgeRunner>()));
+            sp.GetService<IForgeRunner>(),
+            sp.GetService<Pages.Package.IPackageBuildState>()));
+
+        // ── PAGE: Package (M6) ──
+        // IPackageBuilder is registered by the packaging builder work; until then it resolves to null and the page says packaging is
+        // unavailable. The view model is also IPackageBuildState: Forge locks Start and the window asks before closing during a build.
+        services.AddSingleton<Pages.Package.IPackagePageServices>(sp => new Pages.Package.AvaloniaPackagePageServices(
+            sp.GetService<Microsoft.Extensions.Logging.ILogger<Pages.Package.AvaloniaPackagePageServices>>()));
+        services.AddSingleton(sp => new Pages.Package.PackageViewModel(
+            sp.GetService<Core.Packaging.IPackageBuilder>(),
+            sp.GetService<IProjectSession>(),
+            sp.GetService<IForgeRunner>(),
+            sp.GetRequiredService<INavigationService>(),
+            sp.GetRequiredService<Pages.Package.IPackagePageServices>(),
+            logger: sp.GetService<Microsoft.Extensions.Logging.ILogger<Pages.Package.PackageViewModel>>()));
+        services.AddSingleton<Pages.Package.IPackageBuildState>(sp => sp.GetRequiredService<Pages.Package.PackageViewModel>());
 
         services.AddSingleton<IReadOnlyDictionary<AppPage, object>>(sp => new Dictionary<AppPage, object>
         {
@@ -179,7 +194,7 @@ public static class AppHost
             [AppPage.Models] = sp.GetRequiredService<ModelsPagePlaceholder>().ViewModel,
             [AppPage.Rules] = sp.GetRequiredService<RulesPagePlaceholder>().ViewModel,
             [AppPage.Compare] = sp.GetRequiredService<ComparePagePlaceholder>().ViewModel,
-            [AppPage.Package] = new PagePlaceholderViewModel("Package", "Packaging (archives, plugins, FOMOD and the zip) arrives in M6."),
+            [AppPage.Package] = sp.GetRequiredService<Pages.Package.PackageViewModel>(),
             [AppPage.Style] = sp.GetRequiredService<Pages.Style.StyleWorkspaceViewModel>(),
             [AppPage.Forge] = sp.GetRequiredService<Pages.Forge.ForgeWorkspaceViewModel>(),
         });
