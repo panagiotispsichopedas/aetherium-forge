@@ -37,7 +37,8 @@ public sealed class PrototypeImporterTests : IAsyncLifetime
     /// <summary>A minimal DDS: the header plus a few payload bytes.</summary>
     internal static byte[] Dds(int width, int height, string format = "BC7", byte fill = 7)
     {
-        var bytes = new byte[DdsHeader.MinimumLength + 16];
+        // One mip level, full BC7 payload (16 bytes per 4×4 block) so the length check passes.
+        var bytes = new byte[DdsHeader.MinimumLength + (((width + 3) / 4) * ((height + 3) / 4) * 16)];
         Encoding.ASCII.GetBytes("DDS ").CopyTo(bytes, 0);
         BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(4), 124);
         BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(12), height);
@@ -285,6 +286,46 @@ public sealed class PrototypeImporterTests : IAsyncLifetime
             (report.Cancelled, string.Join(',', states), string.Join(',', paths.Select(p => File.Exists(OutputOf(p)))),
                 Directory.EnumerateFileSystemEntries(Path.Combine(_project.OutputRoot, TextureProcessor.StagingFolderName)).Any(),
                 File.Exists(report.ReportPath)));
+    }
+
+    [Fact]
+    public async Task ImportAsync_TruncatedBc7_ReportedUnreadable()
+    {
+        // Arrange: a valid header whose payload is cut short (the prototype is still writing it).
+        await _store.UpsertJobsAsync([Job(Bucket)], Ct);
+        WritePrototype(Bucket, Dds(4096, 2048)[..(DdsHeader.MinimumLength + 64)]);
+
+        // Act
+        var report = await ImportAsync();
+
+        // Assert
+        Assert.Equal((0, PrototypeSkipReason.Unreadable), (report.Imported.Count, report.Skipped.Single().Reason));
+    }
+
+    [Fact]
+    public async Task ImportAsync_CommitFails_RestoresPreviousOutput()
+    {
+        // Arrange: a forced import over a finished texture whose staged file vanishes before the move (as when a forge run wipes staging).
+        await _store.UpsertJobsAsync([Job(Bucket)], Ct);
+        await _store.MarkDoneAsync((await JobAsync(Bucket)).Id, 12.5, Ct);
+        Directory.CreateDirectory(Path.GetDirectoryName(OutputOf(Bucket))!);
+        File.WriteAllBytes(OutputOf(Bucket), [42]);
+        WritePrototype(Bucket, Dds(4096, 2048));
+        bool LinkThenLose(string link, string existing)
+        {
+            File.Copy(existing, link);
+            File.Delete(link);
+            return true;
+        }
+
+        // Act
+        var error = await Record.ExceptionAsync(() => ImportAsync(force: true, tryHardLink: LinkThenLose));
+        var job = await JobAsync(Bucket);
+
+        // Assert
+        Assert.Equal(
+            (true, JobState.Done, (double?)12.5, "42"),
+            (error is FileNotFoundException, job.State, job.Seconds, string.Join(',', File.ReadAllBytes(OutputOf(Bucket)))));
     }
 
     [Fact]

@@ -26,6 +26,7 @@ public sealed partial class PrototypeImportViewModel : ObservableObject
     private readonly Action<Action> _postToUi;
     private CancellationTokenSource? _cancellation;
     private string? _lastFolder;
+    private string? _pendingRoot;
 
     /// <summary>Initializes a new instance of the <see cref="PrototypeImportViewModel"/> class.</summary>
     /// <param name="importer">The importer; <see langword="null"/> hides the action.</param>
@@ -198,6 +199,12 @@ public sealed partial class PrototypeImportViewModel : ObservableObject
         }
 
         Pending = null;
+        if (!IsCurrentProject(_pendingRoot))
+        {
+            ShowResult(BannerKind.Warning, "The open project changed since the check; choose the prototype folder again.");
+            return;
+        }
+
         Operation = RunAsync(pending.ModFolder, dryRun: false);
         await Operation;
     }
@@ -240,6 +247,7 @@ public sealed partial class PrototypeImportViewModel : ObservableObject
         ProgressValue = 0;
         ProgressText = dryRun ? "Checking the prototype textures…" : "Importing…";
         var request = new PrototypeImportRequest(folder, Force, dryRun);
+        var root = project.Root;
         try
         {
             var report = await Task.Run(
@@ -251,8 +259,13 @@ public sealed partial class PrototypeImportViewModel : ObservableObject
                 {
                     ShowResult(BannerKind.Info, "The check was cancelled; nothing was imported.");
                 }
+                else if (!IsCurrentProject(root))
+                {
+                    ShowResult(BannerKind.Warning, "The open project changed during the check; choose the prototype folder again.");
+                }
                 else
                 {
+                    _pendingRoot = root;
                     Pending = report;
                 }
 
@@ -284,6 +297,9 @@ public sealed partial class PrototypeImportViewModel : ObservableObject
             IsBusy = false;
         }
     }
+
+    private bool IsCurrentProject(string? root) =>
+        root is not null && string.Equals(_session.Current?.Root, root, StringComparison.OrdinalIgnoreCase);
 
     private void ShowResult(BannerKind kind, string message)
     {

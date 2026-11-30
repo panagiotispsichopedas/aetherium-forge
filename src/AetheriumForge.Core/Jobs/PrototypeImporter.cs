@@ -205,7 +205,7 @@ public sealed partial class PrototypeImporter : IPrototypeImporter
             progress?.Report(new PrototypeImportProgress(PrototypeImportStage.SavingFailed, 0, failedCandidates.Count));
             try
             {
-                var (_, failed) = await store.ApplyPrototypeImportAsync([], failedCandidates, FailedError, replaceDone: false, cancellationToken).ConfigureAwait(false);
+                var (_, failed) = await store.ApplyPrototypeImportAsync([], failedCandidates, FailedError, replaceDone: false, ct: cancellationToken).ConfigureAwait(false);
                 markedFailed.AddRange(failedCandidates.Where(failed.Contains));
                 skipped.AddRange(failedCandidates.Where(p => !failed.Contains(p))
                     .Select(p => new PrototypeSkippedEntry(p, PrototypeEntrySource.FailedList, PrototypeSkipReason.StateChanged, null)));
@@ -280,6 +280,24 @@ public sealed partial class PrototypeImporter : IPrototypeImporter
             ? (target, Math.Max(1, (int)Math.Round((double)height * target / width)))
             : (Math.Max(1, (int)Math.Round((double)width * target / height)), target);
 
+    /// <summary>Gets the smallest length of a BC7 DDS with this header: the DX10 header plus 16 bytes per 4×4 block on every mip level.</summary>
+    /// <param name="header">The header.</param>
+    /// <returns>The length in bytes.</returns>
+    internal static long ExpectedBc7Length(DdsHeader header)
+    {
+        long total = DdsHeader.MinimumLength;
+        int width = header.Width;
+        int height = header.Height;
+        for (var level = 0; level < header.MipCount; level++)
+        {
+            total += (long)Math.Max(1, (width + 3) / 4) * Math.Max(1, (height + 3) / 4) * 16;
+            width = Math.Max(1, width / 2);
+            height = Math.Max(1, height / 2);
+        }
+
+        return total;
+    }
+
     private static bool Overlaps(string a, string b)
     {
         static string WithSeparator(string path) => Path.TrimEndingDirectorySeparator(Path.GetFullPath(path)) + Path.DirectorySeparatorChar;
@@ -317,9 +335,11 @@ public sealed partial class PrototypeImporter : IPrototypeImporter
     {
         var buffer = new byte[DdsHeader.MinimumLength];
         int read;
+        long length;
         try
         {
             using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read);
+            length = stream.Length;
             read = stream.ReadAtLeast(buffer, buffer.Length, throwOnEndOfStream: false);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -332,7 +352,16 @@ public sealed partial class PrototypeImporter : IPrototypeImporter
             return (PrototypeSkipReason.Unreadable, "not a valid DDS header");
         }
 
-        return CheckCompatibility(header, job) is { } problem ? (problem.Reason, problem.Detail) : null;
+        if (CheckCompatibility(header, job) is { } problem)
+        {
+            return (problem.Reason, problem.Detail);
+        }
+
+        // A header alone does not prove a finished file: the prototype may still be writing it.
+        var expected = ExpectedBc7Length(header);
+        return length < expected
+            ? (PrototypeSkipReason.Unreadable, string.Create(CultureInfo.InvariantCulture, $"file is {length:N0} bytes, its header needs {expected:N0} (still being written?)"))
+            : null;
     }
 
     private static List<string> CheckFailedList(string? failedList, IEnumerable<string> texturePaths, Dictionary<string, JobRecord> jobs, List<PrototypeSkippedEntry> skipped)
@@ -458,7 +487,7 @@ public sealed partial class PrototypeImporter : IPrototypeImporter
                 }
 
                 // Commit point: the batch is staged. Move it into place and save it without honouring the token, so the files and the database agree.
-                await CommitBatchAsync(store, outputRoot, staged, force, imported, skipped).ConfigureAwait(false);
+                await CommitBatchAsync(store, outputRoot, staging, staged, force, imported, skipped).ConfigureAwait(false);
             }
         }
         finally
@@ -472,32 +501,28 @@ public sealed partial class PrototypeImporter : IPrototypeImporter
         return false;
     }
 
+    /// <summary>
+    /// Saves one staged batch: the rows change first, inside the transaction; then only the files of the rows that changed are moved into place
+    /// (existing outputs are kept as backups) before the commit. A failed move or commit restores every output, so files and rows always agree.
+    /// </summary>
     private static async Task CommitBatchAsync(
         JobStore store,
         string outputRoot,
+        string staging,
         List<(string Path, string Staged, PrototypePlacement Placement)> staged,
         bool force,
         List<PrototypeImportedTexture> imported,
         List<PrototypeSkippedEntry> skipped)
     {
-        var moved = new List<(string Path, PrototypePlacement Placement)>(staged.Count);
-        foreach (var (path, stagedPath, placement) in staged)
-        {
-            var destination = Path.GetFullPath(Path.Combine(outputRoot, path));
-            try
-            {
-                Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
-                File.Move(stagedPath, destination, overwrite: true);
-                moved.Add((path, placement));
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                skipped.Add(new PrototypeSkippedEntry(path, PrototypeEntrySource.Texture, PrototypeSkipReason.Unreadable, ex.Message));
-            }
-        }
-
-        var (done, _) = await store.ApplyPrototypeImportAsync([.. moved.Select(m => m.Path)], [], FailedError, force, CancellationToken.None).ConfigureAwait(false);
-        foreach (var (path, placement) in moved)
+        var byPath = staged.ToDictionary(s => s.Path, GamePath.Comparer);
+        var (done, _) = await store.ApplyPrototypeImportAsync(
+            [.. byPath.Keys],
+            [],
+            FailedError,
+            force,
+            changed => MoveIntoPlace(changed, byPath, outputRoot, staging),
+            CancellationToken.None).ConfigureAwait(false);
+        foreach (var (path, _, placement) in staged)
         {
             if (done.Contains(path))
             {
@@ -508,6 +533,53 @@ public sealed partial class PrototypeImporter : IPrototypeImporter
                 skipped.Add(new PrototypeSkippedEntry(path, PrototypeEntrySource.Texture, PrototypeSkipReason.StateChanged, null));
             }
         }
+    }
+
+    /// <summary>Moves the staged files of <paramref name="changed"/> into place; returns an action that puts the previous outputs back.</summary>
+    private static Action MoveIntoPlace(
+        IReadOnlySet<string> changed,
+        Dictionary<string, (string Path, string Staged, PrototypePlacement Placement)> byPath,
+        string outputRoot,
+        string staging)
+    {
+        var moved = new List<(string Destination, string? Backup)>(changed.Count);
+        void Undo()
+        {
+            for (var i = moved.Count - 1; i >= 0; i--)
+            {
+                var (destination, backup) = moved[i];
+                File.Delete(destination);
+                if (backup is not null)
+                {
+                    File.Move(backup, destination);
+                }
+            }
+        }
+
+        try
+        {
+            foreach (var path in changed)
+            {
+                var destination = Path.GetFullPath(Path.Combine(outputRoot, path));
+                Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
+                string? backup = null;
+                if (File.Exists(destination))
+                {
+                    backup = Path.Combine(staging, $"backup-{moved.Count.ToString(CultureInfo.InvariantCulture)}.dds");
+                    File.Move(destination, backup);
+                }
+
+                moved.Add((destination, backup));
+                File.Move(byPath[path].Staged, destination);
+            }
+        }
+        catch
+        {
+            Undo();
+            throw;
+        }
+
+        return Undo;
     }
 
     private PrototypePlacement Place(string source, string stagedPath)

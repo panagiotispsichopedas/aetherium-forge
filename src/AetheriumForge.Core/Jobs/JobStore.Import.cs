@@ -18,6 +18,10 @@ public sealed partial class JobStore
     /// <param name="failedPaths">Canonical paths from the prototype's <c>failed.txt</c>.</param>
     /// <param name="failedError">The error recorded on the failed jobs.</param>
     /// <param name="replaceDone">Allow Done jobs to be marked Done again (forced import).</param>
+    /// <param name="placeDone">
+    /// Called inside the transaction, before the commit, with the paths that became Done: it puts their files in place and returns an undo
+    /// action. When it throws, the transaction rolls back; when the commit fails, the undo action runs. <see langword="null"/> places nothing.
+    /// </param>
     /// <param name="ct">Cancels the operation; nothing is written when cancelled.</param>
     /// <returns>The paths actually changed, per kind.</returns>
     public async Task<(IReadOnlySet<string> Done, IReadOnlySet<string> Failed)> ApplyPrototypeImportAsync(
@@ -25,6 +29,7 @@ public sealed partial class JobStore
         IReadOnlyCollection<string> failedPaths,
         string failedError,
         bool replaceDone,
+        Func<IReadOnlySet<string>, Action>? placeDone = null,
         CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(donePaths);
@@ -63,7 +68,16 @@ public sealed partial class JobStore
                     failed,
                     ct).ConfigureAwait(false);
 
-                await transaction.CommitAsync(ct).ConfigureAwait(false);
+                var undo = done.Count > 0 && placeDone is not null ? placeDone(done) : null;
+                try
+                {
+                    await transaction.CommitAsync(ct).ConfigureAwait(false);
+                }
+                catch
+                {
+                    undo?.Invoke();
+                    throw;
+                }
             }
         }
 
