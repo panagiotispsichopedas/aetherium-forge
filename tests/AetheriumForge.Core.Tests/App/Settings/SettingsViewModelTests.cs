@@ -220,6 +220,20 @@ public sealed class SettingsViewModelTests : IDisposable
     }
 
     [Fact]
+    public async Task SettingsChangedElsewhere_WhileDraftIsDirty_KeepsTheDraft()
+    {
+        // Arrange
+        var page = CreatePage();
+        page.TileOverlap = 40;
+
+        // Act
+        await _settings.SaveAsync(new ForgeSettings { EncodeWorkers = 4 }, Ct);
+
+        // Assert
+        Assert.Equal(((decimal?)40, (decimal?)null), (page.TileOverlap, page.EncodeWorkers));
+    }
+
+    [Fact]
     public void OpenLogFolder_Always_OpensTheLogFolder()
     {
         // Arrange

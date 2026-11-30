@@ -69,7 +69,8 @@ public static class AppHost
             sp.GetService<Core.Gpu.IGpuAdapterProvider>(),
             timeProvider: sp.GetRequiredService<TimeProvider>(),
             gpuPollInterval: ShellStatusViewModel.GpuPollInterval,
-            logger: sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<ShellStatusViewModel>>()));
+            logger: sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<ShellStatusViewModel>>(),
+            selectAdapter: adapters => sp.GetRequiredService<IForgeSettingsService>().SelectAdapter(adapters)));
 
         // ── SETTINGS: Models & GPU → Settings (M7) ──
         // One settings service (app.db) that the runner, pre-flight, Models page, model store and texconv lookup read. Registered before the
@@ -156,7 +157,7 @@ public static class AppHost
 
         // ── PAGE: Compare (M5) ──
         Microsoft.Extensions.DependencyInjection.Extensions.ServiceCollectionDescriptorExtensions.TryAddSingleton<AetheriumForge.App.Pages.Rules.IStyleSelection, AetheriumForge.App.Pages.Rules.StyleSelection>(services);
-        services.AddSingleton(sp => new Pages.Compare.ProjectPreviewBackend(sp.GetService<IProjectSession>(), sp.GetService<Microsoft.Extensions.Logging.ILoggerFactory>(), settings: sp.GetService<IForgeSettingsService>()));
+        services.AddSingleton(sp => new Pages.Compare.ProjectPreviewBackend(sp.GetService<IProjectSession>(), sp.GetService<Microsoft.Extensions.Logging.ILoggerFactory>(), settings: sp.GetService<IForgeSettingsService>(), adapters: sp.GetService<Core.Gpu.IGpuAdapterProvider>()));
         services.AddSingleton(sp =>
         {
             // The runner is optional (the Run page registers it); without one there is no run to yield the GPU to.

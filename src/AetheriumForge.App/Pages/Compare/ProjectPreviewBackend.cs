@@ -16,6 +16,7 @@ public sealed class ProjectPreviewBackend : IPreviewBackend, IDisposable
     private readonly ILoggerFactory _loggerFactory;
     private readonly string _fixedModelsFolder;
     private readonly IForgeSettingsService? _settings;
+    private readonly Core.Gpu.IGpuAdapterProvider? _adapters;
     private readonly Lock _gate = new();
     private ArchiveTextureSource? _source;
     private string? _sourceDataFolder;
@@ -31,13 +32,15 @@ public sealed class ProjectPreviewBackend : IPreviewBackend, IDisposable
     /// <param name="session">The project session, or <see langword="null"/> when none is registered yet.</param>
     /// <param name="loggerFactory">Logger factory; <see langword="null"/> disables logging.</param>
     /// <param name="modelsFolder">The models folder when <paramref name="settings"/> is <see langword="null"/>; defaults to <see cref="ModelCatalog.DefaultModelsFolder"/>.</param>
-    /// <param name="settings">The app settings (models folder and texconv), or <see langword="null"/> for the defaults.</param>
-    public ProjectPreviewBackend(IProjectSession? session, ILoggerFactory? loggerFactory = null, string? modelsFolder = null, IForgeSettingsService? settings = null)
+    /// <param name="settings">The app settings (models folder, texconv, preferred adapter, tile override and overlap), or <see langword="null"/> for the defaults.</param>
+    /// <param name="adapters">The GPU adapters, to run the preview on the preferred adapter; <see langword="null"/> uses DirectML device 0.</param>
+    public ProjectPreviewBackend(IProjectSession? session, ILoggerFactory? loggerFactory = null, string? modelsFolder = null, IForgeSettingsService? settings = null, Core.Gpu.IGpuAdapterProvider? adapters = null)
     {
         _session = session;
         _loggerFactory = loggerFactory ?? NullLoggerFactory.Instance;
         _fixedModelsFolder = modelsFolder ?? ModelCatalog.DefaultModelsFolder;
         _settings = settings;
+        _adapters = adapters;
     }
 
     /// <summary>Gets the bundled texconv path, used when no settings are given.</summary>
@@ -113,7 +116,11 @@ public sealed class ProjectPreviewBackend : IPreviewBackend, IDisposable
     {
         ArgumentNullException.ThrowIfNull(model);
         var models = Models;
-        var names = ModelsFolder + "|" + string.Join('|', models.Select(info => info.Name));
+        // The GPU settings of Models & GPU → Settings (device, tile override, overlap) as the forge uses them; a change starts a new factory.
+        var settings = _settings?.Current ?? ForgeSettings.Default;
+        var device = _adapters is not null && _settings is not null ? _settings.SelectAdapter(_adapters.GetAdapters())?.DirectMLDeviceId ?? 0 : 0;
+        var tiling = new TilingOptions { TileSize = settings.TileSizeOverride ?? ForgeSettingLimits.DefaultTileSize, Overlap = ForgeSettingsResolver.TileOverlap(settings) };
+        var names = string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{ModelsFolder}|{device}|{tiling.TileSize}|{tiling.Overlap}|") + string.Join('|', models.Select(info => info.Name));
         lock (_gate)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
@@ -122,7 +129,7 @@ public sealed class ProjectPreviewBackend : IPreviewBackend, IDisposable
             if (_upscalers is null || _upscalerModels != names)
             {
                 _upscalers?.Dispose();
-                _upscalers = new UpscalerFactory(models, new OnnxRunnerOptions(), new TilingOptions(), _loggerFactory);
+                _upscalers = new UpscalerFactory(models, new OnnxRunnerOptions { DeviceId = device }, tiling, _loggerFactory);
                 _upscalerModels = names;
             }
 

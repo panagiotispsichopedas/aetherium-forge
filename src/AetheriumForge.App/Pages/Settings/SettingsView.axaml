@@ -113,7 +113,7 @@
         <Border Classes="card">
           <StackPanel Spacing="10">
             <TextBlock Text="Processing" Classes="subtitle" />
-            <TextBlock Text="Leave a field empty to use the default. Values outside the safe range are clamped." Classes="muted" TextWrapping="Wrap" />
+            <TextBlock Text="Leave a field empty to use the default. Each box only accepts values in its safe range." Classes="muted" TextWrapping="Wrap" />
             <Grid ColumnDefinitions="160,Auto,*" RowDefinitions="Auto,Auto,Auto,Auto" RowSpacing="8" ColumnSpacing="12">
               <TextBlock Text="Tile overlap" Classes="label" />
               <NumericUpDown Grid.Column="1" Value="{Binding TileOverlap}" Minimum="{Binding MinTileOverlap}" Maximum="{Binding MaxTileOverlap}" Increment="4" FormatString="0"
@@ -177,7 +177,7 @@
             <Grid ColumnDefinitions="160,Auto,*" ColumnSpacing="12">
               <TextBlock Text="Log level" Classes="label" />
               <ComboBox Grid.Column="1" ItemsSource="{Binding LogLevels}" SelectedItem="{Binding SelectedLogLevel}" MinWidth="160" AutomationProperties.Name="Log level" />
-              <TextBlock Grid.Column="2" Text="Applies as soon as you press Apply, also during a run. Debug and Verbose write much more." Classes="muted" TextWrapping="Wrap" VerticalAlignment="Center" />
+              <TextBlock Grid.Column="2" Text="Applies as soon as you press Apply, also during a run. Debug and Verbose write much more; Warning and Error also hide the progress lines of the Run log tail." Classes="muted" TextWrapping="Wrap" VerticalAlignment="Center" />
             </Grid>
             <DockPanel>
               <Button DockPanel.Dock="Right" Content="Open log folder" Command="{Binding OpenLogFolderCommand}" Margin="8,0,0,0" />

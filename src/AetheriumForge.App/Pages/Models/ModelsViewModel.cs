@@ -217,9 +217,17 @@ public sealed partial class ModelsViewModel : ObservableObject
 
         if (forgeSettings is not null)
         {
-            // Another adapter or models folder was applied on the Settings page: list the models and profiles again.
+            // Another adapter or models folder was applied on the Settings page: list the models and profiles again (not for other settings).
+            var applied = (forgeSettings.Current.AdapterKey, forgeSettings.ModelsFolder);
             forgeSettings.Changed += (_, _) => _post(() =>
             {
+                var now = (forgeSettings.Current.AdapterKey, forgeSettings.ModelsFolder);
+                if (now == applied)
+                {
+                    return;
+                }
+
+                applied = now;
                 if (_loaded)
                 {
                     Track(RefreshAsync);
@@ -428,7 +436,9 @@ public sealed partial class ModelsViewModel : ObservableObject
                 return;
             }
 
-            var profile = await _profiler.CalibrateAsync(adapter, row.Variants, null, progress, cancellation.Token);
+            // Calibrate with the overlap the runs use (Settings → Processing): each benchmark tile is tile + 2 × overlap.
+            var options = new CalibrationOptions { Overlap = ForgeSettingsResolver.TileOverlap(_forgeSettings?.Current ?? ForgeSettings.Default) };
+            var profile = await _profiler.CalibrateAsync(adapter, row.Variants, options, progress, cancellation.Token);
             var saved = await _profileStore.SaveAsync(profile, CancellationToken.None);
             var summary = $"{row.Family}: {ModelFormatting.Precision(profile.Precision)}, tile {profile.TileSize}, {ModelFormatting.Number(profile.SecondsPerMegapixel, "0.00")} s/MP";
             CalibrationStatus = saved

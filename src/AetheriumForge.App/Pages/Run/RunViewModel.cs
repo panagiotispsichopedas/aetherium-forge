@@ -45,6 +45,7 @@ public sealed partial class RunViewModel : ObservableObject, IDisposable
     private readonly IForgeRunner _runner;
     private readonly IProjectSession _session;
     private readonly IGpuAdapterProvider _adapters;
+    private readonly Services.IForgeSettingsService? _settings;
     private readonly ForgeRunnerLogSink _logSink;
     private readonly IRunUiDispatcher _dispatcher;
     private readonly INavigationService _navigation;
@@ -81,6 +82,7 @@ public sealed partial class RunViewModel : ObservableObject, IDisposable
         Services.IForgeSettingsService? settings = null)
         : this(runner, session, adapters, logSink, new AvaloniaRunUiDispatcher(), navigation, () => ModelCatalog.Discover(settings?.ModelsFolder ?? ModelCatalog.DefaultModelsFolder), timeProvider, GpuPollInterval, logger)
     {
+        _settings = settings;
     }
 
     /// <summary>Initializes a new instance of the <see cref="RunViewModel"/> class (tests).</summary>
@@ -602,7 +604,12 @@ public sealed partial class RunViewModel : ObservableObject, IDisposable
         {
             do
             {
-                adapter ??= profiler.SelectAdapter(_adapters.GetAdapters());
+                if (adapter is null)
+                {
+                    // The adapter the next run uses: the preferred one of Models & GPU → Settings, else the automatic choice.
+                    var list = _adapters.GetAdapters();
+                    adapter = _settings?.SelectAdapter(list) ?? profiler.SelectAdapter(list);
+                }
                 var memory = adapter is null ? null : _adapters.QueryVideoMemory(adapter.Luid);
                 if (adapter is not null && memory is null)
                 {

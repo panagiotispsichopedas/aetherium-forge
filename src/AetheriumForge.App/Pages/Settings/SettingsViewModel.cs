@@ -295,7 +295,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IUnsavedChange
     /// <summary>Gets the tile overlap explanation.</summary>
     public string TileOverlapHelp { get; } = string.Create(
         CultureInfo.CurrentCulture,
-        $"Pixels each tile shares with its neighbour, so no seams show. {ForgeSettingLimits.MinTileOverlap}–{ForgeSettingLimits.MaxTileOverlap}; empty uses {ForgeSettingLimits.DefaultTileOverlap}. More overlap hides seams better but costs time.");
+        $"Pixels each tile shares with its neighbour, so no seams show. {ForgeSettingLimits.MinTileOverlap}–{ForgeSettingLimits.MaxTileOverlap}; empty uses {ForgeSettingLimits.DefaultTileOverlap}. More overlap hides seams better but costs time; recalibrate after changing it.");
 
     /// <summary>Gets the decode workers explanation.</summary>
     public string DecodeWorkersHelp { get; } = string.Create(
@@ -523,7 +523,8 @@ public sealed partial class SettingsViewModel : ObservableObject, IUnsavedChange
         {
             AdapterOptions.Clear();
             AdapterOptions.Add(new(null, AutomaticAdapterLabel));
-            foreach (var adapter in adapters.Where(a => !a.IsSoftware))
+            // Identical cards share a key (vendor, device, name): list each key once; the first of them is used.
+            foreach (var adapter in adapters.Where(a => !a.IsSoftware).DistinctBy(ForgeSettingsResolver.AdapterKey))
             {
                 var kind = adapter.IsIntegrated ? "integrated" : "discrete";
                 AdapterOptions.Add(new(ForgeSettingsResolver.AdapterKey(adapter), $"{adapter.Name} ({ModelFormatting.Bytes(adapter.DedicatedVideoMemory)}, {kind})"));

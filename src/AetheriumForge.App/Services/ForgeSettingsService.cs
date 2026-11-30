@@ -15,7 +15,7 @@ namespace AetheriumForge.App.Services;
 /// </summary>
 public interface IForgeSettingsService
 {
-    /// <summary>Raised on the caller's thread after <see cref="Current"/> changed (loaded or saved).</summary>
+    /// <summary>Raised (on any thread: subscribers post to the UI thread) after <see cref="Current"/> changed (loaded or saved).</summary>
     event EventHandler? Changed;
 
     /// <summary>Gets the stored settings. A run takes one snapshot of them when it starts.</summary>

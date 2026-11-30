@@ -142,6 +142,14 @@ public sealed class ForgeSettingsTests
     }
 
     [Fact]
+    public void FromValues_CpuWorkersAboveThisMachine_AreClampedNotDropped()
+    {
+        var settings = ForgeSettingsSerializer.FromValues(new Dictionary<string, string?> { [ForgeSettingKeys.DecodeWorkers] = "100000" });
+
+        Assert.Equal(ForgeSettingLimits.MaxCpuWorkers, settings.DecodeWorkers);
+    }
+
+    [Fact]
     public async Task LoadAsync_DatabaseFails_FallsBackToDefaults()
     {
         // Arrange

@@ -60,7 +60,7 @@
       <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="24">
         <TextBlock Grid.Column="0" Classes="caption" TextTrimming="CharacterEllipsis"
                    Text="{Binding Status.ProjectFolder, TargetNullValue='No project open', FallbackValue='No project open'}" />
-        <TextBlock Grid.Column="1" Classes="caption" Text="{Binding Status.GpuMemoryText}" ToolTip.Tip="This app's video memory use / budget on the first GPU" />
+        <TextBlock Grid.Column="1" Classes="caption" Text="{Binding Status.GpuMemoryText}" ToolTip.Tip="This app's video memory use / budget on the GPU the runs use (Models &amp; GPU → Settings)" />
         <TextBlock Grid.Column="2" Classes="caption" Text="{Binding Status.RunText}" />
       </Grid>
     </Border>

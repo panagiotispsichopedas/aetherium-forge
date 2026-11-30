@@ -165,6 +165,10 @@ public static class ForgeSettingsSerializer
         int? Ranged(string key, int min, int max) =>
             int.TryParse(Get(key), NumberStyles.Integer, CultureInfo.InvariantCulture, out var n) && n >= min && n <= max ? n : null;
 
+        // CPU worker limits depend on this machine: a value stored on a bigger one is clamped, not dropped.
+        int? CpuWorkers(string key) =>
+            int.TryParse(Get(key), NumberStyles.Integer, CultureInfo.InvariantCulture, out var n) && n >= ForgeSettingLimits.MinWorkers ? Math.Min(n, ForgeSettingLimits.MaxCpuWorkers) : null;
+
         var precision = Get(ForgeSettingKeys.PrecisionOverride)?.ToLowerInvariant();
         var level = Get(ForgeSettingKeys.LogLevel);
         return new ForgeSettings
@@ -173,8 +177,8 @@ public static class ForgeSettingsSerializer
             PrecisionOverride = precision is not null && ForgeSettingLimits.Precisions.Contains(precision, StringComparer.Ordinal) ? precision : null,
             TileSizeOverride = Ranged(ForgeSettingKeys.TileSizeOverride, ForgeSettingLimits.MinTileSize, ForgeSettingLimits.MaxTileSize),
             TileOverlap = Ranged(ForgeSettingKeys.TileOverlap, ForgeSettingLimits.MinTileOverlap, ForgeSettingLimits.MaxTileOverlap),
-            DecodeWorkers = Ranged(ForgeSettingKeys.DecodeWorkers, ForgeSettingLimits.MinWorkers, ForgeSettingLimits.MaxCpuWorkers),
-            PostProcessWorkers = Ranged(ForgeSettingKeys.PostProcessWorkers, ForgeSettingLimits.MinWorkers, ForgeSettingLimits.MaxCpuWorkers),
+            DecodeWorkers = CpuWorkers(ForgeSettingKeys.DecodeWorkers),
+            PostProcessWorkers = CpuWorkers(ForgeSettingKeys.PostProcessWorkers),
             EncodeWorkers = Ranged(ForgeSettingKeys.EncodeWorkers, ForgeSettingLimits.MinWorkers, ForgeSettingLimits.MaxEncodeWorkers),
             TexconvPath = Get(ForgeSettingKeys.TexconvPath),
             ModelsFolder = Get(ForgeSettingKeys.ModelsFolder),

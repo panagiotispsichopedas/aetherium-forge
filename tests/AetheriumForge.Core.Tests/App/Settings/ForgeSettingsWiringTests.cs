@@ -159,6 +159,22 @@ public sealed class ForgeSettingsWiringTests : IAsyncLifetime
         Assert.Equal(RunTestData.Gtx1080.Name, status.AdapterName);
     }
 
+    [Fact]
+    public async Task BuildPlanAsync_PreferredAdapterIsNotTheAutomaticOne_RunsOnThePreferredAdapter()
+    {
+        // Arrange
+        var big = RunTestData.Gtx1080 with { Luid = 99, DirectMLDeviceId = 3, Name = "NVIDIA GeForce RTX 4090", DeviceId = 0x2684, DedicatedVideoMemory = 24UL << 30 };
+        var settings = new ForgeSettingsService(new MemoryAppSettingsDatabase(), new GpuProfiler(new FakeAdapterProvider()).SelectAdapter);
+        await settings.SaveAsync(new ForgeSettings { AdapterKey = ForgeSettingsResolver.AdapterKey(RunTestData.Gtx1080) }, Ct);
+        using var runner = new ForgeRunner(_session, new FakeAdapterProvider(RunTestData.Gtx1080, big), _backend, new ChildProcessTracker(), NullLogger.Instance, settings);
+
+        // Act
+        var plan = await runner.BuildPlanAsync(new ForgeRunRequest(), Ct);
+
+        // Assert
+        Assert.Equal((RunTestData.Gtx1080.DirectMLDeviceId, (int?)RunTestData.Gtx1080.DirectMLDeviceId), (plan.Models["realesrgan-x4plus"].DeviceId, plan.TexconvDevice));
+    }
+
     private async Task<ForgeRunner> CreateRunnerAsync(ForgeSettings values)
     {
         var settings = SettingsTestData.Service();

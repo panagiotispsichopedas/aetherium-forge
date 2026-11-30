@@ -35,6 +35,7 @@ public sealed partial class ShellStatusViewModel : ObservableObject, IDisposable
     private int _countsRefreshing;
     private int _countsPending;
     private bool _disposed;
+    private readonly Func<IReadOnlyList<GpuAdapterInfo>, GpuAdapterInfo?> _selectAdapter;
 
     /// <summary>Initializes a new instance of the <see cref="ShellStatusViewModel"/> class.</summary>
     /// <param name="session">The project session, or <see langword="null"/>.</param>
@@ -44,6 +45,7 @@ public sealed partial class ShellStatusViewModel : ObservableObject, IDisposable
     /// <param name="timeProvider">Clock for GPU polling; <see langword="null"/> uses the system clock.</param>
     /// <param name="gpuPollInterval">The GPU polling interval; <see langword="null"/> disables polling.</param>
     /// <param name="logger">Logger.</param>
+    /// <param name="selectAdapter">Picks the adapter to show (the preferred one of Models &amp; GPU → Settings); <see langword="null"/> shows the first hardware adapter.</param>
     public ShellStatusViewModel(
         IProjectSession? session,
         IForgeRunner? runner,
@@ -51,8 +53,10 @@ public sealed partial class ShellStatusViewModel : ObservableObject, IDisposable
         Action<Action>? postToUi = null,
         TimeProvider? timeProvider = null,
         TimeSpan? gpuPollInterval = null,
-        ILogger<ShellStatusViewModel>? logger = null)
+        ILogger<ShellStatusViewModel>? logger = null,
+        Func<IReadOnlyList<GpuAdapterInfo>, GpuAdapterInfo?>? selectAdapter = null)
     {
+        _selectAdapter = selectAdapter ?? (list => list.FirstOrDefault(a => !a.IsSoftware));
         _session = session;
         _runner = runner;
         _adapters = adapters;
@@ -320,7 +324,7 @@ public sealed partial class ShellStatusViewModel : ObservableObject, IDisposable
                 VideoMemoryInfo? memory = null;
                 try
                 {
-                    var adapter = _adapters!.GetAdapters().FirstOrDefault(a => !a.IsSoftware);
+                    var adapter = _selectAdapter(_adapters!.GetAdapters());
                     memory = adapter is null ? null : _adapters.QueryVideoMemory(adapter.Luid);
                 }
 #pragma warning disable CA1031 // A failing native query must not end the app; the status bar shows "—".
