@@ -128,11 +128,17 @@ public sealed partial class PreflightViewModel : ObservableObject
     /// <summary>A free-space margin below this factor of the estimate is a warning (the work folder and other programs need room too).</summary>
     public const double DiskWarningFactor = 1.25;
 
+    /// <summary>How long <see cref="RequestRecheck"/> waits for more requests before it checks (navigation, session and model changes come in bursts).</summary>
+    public static readonly TimeSpan DefaultRecheckDelay = TimeSpan.FromMilliseconds(300);
+
     private readonly IProjectSession? _session;
     private readonly IPreflightProbe _probe;
     private readonly INavigationService _navigation;
     private readonly Func<string?> _modelOverride;
     private readonly ILogger _logger;
+    private readonly TimeProvider _timeProvider;
+    private readonly TimeSpan _recheckDelay;
+    private CancellationTokenSource? _pendingRecheck;
     private int _version;
 
     /// <summary>Initializes a new instance of the <see cref="PreflightViewModel"/> class.</summary>
@@ -141,7 +147,16 @@ public sealed partial class PreflightViewModel : ObservableObject
     /// <param name="navigation">Opens the pages the fixes point to.</param>
     /// <param name="modelOverride">The run's model override (Run options), or <see langword="null"/> for each job's own model.</param>
     /// <param name="logger">Logger.</param>
-    public PreflightViewModel(IProjectSession? session, IPreflightProbe probe, INavigationService navigation, Func<string?>? modelOverride = null, ILogger<PreflightViewModel>? logger = null)
+    /// <param name="timeProvider">Clock of the <see cref="RequestRecheck"/> delay; <see langword="null"/> uses the system clock.</param>
+    /// <param name="recheckDelay">The <see cref="RequestRecheck"/> delay; <see langword="null"/> uses <see cref="DefaultRecheckDelay"/>.</param>
+    public PreflightViewModel(
+        IProjectSession? session,
+        IPreflightProbe probe,
+        INavigationService navigation,
+        Func<string?>? modelOverride = null,
+        ILogger<PreflightViewModel>? logger = null,
+        TimeProvider? timeProvider = null,
+        TimeSpan? recheckDelay = null)
     {
         ArgumentNullException.ThrowIfNull(probe);
         ArgumentNullException.ThrowIfNull(navigation);
@@ -151,6 +166,8 @@ public sealed partial class PreflightViewModel : ObservableObject
         _navigation = navigation;
         _modelOverride = modelOverride ?? (() => null);
         _logger = logger ?? (ILogger)NullLogger.Instance;
+        _timeProvider = timeProvider ?? TimeProvider.System;
+        _recheckDelay = recheckDelay ?? DefaultRecheckDelay;
         Checks =
         [
             new(PreflightCheckKind.Project, "Project scanned", isRequired: true, FixCommand),
@@ -224,11 +241,25 @@ public sealed partial class PreflightViewModel : ObservableObject
         _ => string.Create(CultureInfo.CurrentCulture, $"{bytes / 1024.0:0} KB"),
     };
 
+    /// <summary>
+    /// Asks for a check after a short quiet period (<see cref="DefaultRecheckDelay"/>): a burst of requests (opening Forge, a session change, a
+    /// model change) runs the checks once. Fire and forget; a direct <see cref="RecheckAsync"/> cancels a pending request.
+    /// </summary>
+    public void RequestRecheck()
+    {
+        _pendingRecheck?.Cancel();
+        _pendingRecheck?.Dispose();
+        var pending = new CancellationTokenSource();
+        _pendingRecheck = pending;
+        _ = RecheckAfterDelayAsync(pending);
+    }
+
     /// <summary>Runs every check; a newer run supersedes an older one.</summary>
     /// <returns>A task that completes when the checks are shown.</returns>
     [RelayCommand(CanExecute = nameof(CanRecheck))]
     public async Task RecheckAsync()
     {
+        CancelPendingRecheck();
         var version = ++_version;
         IsChecking = true;
 
@@ -281,6 +312,35 @@ public sealed partial class PreflightViewModel : ObservableObject
 
     private bool CanRecheck() => !IsChecking;
 
+    private async Task RecheckAfterDelayAsync(CancellationTokenSource pending)
+    {
+        try
+        {
+            // Back on the caller's context (the UI thread in the app): the checks read the Run options there.
+            await Task.Delay(_recheckDelay, _timeProvider, pending.Token).ConfigureAwait(true);
+        }
+        catch (OperationCanceledException)
+        {
+            // A newer request or a direct check replaced this one.
+            return;
+        }
+
+        if (ReferenceEquals(_pendingRecheck, pending))
+        {
+            await RecheckAsync().ConfigureAwait(true);
+        }
+    }
+
+    private void CancelPendingRecheck()
+    {
+        if (_pendingRecheck is { } pending)
+        {
+            _pendingRecheck = null;
+            pending.Cancel();
+            pending.Dispose();
+        }
+    }
+
     [RelayCommand]
     private void Fix(PreflightFix fix)
     {
@@ -309,7 +369,9 @@ public sealed partial class PreflightViewModel : ObservableObject
         var texconv = _probe.FindTexconv(out var problem);
         var texconvRow = texconv is not null
             ? (PreflightCheckKind.Texconv, ChecklistState.Passed, (string?)texconv, PreflightFix.None)
-            : (PreflightCheckKind.Texconv, ChecklistState.Failed, problem ?? "texconv.exe was not found.", PreflightFix.Recheck);
+            : (PreflightCheckKind.Texconv, ChecklistState.Failed,
+                $"{problem ?? "texconv.exe was not found."} It ships with the app in {Path.Combine(AppContext.BaseDirectory, "tools")}: reinstall the app, or copy texconv.exe there, then check again.",
+                PreflightFix.Recheck);
 
         if (project is null || store is null)
         {

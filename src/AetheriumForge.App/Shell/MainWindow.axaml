@@ -164,6 +164,13 @@
       <c:StatusBanner DockPanel.Dock="Top" Kind="Warning" Margin="0,0,0,12" Message="{Binding ForgingLockReason}" IsVisible="{Binding ShowForgingBanner}">
         <Button Content="Go to Forge" Command="{Binding GoToStepCommand}" CommandParameter="{x:Static shell:AppStep.Forge}" />
       </c:StatusBanner>
+      <!-- First-run walkthrough: Project → Style → Forge, dismissed for good with ✕ or "Finish the guide" (stored in app.db) -->
+      <c:StatusBanner DockPanel.Dock="Top" Kind="Info" Margin="0,0,0,12" Message="{Binding Walkthrough.Text, FallbackValue=''}"
+                      IsVisible="{Binding Walkthrough.IsActive, FallbackValue=False}" DismissCommand="{Binding Walkthrough.DismissCommand, FallbackValue={x:Null}}"
+                      AutomationProperties.Name="Getting started guide">
+        <Button Content="{Binding Walkthrough.ActionLabel, FallbackValue=''}" Command="{Binding Walkthrough.RunActionCommand, FallbackValue={x:Null}}" Classes="accent"
+                IsVisible="{Binding Walkthrough.HasAction, FallbackValue=False}" />
+      </c:StatusBanner>
       <TabStrip DockPanel.Dock="Top" ItemsSource="{Binding Tabs}" SelectedItem="{Binding SelectedTab}" IsVisible="{Binding HasTabs}" Margin="0,0,0,12">
         <TabStrip.ItemTemplate>
           <DataTemplate x:DataType="shell:PageTab">

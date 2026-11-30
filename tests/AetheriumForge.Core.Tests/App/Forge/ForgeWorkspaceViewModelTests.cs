@@ -2,6 +2,7 @@ using AetheriumForge.App.Pages.Forge;
 using AetheriumForge.App.Pages.Queue;
 using AetheriumForge.App.Pages.Run;
 using AetheriumForge.App.Services;
+using AetheriumForge.App.Shell;
 using AetheriumForge.Core.Imaging;
 using AetheriumForge.Core.Jobs;
 using AetheriumForge.Core.Pipeline;
@@ -177,5 +178,70 @@ public sealed class ForgeWorkspaceViewModelTests : IAsyncLifetime
         _navigation.NavigateTo(AppPage.Queue);
 
         Assert.Equal(ForgeTab.Queued, _workspace.SelectedTab);
+    }
+    [Fact]
+    public void TogglePause_Running_Pauses()
+    {
+        _runner.SetState(PipelineState.Running);
+
+        _workspace.TogglePause();
+
+        Assert.Equal(1, _runner.Pauses);
+    }
+
+    [Fact]
+    public void TryInvoke_PauseResumeWhilePaused_Resumes()
+    {
+        _runner.SetState(PipelineState.Paused);
+
+        var handled = _workspace.TryInvoke(PageShortcut.PauseResume);
+
+        Assert.Equal((true, 1), (handled, _runner.Unpauses));
+    }
+
+    [Fact]
+    public void TryInvoke_PauseResumeWhileIdle_IsNotHandled()
+    {
+        Assert.False(_workspace.TryInvoke(PageShortcut.PauseResume));
+    }
+
+    [Fact]
+    public void TryInvoke_StartBeforeChecks_IsNotHandled()
+    {
+        Assert.False(_workspace.TryInvoke(PageShortcut.Start));
+    }
+
+    [Fact]
+    public async Task TryInvoke_StartChecksPassed_StartsTheRun()
+    {
+        await _workspace.Preflight.RecheckAsync();
+
+        var handled = _workspace.TryInvoke(PageShortcut.Start);
+        var deadline = DateTime.UtcNow.AddSeconds(10);
+        while (_runner.LastRequest is null && DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(10, Ct);
+        }
+
+        Assert.Equal((true, true), (handled, _runner.LastRequest is not null));
+        _runner.Run.TrySetResult(new PipelineRunSummary(0, 0, 0, false, TimeSpan.Zero));
+    }
+
+    [Fact]
+    public async Task BlockingCheck_TexconvMissing_IsTheTexconvCheckWithItsFix()
+    {
+        _probe.TexconvProblem = "texconv.exe was not found.";
+
+        await _workspace.Preflight.RecheckAsync();
+
+        Assert.Equal((PreflightCheckKind.Texconv, "Check again"), (_workspace.BlockingCheck?.Kind, _workspace.BlockingCheck?.FixLabel));
+    }
+
+    [Fact]
+    public async Task BlockingCheck_ChecksPassed_IsNull()
+    {
+        await _workspace.Preflight.RecheckAsync();
+
+        Assert.Null(_workspace.BlockingCheck);
     }
 }

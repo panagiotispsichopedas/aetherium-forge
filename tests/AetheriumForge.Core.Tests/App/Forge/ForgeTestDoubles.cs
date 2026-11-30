@@ -21,8 +21,13 @@ internal sealed class FakePreflightProbe : IPreflightProbe
 
     public IReadOnlyList<ModelInfo> DiscoverModels() => Models;
 
+    public int TexconvLookups => Volatile.Read(ref _texconvLookups);
+
+    private int _texconvLookups;
+
     public string? FindTexconv(out string? problem)
     {
+        Interlocked.Increment(ref _texconvLookups);
         problem = TexconvProblem;
         return TexconvProblem is null ? @"C:\tools\texconv.exe" : null;
     }

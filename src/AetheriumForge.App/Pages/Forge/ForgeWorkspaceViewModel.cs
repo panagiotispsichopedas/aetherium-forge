@@ -3,6 +3,7 @@ using System.Globalization;
 using AetheriumForge.App.Pages.Queue;
 using AetheriumForge.App.Pages.Run;
 using AetheriumForge.App.Services;
+using AetheriumForge.App.Shell;
 using AetheriumForge.Core.Jobs;
 using AetheriumForge.Core.Pipeline;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -49,7 +50,7 @@ public sealed partial class ForgeTabItem(ForgeTab tab) : ObservableObject
 /// lanes and the job tabs (In progress / Queued / Failed / Done / Skipped / Log). The job tabs hold the filters and the bulk actions (Retry,
 /// Skip, Re-queue, Change model), which are locked with a visible reason while forging.
 /// </summary>
-public sealed partial class ForgeWorkspaceViewModel : ObservableObject, IDisposable
+public sealed partial class ForgeWorkspaceViewModel : ObservableObject, IPageShortcuts, IDisposable
 {
     private readonly INavigationService _navigation;
     private readonly IProjectSession? _session;
@@ -142,6 +143,12 @@ public sealed partial class ForgeWorkspaceViewModel : ObservableObject, IDisposa
         : Preflight.IsChecking ? "Checking…"
         : Preflight.BlockedReason;
 
+    /// <summary>Gets the first required check that keeps Start disabled and offers a fix (the fix button of the blocked-Start banner), or <see langword="null"/>.</summary>
+    public PreflightCheckViewModel? BlockingCheck =>
+        Run.State == PipelineState.Idle && !Run.IsStarting && !Preflight.IsChecking
+            ? Preflight.Checks.FirstOrDefault(check => check.IsBlocking && check.ShowFix)
+            : null;
+
     /// <summary>Gets a value indicating whether the bulk actions are locked by a run.</summary>
     public bool ActionsLocked => Queue.IsLocked;
 
@@ -195,6 +202,36 @@ public sealed partial class ForgeWorkspaceViewModel : ObservableObject, IDisposa
         SelectedTab = ForgeTab.InProgress;
     }
 
+    /// <summary>Pauses a running run or resumes a paused one (Space).</summary>
+    [RelayCommand(CanExecute = nameof(CanTogglePause))]
+    public void TogglePause()
+    {
+        if (Run.PauseCommand.CanExecute(null))
+        {
+            Run.PauseCommand.Execute(null);
+        }
+        else if (Run.ResumeCommand.CanExecute(null))
+        {
+            Run.ResumeCommand.Execute(null);
+        }
+    }
+
+    /// <inheritdoc />
+    public bool TryInvoke(PageShortcut shortcut)
+    {
+        switch (shortcut)
+        {
+            case PageShortcut.Start when StartCommand.CanExecute(null):
+                StartCommand.Execute(null);
+                return true;
+            case PageShortcut.PauseResume when CanTogglePause():
+                TogglePause();
+                return true;
+            default:
+                return false;
+        }
+    }
+
     /// <summary>Clears the group, kind and text filters; the tab keeps its state filter.</summary>
     [RelayCommand]
     public void ClearFilters()
@@ -240,13 +277,17 @@ public sealed partial class ForgeWorkspaceViewModel : ObservableObject, IDisposa
         OnPropertyChanged(nameof(ShowChangeModel));
     }
 
+    private bool CanTogglePause() => Run.PauseCommand.CanExecute(null) || Run.ResumeCommand.CanExecute(null);
+
     private static bool IsShown(AppPage page) => page is AppPage.Forge or AppPage.Run or AppPage.Queue;
 
     private void RaiseStart()
     {
         OnPropertyChanged(nameof(CanStart));
         OnPropertyChanged(nameof(StartBlockedReason));
+        OnPropertyChanged(nameof(BlockingCheck));
         StartCommand.NotifyCanExecuteChanged();
+        TogglePauseCommand.NotifyCanExecuteChanged();
     }
 
     private void UpdateTabTitles()
@@ -264,7 +305,7 @@ public sealed partial class ForgeWorkspaceViewModel : ObservableObject, IDisposa
     {
         if (IsShown(_navigation.Current))
         {
-            _ = Preflight.RecheckAsync();
+            Preflight.RequestRecheck();
         }
     }
 
@@ -319,7 +360,7 @@ public sealed partial class ForgeWorkspaceViewModel : ObservableObject, IDisposa
 
         if (IsShown(page))
         {
-            _ = Preflight.RecheckAsync();
+            Preflight.RequestRecheck();
         }
     }
 

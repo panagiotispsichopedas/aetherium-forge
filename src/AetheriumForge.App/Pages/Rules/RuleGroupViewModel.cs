@@ -191,20 +191,20 @@ public sealed partial class RuleGroupViewModel : ObservableObject
 
         if (!int.TryParse(CapText, NumberStyles.Integer, CultureInfo.InvariantCulture, out int cap))
         {
-            error = $"{label}: the cap must be a whole number.";
+            error = $"{label}: the largest size must be a whole number.";
             return null;
         }
 
         if (!int.TryParse(MaxFactorText, NumberStyles.Integer, CultureInfo.InvariantCulture, out int maxFactor))
         {
-            error = $"{label}: the max factor must be a whole number.";
+            error = $"{label}: 'Up to ×' must be a whole number.";
             return null;
         }
 
         double? normalStrength = TryParseStrength(NormalStrengthText);
         if (!string.IsNullOrWhiteSpace(NormalStrengthText) && normalStrength is null)
         {
-            error = $"{label}: the normal strength must be a number or empty.";
+            error = $"{label}: the relief must be a number or empty.";
             return null;
         }
 
@@ -257,8 +257,8 @@ public sealed partial class RuleGroupViewModel : ObservableObject
         ("Gamma", l => l.Gamma),
         ("Saturation", l => l.Saturation),
         ("Temperature", l => l.Temperature),
-        ("Normal strength", l => l.NormalStrength),
-        ("Specular", l => l.SpecularScale),
+        ("Relief", l => l.NormalStrength),
+        ("Shine", l => l.SpecularScale),
     ];
 
     /// <summary>Removes the normal strength from a look; an empty result is <see langword="null"/>.</summary>

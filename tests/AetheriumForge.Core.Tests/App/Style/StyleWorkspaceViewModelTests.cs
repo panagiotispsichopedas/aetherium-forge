@@ -2,6 +2,7 @@ using AetheriumForge.App.Pages.Compare;
 using AetheriumForge.App.Pages.Rules;
 using AetheriumForge.App.Pages.Style;
 using AetheriumForge.App.Services;
+using AetheriumForge.App.Shell;
 using AetheriumForge.Core.Imaging;
 using AetheriumForge.Core.Jobs;
 using AetheriumForge.Core.Pipeline;
@@ -52,7 +53,7 @@ public sealed class StyleWorkspaceViewModelTests : IAsyncLifetime
 
         _rulesEditor = new RulesViewModel(_session, _navigation, _services, _time, _selection, new SingleServiceProvider(_runner), NullLogger<RulesViewModel>.Instance);
         _compare = new CompareViewModel(_engine, new SessionCompareProjectData(_session), _dialogs, new Random(5), selection: _selection);
-        _workspace = new StyleWorkspaceViewModel(_rulesEditor, _compare, _selection);
+        _workspace = new StyleWorkspaceViewModel(_rulesEditor, _compare, _selection, _dialogs, _navigation);
         await _rulesEditor.LoadAsync();
         await SettleAsync();
         await _compare.RefreshAsync();
@@ -246,8 +247,127 @@ public sealed class StyleWorkspaceViewModelTests : IAsyncLifetime
         Assert.Equal(("Large,Clutter", true), (string.Join(",", _rulesEditor.Groups.Select(g => g.Name)), _workspace.HasGroupChanges));
     }
 
+    [Fact]
+    public void SelectedGroup_UnsavedGroupLookAnswerNo_StaysOnTheEditedGroup()
+    {
+        EditClutterGroupLook();
+        _dialogs.Answer = false;
+
+        _rulesEditor.SelectedGroup = _rulesEditor.Groups[1];
+
+        Assert.Equal(("Clutter", "Clutter", true), (_rulesEditor.SelectedGroup?.Name, _compare.SelectedGroup, _workspace.HasLookChanges));
+    }
+
+    [Fact]
+    public void SelectedGroup_UnsavedGroupLookAnswerYes_SwitchesTheList()
+    {
+        EditClutterGroupLook();
+        _dialogs.Answer = true;
+
+        _rulesEditor.SelectedGroup = _rulesEditor.Groups[1];
+
+        Assert.Equal(("Large", "Large"), (_rulesEditor.SelectedGroup?.Name, _compare.SelectedGroup));
+    }
+
+    [Fact]
+    public void SelectedGroup_UnsavedGroupLook_AsksOnce()
+    {
+        EditClutterGroupLook();
+
+        _rulesEditor.SelectedGroup = _rulesEditor.Groups[1];
+
+        Assert.Single(_dialogs.Questions);
+    }
+
+    [Fact]
+    public void SelectedGroup_OnlyAllLookEdited_DoesNotAsk()
+    {
+        // The All layer survives a group switch: nothing is lost, so nothing is asked.
+        EditAllLook();
+
+        _rulesEditor.SelectedGroup = _rulesEditor.Groups[1];
+
+        Assert.Equal((0, "Large"), (_dialogs.Questions.Count, _compare.SelectedGroup));
+    }
+
+    [Fact]
+    public void ApplyFix_RunActive_OffersForge()
+    {
+        _runner.SetState(PipelineState.Running);
+        _rulesEditor.Groups[1].CapText = "2048";
+
+        Assert.Equal((ApplyBlockedFix.OpenForge, "Go to Forge"), (_workspace.ApplyFix, _workspace.ApplyFixLabel));
+    }
+
+    [Fact]
+    public void FixApplyBlocked_InvalidGroup_SelectsTheGroupWithTheProblem()
+    {
+        _rulesEditor.Groups[1].CapText = "big";
+        _workspace.SelectedTab = StyleTab.Look;
+
+        _workspace.FixApplyBlockedCommand.Execute(null);
+
+        Assert.Equal(("Large", StyleTab.Matching), (_rulesEditor.SelectedGroup?.Name, _workspace.SelectedTab));
+    }
+
+    [Fact]
+    public void FixApplyBlocked_RunActive_OpensForge()
+    {
+        _runner.SetState(PipelineState.Running);
+        _rulesEditor.Groups[1].CapText = "2048";
+
+        _workspace.FixApplyBlockedCommand.Execute(null);
+
+        Assert.Equal(AppPage.Forge, _navigation.Current);
+    }
+
+    [Fact]
+    public void TryInvoke_ApplyNothingEdited_IsNotHandled()
+    {
+        Assert.False(_workspace.TryInvoke(PageShortcut.Apply));
+    }
+
+    [Fact]
+    public async Task TryInvoke_ApplyGroupEdited_SavesTheGroups()
+    {
+        _rulesEditor.Groups[1].CapText = "2048";
+
+        var handled = _workspace.TryInvoke(PageShortcut.Apply);
+        await WaitUntilAsync(() => !_workspace.IsApplying);
+
+        Assert.Equal((true, 2048), (handled, (await StoredRulesAsync()).Groups[1].Cap));
+    }
+
+    [Fact]
+    public async Task ApplyAsync_GroupsAppliedLooksFailed_PreviewUsesTheAppliedModel()
+    {
+        // A texture look with no texture picked cannot be saved; the group change (a new model) still is, and the preview must follow it.
+        _rulesEditor.Groups[0].Model = "other";
+        _compare.Look.Scope = LookScope.Texture;
+        _compare.Look.SetValue(LookControl.Brightness, 0.2);
+
+        await _workspace.ApplyAsync();
+
+        Assert.Equal(("other", true), (_compare.GroupModel, _workspace.HasLookChanges));
+    }
+
     private static JobRecord Job(string path, string group) =>
         new(0, path, "a.bsa", 512, 512, "BC1_UNORM", "Diffuse", group, 2048, "fake", JobState.Queued, 0, null, null, null);
+
+    private void EditClutterGroupLook()
+    {
+        _compare.Look.Scope = LookScope.Group;
+        _compare.Look.SetValue(LookControl.Brightness, 0.3);
+    }
+
+    private static async Task WaitUntilAsync(Func<bool> condition)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(10);
+        while (!condition() && DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(10, Ct);
+        }
+    }
 
     private void EditAllLook()
     {

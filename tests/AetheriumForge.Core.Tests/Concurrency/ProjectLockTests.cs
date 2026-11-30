@@ -154,9 +154,14 @@ public sealed class ProjectLockTests : IDisposable
     [Fact]
     public async Task Acquire_HolderProcessKilled_StaleLockDoesNotBlock()
     {
-        using var child = await ChildHolder.HoldProjectLockAsync(ProjectLock.GetLockPath(_root));
+        var lockPath = ProjectLock.GetLockPath(_root);
+        using var child = await ChildHolder.HoldProjectLockAsync(lockPath);
         await child.KillAsync();
 
+        // The process object is signalled before the kernel has always closed its handles, so the child's lock handle can outlive the exit
+        // briefly (seen on loaded runners; same pattern as the SingleInstance mutex). The child opened the file DeleteOnClose, so the file is
+        // gone once its handle is: wait for that, then claim once. A handle that never goes away still fails.
+        await WaitUntilGoneAsync(lockPath, TimeSpan.FromSeconds(30));
         var taken = ProjectLock.TryAcquire(_root, "test", out var projectLock, out _);
         projectLock?.Dispose();
 
@@ -173,5 +178,14 @@ public sealed class ProjectLockTests : IDisposable
             $"try {{ $fs = New-Object IO.FileStream('{path}', 'OpenOrCreate', 'ReadWrite', 'Read'); $fs.Dispose(); 'OPENED' }} catch {{ 'LOCKED' }}");
 
         Assert.Equal("LOCKED", result);
+    }
+
+    private static async Task WaitUntilGoneAsync(string path, TimeSpan timeout)
+    {
+        var deadline = DateTime.UtcNow.Add(timeout);
+        while (File.Exists(path) && DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(20, TestContext.Current.CancellationToken);
+        }
     }
 }

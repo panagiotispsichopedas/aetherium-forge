@@ -9,7 +9,8 @@ namespace AetheriumForge.App.Pages.Style;
 
 /// <summary>
 /// View for <see cref="StyleWorkspaceViewModel"/>. Code-behind only handles pointer gestures bindings cannot express: dragging a group's
-/// handle to reorder it, and in the preview viewport dragging the split line, panning, and zooming with the mouse wheel.
+/// handle to reorder it, and in the preview viewport dragging the split line, panning, zooming with the mouse wheel and the preview keys
+/// (<see cref="PreviewKeys"/>: arrows pan, <c>+</c>/<c>-</c> zoom, <c>[</c>/<c>]</c> move the split) while the viewport has the focus.
 /// </summary>
 public sealed partial class StyleWorkspaceView : UserControl
 {
@@ -28,6 +29,7 @@ public sealed partial class StyleWorkspaceView : UserControl
         Viewport.PointerReleased += OnViewportPointerReleased;
         Viewport.PointerCaptureLost += (_, _) => _drag = DragMode.None;
         Viewport.PointerWheelChanged += OnViewportPointerWheelChanged;
+        Viewport.KeyDown += OnViewportKeyDown;
         Viewport.SizeChanged += (_, args) =>
         {
             if (Preview is { } preview)
@@ -154,6 +156,7 @@ public sealed partial class StyleWorkspaceView : UserControl
         var onStage = e.GetPosition(Stage);
         _drag = Math.Abs(onStage.X - preview.SplitOffset) <= SplitGrabDistance ? DragMode.Split : DragMode.Pan;
         _lastPointer = e.GetPosition(Viewport);
+        Viewport.Focus(NavigationMethod.Pointer);
         e.Pointer.Capture(Viewport);
         e.Handled = true;
     }
@@ -183,6 +186,14 @@ public sealed partial class StyleWorkspaceView : UserControl
     {
         _drag = DragMode.None;
         e.Pointer.Capture(null);
+    }
+
+    private void OnViewportKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (Preview is { } preview && preview.HandlePreviewKey(PreviewKeys.From(e.Key, e.KeyModifiers)))
+        {
+            e.Handled = true;
+        }
     }
 
     private void OnViewportPointerWheelChanged(object? sender, PointerWheelEventArgs e)

@@ -87,6 +87,40 @@ public sealed class RunViewModelTests : IDisposable
     }
 
     [Fact]
+    public void StartCommand_StartFails_IsAnError()
+    {
+        using var vm = CreateViewModel();
+        _runner.Run.SetException(new InvalidOperationException("Model(s) not installed"));
+
+        vm.StartCommand.Execute(null);
+
+        Assert.Equal(AetheriumForge.App.Controls.BannerKind.Danger, vm.StatusKind);
+    }
+
+    [Fact]
+    public void StartCommand_GpuBusy_IsAWarning()
+    {
+        using var vm = CreateViewModel();
+        _runner.Run.SetException(new AetheriumForge.Core.Concurrency.GpuBusyException("The GPU is busy with a calibration in another app (PID 1)."));
+
+        vm.StartCommand.Execute(null);
+
+        Assert.Equal(AetheriumForge.App.Controls.BannerKind.Warning, vm.StatusKind);
+    }
+
+    [Fact]
+    public void StartCommand_InvalidLimit_IsAWarning()
+    {
+        using var vm = CreateViewModel();
+        vm.LimitEnabled = true;
+        vm.JobLimit = 0;
+
+        vm.StartCommand.Execute(null);
+
+        Assert.Equal((AetheriumForge.App.Controls.BannerKind.Warning, "The job limit must be 1 or greater."), (vm.StatusKind, vm.StatusMessage));
+    }
+
+    [Fact]
     public void PauseCommand_Running_PausesRunnerAndEnablesResume()
     {
         // Arrange

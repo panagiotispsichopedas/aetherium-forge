@@ -6,10 +6,10 @@
              xmlns:c="using:AetheriumForge.App.Controls"
              x:Class="AetheriumForge.App.Pages.Style.StyleWorkspaceView"
              x:DataType="style:StyleWorkspaceViewModel">
+  <!-- Ctrl+S (Apply) is routed here by the main window (IPageShortcuts), wherever the focus is. -->
   <UserControl.KeyBindings>
     <KeyBinding Gesture="Ctrl+R" Command="{Binding Compare.RenderCommand}" />
     <KeyBinding Gesture="Ctrl+Z" Command="{Binding Compare.UndoCommand}" />
-    <KeyBinding Gesture="Ctrl+S" Command="{Binding ApplyCommand}" />
   </UserControl.KeyBindings>
   <UserControl.Resources>
     <compare:RgbaImageBitmapConverter x:Key="Bitmap" />
@@ -46,6 +46,13 @@
     <Style Selector="Slider">
       <Setter Property="Margin" Value="0,-6,0,0" />
     </Style>
+    <Style Selector="Border.viewport">
+      <Setter Property="BorderThickness" Value="2" />
+      <Setter Property="BorderBrush" Value="Transparent" />
+    </Style>
+    <Style Selector="Border.viewport:focus-visible">
+      <Setter Property="BorderBrush" Value="{DynamicResource AfAccentBrush}" />
+    </Style>
     <Style Selector="TextBlock.dragHandle">
       <Setter Property="Cursor" Value="SizeNorthSouth" />
       <Setter Property="Foreground" Value="{DynamicResource AfTextMutedBrush}" />
@@ -74,8 +81,11 @@
       <c:ActionBar.Leading>
         <StackPanel Spacing="2">
           <TextBlock Text="{Binding UnsavedText}" Classes="warning" IsVisible="{Binding HasUnsavedChanges}" />
-          <TextBlock Text="{Binding ApplyBlockedReason}" Classes="muted" TextWrapping="Wrap"
-                     IsVisible="{Binding ApplyBlockedReason, Converter={x:Static ObjectConverters.IsNotNull}}" />
+          <!-- Blocked Apply: why, and the fix -->
+          <c:StatusBanner Kind="Warning" Message="{Binding ApplyBlockedReason, StringFormat='Apply is unavailable: {0}'}"
+                          IsVisible="{Binding ApplyBlockedReason, Converter={x:Static ObjectConverters.IsNotNull}}">
+            <Button Content="{Binding ApplyFixLabel}" Command="{Binding FixApplyBlockedCommand}" IsVisible="{Binding HasApplyFix}" />
+          </c:StatusBanner>
           <TextBlock Text="{Binding StatusMessage}" Classes="muted" TextWrapping="Wrap"
                      IsVisible="{Binding StatusMessage, Converter={x:Static ObjectConverters.IsNotNull}}" />
         </StackPanel>
@@ -129,12 +139,12 @@
         <Grid DockPanel.Dock="Top" ColumnDefinitions="Auto,Auto,Auto,Auto,Auto,*,Auto" Margin="0,0,0,6">
           <ComboBox ItemsSource="{Binding Compare.ChannelModes}" SelectedItem="{Binding Compare.Channel}" MinWidth="96" ToolTip.Tip="Channel view"
                     AutomationProperties.Name="Channel view" />
-          <Button Grid.Column="1" Content="−" Command="{Binding Compare.ZoomOutCommand}" AutomationProperties.Name="Zoom out" Margin="8,0,0,0" ToolTip.Tip="Zoom out (mouse wheel)" />
-          <Button Grid.Column="2" Content="+" Command="{Binding Compare.ZoomInCommand}" AutomationProperties.Name="Zoom in" Margin="4,0,0,0" ToolTip.Tip="Zoom in (mouse wheel)" />
+          <Button Grid.Column="1" Content="−" Command="{Binding Compare.ZoomOutCommand}" AutomationProperties.Name="Zoom out" Margin="8,0,0,0" ToolTip.Tip="Zoom out (mouse wheel, or - in the preview)" />
+          <Button Grid.Column="2" Content="+" Command="{Binding Compare.ZoomInCommand}" AutomationProperties.Name="Zoom in" Margin="4,0,0,0" ToolTip.Tip="Zoom in (mouse wheel, or + in the preview)" />
           <Button Grid.Column="3" Content="Fit" Command="{Binding Compare.FitToViewCommand}" AutomationProperties.Name="Fit to view" Margin="4,0,0,0" />
           <TextBlock Grid.Column="4" Text="{Binding Compare.ZoomText}" Classes="muted" VerticalAlignment="Center" Margin="8,0" MinWidth="72" />
           <Slider Grid.Column="5" Minimum="0" Maximum="1" Value="{Binding Compare.Split}" Margin="8,0" VerticalAlignment="Center"
-                  AutomationProperties.Name="Split" ToolTip.Tip="Split between before (left) and after (right); you can also drag the line" />
+                  AutomationProperties.Name="Split" ToolTip.Tip="Split between before (left) and after (right); you can also drag the line, or press [ and ] in the preview" />
           <StackPanel Grid.Column="6" Orientation="Horizontal" Spacing="4">
             <Border IsVisible="{Binding Compare.IsRenderPending}" Background="{DynamicResource AfWarningSubtleBrush}" CornerRadius="{DynamicResource AfCornerRadiusSmall}" Padding="6,2" VerticalAlignment="Center">
               <TextBlock Text="⚠ Preview out of date" Classes="caption" />
@@ -198,7 +208,9 @@
         <ProgressBar DockPanel.Dock="Bottom" Minimum="0" Maximum="1" Value="{Binding Compare.LoadProgress}" IsVisible="{Binding Compare.IsLoading}" Height="4" Margin="0,4,0,0" />
         <c:StatusBanner DockPanel.Dock="Top" Kind="Info" Message="{Binding PreviewNote}" IsVisible="{Binding PreviewNote, Converter={x:Static ObjectConverters.IsNotNull}}" Margin="0,0,0,6" />
 
-        <Border x:Name="Viewport" ClipToBounds="True" CornerRadius="{DynamicResource AfCornerRadius}" Background="{DynamicResource AfViewportBrush}" Cursor="SizeAll">
+        <Border x:Name="Viewport" Classes="viewport" ClipToBounds="True" CornerRadius="{DynamicResource AfCornerRadius}" Background="{DynamicResource AfViewportBrush}" Cursor="SizeAll"
+                Focusable="True" IsTabStop="True" AutomationProperties.Name="Before and after preview"
+                ToolTip.Tip="Drag to pan or move the split line; mouse wheel zooms. Keys: arrows pan, + and - zoom, [ and ] move the split.">
           <Panel>
             <Panel x:Name="Stage" Width="{Binding Compare.DisplayWidth}" Height="{Binding Compare.DisplayHeight}" HorizontalAlignment="Center" VerticalAlignment="Center">
               <Panel.RenderTransform>
@@ -229,7 +241,7 @@
                 <ContentControl.ContentTemplate>
                   <DataTemplate x:DataType="rules:RuleGroupViewModel">
                     <StackPanel Spacing="10">
-                      <TextBlock Text="{Binding Error}" Classes="danger" TextWrapping="Wrap" IsVisible="{Binding HasError}" />
+                      <TextBlock Text="{Binding Error, StringFormat='✖ {0}'}" Classes="danger" TextWrapping="Wrap" IsVisible="{Binding HasError}" />
                       <StackPanel Spacing="4">
                         <TextBlock Text="Name" />
                         <TextBox Text="{Binding Name}" AutomationProperties.Name="Group name" />
@@ -291,7 +303,7 @@
                 <ContentControl.ContentTemplate>
                   <DataTemplate x:DataType="rules:RuleGroupViewModel">
                     <StackPanel Spacing="10">
-                      <TextBlock Text="{Binding Error}" Classes="danger" TextWrapping="Wrap" IsVisible="{Binding HasError}" />
+                      <TextBlock Text="{Binding Error, StringFormat='✖ {0}'}" Classes="danger" TextWrapping="Wrap" IsVisible="{Binding HasError}" />
                       <StackPanel Spacing="4">
                         <TextBlock Text="Model" />
                         <ComboBox ItemsSource="{Binding $parent[UserControl].((style:StyleWorkspaceViewModel)DataContext).Rules.AvailableModels}"
@@ -305,12 +317,12 @@
                           <TextBox Text="{Binding CapText}" AutomationProperties.Name="Largest size" />
                         </StackPanel>
                         <StackPanel Grid.Column="2" Spacing="4">
-                          <TextBlock Text="Scale up to ×" />
-                          <TextBox Text="{Binding MaxFactorText}" AutomationProperties.Name="Scale up to" />
+                          <TextBlock Text="Up to ×" />
+                          <TextBox Text="{Binding MaxFactorText}" AutomationProperties.Name="Up to times the source size" />
                         </StackPanel>
                       </Grid>
                       <TextBlock Classes="muted" TextWrapping="Wrap"
-                                 Text="Output size = the smaller of the largest size and the source size × the scale; the aspect ratio is kept. Relief (normal strength) is on the Look tab." />
+                                 Text="Output size = the smaller of the largest size and the source size × N; the aspect ratio is kept. Relief and Shine are on the Look tab." />
                     </StackPanel>
                   </DataTemplate>
                 </ContentControl.ContentTemplate>

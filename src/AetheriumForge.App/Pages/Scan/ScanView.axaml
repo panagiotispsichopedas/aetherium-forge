@@ -41,7 +41,7 @@
             </DockPanel>
             <TextBlock Text="Detecting installations…" IsVisible="{Binding IsDetecting}" Opacity="0.7" />
             <TextBlock IsVisible="{Binding HasUnresolvedGame}" TextWrapping="Wrap" Classes="warning">
-              <Run Text="The open project's game was not found:" />
+              <Run Text="⚠ The open project's game was not found:" />
               <Run Text="{Binding UnresolvedGameFolder}" />
             </TextBlock>
             <ListBox ItemsSource="{Binding Installs}" SelectedItem="{Binding SelectedInstall}" MaxHeight="160">
@@ -129,7 +129,8 @@
       <!-- Summary -->
       <StackPanel Spacing="12" IsVisible="{Binding HasSummary}">
         <DockPanel>
-          <Button DockPanel.Dock="Right" Content="Go to Queue →" Command="{Binding GoToQueueCommand}" Classes="accent" />
+          <Button DockPanel.Dock="Right" Content="Next: Style →" Command="{Binding GoToStyleCommand}" Classes="accent"
+                  ToolTip.Tip="Check the groups and the look of the textures before forging (Ctrl+2)" />
           <StackPanel>
             <TextBlock Text="Summary" FontSize="18" FontWeight="SemiBold" />
             <TextBlock Text="{Binding Summary.Source, FallbackValue=''}" Opacity="0.7" TextWrapping="Wrap" />
@@ -137,8 +138,9 @@
         </DockPanel>
 
         <UniformGrid Columns="4">
-          <c:StatTile Margin="0,0,6,0" Label="Gaps" Value="{Binding Summary.GapsText, FallbackValue=''}" />
-          <c:StatTile Margin="6,0" Label="Queued" Value="{Binding Summary.QueuedText, FallbackValue=''}" />
+          <c:StatTile Margin="0,0,6,0" Label="Textures to forge" Value="{Binding Summary.QueuedText, FallbackValue=''}" />
+          <c:StatTile Margin="6,0" Label="Vanilla textures found" Value="{Binding Summary.GapsText, FallbackValue=''}"
+                      ToolTip.Tip="Textures the game still loads from its original archives; the rules pick the ones to forge" />
           <c:StatTile Margin="6,0" Label="Skipped" Value="{Binding Summary.SkippedText, FallbackValue=''}" />
           <c:StatTile Margin="6,0,0,0" Label="Estimated output" Value="{Binding Summary.EstimatedOutputText, FallbackValue=''}" />
         </UniformGrid>
