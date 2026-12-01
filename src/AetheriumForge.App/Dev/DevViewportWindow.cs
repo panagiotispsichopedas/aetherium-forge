@@ -289,9 +289,19 @@ internal sealed partial class DevViewportWindow : Window
         }
 
         var (meshes, vanilla) = await _source.CountMeshesAsync().ConfigureAwait(true);
+        var shadow = new FileInfo(_source.ShadowDatabase);
+        var copy = _source.ShadowState switch
+        {
+            ShadowState.Reused => "reused the existing index copy",
+            ShadowState.Copied => "made a new copy of forge.db",
+            ShadowState.Refreshed => "replaced an empty copy with the project's index",
+            _ => "reused the existing copy (it has no index yet)",
+        };
+        var where = string.Create(CultureInfo.CurrentCulture, $"Index copy ({copy}): {shadow.FullName}, {shadow.Length / (1024 * 1024):N0} MiB, written {shadow.LastWriteTime:g}.");
+        LogShadow(_logger, _source.Project.Root, shadow.FullName, _source.ShadowState, meshes);
         Report(_indexStatus, meshes == 0
-            ? $"Opened. No mesh index yet: click Build (reads every mesh in the load order: seconds with a warm disk cache, minutes cold).\nIndex copy: {_source.ShadowDatabase}"
-            : $"Opened. {meshes:N0} meshes indexed ({vanilla:N0} vanilla). The project's forge.db is only read; the index is in {_source.ShadowDatabase}.", error: meshes == 0);
+            ? $"Opened. No mesh index yet: click Build (reads every mesh in the load order: seconds with a warm disk cache, minutes cold).\n{where}"
+            : $"Opened. {meshes:N0} meshes indexed ({vanilla:N0} vanilla). The project's forge.db is only read.\n{where}", error: meshes == 0);
     }
 
     private async Task BuildIndexAsync()
@@ -773,6 +783,9 @@ internal sealed partial class DevViewportWindow : Window
 
     [LoggerMessage(Level = LogLevel.Error, Message = "Dev 3D window: {Action} failed")]
     private static partial void LogActionFailed(ILogger logger, Exception exception, string action);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Dev 3D window: project {Project}, index copy {Shadow} ({State}), {Meshes} meshes indexed")]
+    private static partial void LogShadow(ILogger logger, string project, string shadow, ShadowState state, long meshes);
 
     private static CheckBox Check(string text, bool value, Action<bool> changed)
     {

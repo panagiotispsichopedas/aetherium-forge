@@ -1,11 +1,8 @@
-using System.Security.Cryptography;
-using System.Text;
 using AetheriumForge.Core.Discovery;
 using AetheriumForge.Core.Game;
 using AetheriumForge.Core.Imaging;
 using AetheriumForge.Core.Meshes;
 using AetheriumForge.Core.Projects;
-using Microsoft.Data.Sqlite;
 
 namespace AetheriumForge.App.Dev;
 
@@ -18,8 +15,9 @@ internal sealed class DevMeshSource : IDisposable
 {
     private readonly Lazy<Task<LoadOrderTextureLocator>> _locator;
 
-    private DevMeshSource(ProjectLayout project, string dataFolder, GameProfile profile, string shadowDatabase, TextureMeshIndex index, string workFolder)
+    private DevMeshSource(ProjectLayout project, string dataFolder, GameProfile profile, string shadowDatabase, ShadowState shadowState, TextureMeshIndex index, string workFolder)
     {
+        ShadowState = shadowState;
         Project = project;
         DataFolder = dataFolder;
         Profile = profile;
@@ -41,6 +39,9 @@ internal sealed class DevMeshSource : IDisposable
     /// <summary>Gets the private database copy that holds the mesh index.</summary>
     public string ShadowDatabase { get; }
 
+    /// <summary>Gets how the shadow copy was prepared when the project was opened.</summary>
+    public ShadowState ShadowState { get; }
+
     /// <summary>Gets the texture-to-mesh index.</summary>
     public TextureMeshIndex Index { get; }
 
@@ -49,10 +50,11 @@ internal sealed class DevMeshSource : IDisposable
 
     /// <summary>Opens a project.</summary>
     /// <param name="projectFolder">The project folder.</param>
+    /// <param name="shadowRoot">Where the shadow copies live (default <see cref="DevShadowDatabase.DefaultRoot"/>).</param>
     /// <param name="cancellationToken">Cancels the open.</param>
     /// <returns>The source.</returns>
     /// <exception cref="InvalidOperationException">The folder is not a scanned project or the game is missing.</exception>
-    public static async Task<DevMeshSource> OpenAsync(string projectFolder, CancellationToken cancellationToken = default)
+    public static async Task<DevMeshSource> OpenAsync(string projectFolder, string? shadowRoot = null, CancellationToken cancellationToken = default)
     {
         var project = ProjectLayout.For(projectFolder);
         if (!File.Exists(project.DatabasePath))
@@ -73,39 +75,18 @@ internal sealed class DevMeshSource : IDisposable
         var paths = new ProfileLocator().Locate(store);
         var profile = await GameProfileLoader.LoadAsync(gamePath, paths.IniFolder, paths.PluginsTxtPath, null, cancellationToken).ConfigureAwait(false);
 
-        var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AetheriumForge", "dev-3d", $"shadow-{Hash(project.Root)}");
-        Directory.CreateDirectory(folder);
+        var folder = DevShadowDatabase.FolderFor(shadowRoot ?? DevShadowDatabase.DefaultRoot, project.Root);
         var shadow = Path.Combine(folder, ProjectLayout.DatabaseFileName);
-        if (!File.Exists(shadow))
-        {
-            await Task.Run(() => Copy(project.DatabasePath, shadow), cancellationToken).ConfigureAwait(false);
-        }
-
+        var (state, _) = await DevShadowDatabase.PrepareAsync(project.DatabasePath, shadow, cancellationToken).ConfigureAwait(false);
         var index = await TextureMeshIndex.OpenAsync(shadow, dataFolder, cancellationToken: cancellationToken).ConfigureAwait(false);
-        return new DevMeshSource(project, dataFolder, profile, shadow, index, Path.Combine(folder, "work"));
+        return new DevMeshSource(project, dataFolder, profile, shadow, state, index, Path.Combine(folder, "work"));
     }
 
     /// <summary>Counts the indexed meshes.</summary>
     /// <param name="cancellationToken">Cancels the query.</param>
     /// <returns>All meshes and vanilla meshes.</returns>
-    public async Task<(long Meshes, long Vanilla)> CountMeshesAsync(CancellationToken cancellationToken = default)
-    {
-        var connection = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = ShadowDatabase, Mode = SqliteOpenMode.ReadOnly, Pooling = false }.ToString());
-        await using (connection.ConfigureAwait(false))
-        {
-            await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
-            var command = connection.CreateCommand();
-            await using (command.ConfigureAwait(false))
-            {
-                command.CommandText = "SELECT count(*), coalesce(sum(is_vanilla), 0) FROM mesh_file;";
-                var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
-                await using (reader.ConfigureAwait(false))
-                {
-                    return await reader.ReadAsync(cancellationToken).ConfigureAwait(false) ? (reader.GetInt64(0), reader.GetInt64(1)) : (0, 0);
-                }
-            }
-        }
-    }
+    public Task<(long Meshes, long Vanilla)> CountMeshesAsync(CancellationToken cancellationToken = default) =>
+        DevShadowDatabase.CountAsync(ShadowDatabase, readOnly: false, cancellationToken);
 
     /// <summary>Gets the load-order texture locator (built in the background on first use: it reads every archive's directory).</summary>
     /// <returns>The locator.</returns>
@@ -131,17 +112,5 @@ internal sealed class DevMeshSource : IDisposable
         {
             _locator.Value.Result.Dispose();
         }
-    }
-
-    private static string Hash(string root) =>
-        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(root.ToUpperInvariant())))[..12].ToLowerInvariant();
-
-    private static void Copy(string source, string destination)
-    {
-        using var from = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = source, Mode = SqliteOpenMode.ReadOnly, Pooling = false }.ToString());
-        using var to = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = destination, Mode = SqliteOpenMode.ReadWriteCreate, Pooling = false }.ToString());
-        from.Open();
-        to.Open();
-        from.BackupDatabase(to);
     }
 }
