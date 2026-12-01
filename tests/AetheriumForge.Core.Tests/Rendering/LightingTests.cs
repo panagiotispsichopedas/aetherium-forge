@@ -1,5 +1,6 @@
 using System.Numerics;
 using AetheriumForge.Rendering.Lighting;
+using Cameras = AetheriumForge.Rendering.Cameras;
 
 namespace AetheriumForge.Core.Tests.Rendering;
 
@@ -66,7 +67,7 @@ public sealed class LightingTests
     {
         var rig = LightRig.Default;
 
-        Assert.Equal((false, false, 0f, 0f), (rig.Torch.Enabled, rig.LightFollowsCamera, rig.ExposureStops, rig.AutoOrbitDegreesPerSecond));
+        Assert.Equal((false, false, 0f, 0f, true, 1f), (rig.Torch.Enabled, rig.LightFollowsCamera, rig.ExposureStops, rig.AutoOrbitDegreesPerSecond, rig.SpecularEnabled, rig.NormalStrength));
     }
 
     [Fact]
@@ -83,15 +84,25 @@ public sealed class LightingTests
         foreach (var (name, rig) in LightRig.Presets.Select(p => (p.Name, p.Rig)))
         {
             Assert.True(rig.Key.ElevationDegrees is >= -90f and <= 90f, name);
-            Assert.True(rig.Key.TemperatureKelvin is >= 1500f and <= 12000f, name);
+            Assert.True(rig.Key.AzimuthDegrees is >= -180f and <= 180f && rig.Torch.OrbitAngleDegrees is >= -180f and <= 180f, name);
+            Assert.True(rig.Key.TemperatureKelvin is >= LightRig.MinKelvin and <= LightRig.MaxKelvin, name);
+            Assert.True(rig.Torch.TemperatureKelvin is >= LightRig.MinKelvin and <= LightRig.MaxKelvin, name);
             Assert.True(rig.Key.Intensity >= 0f && rig.Ambient.Intensity >= 0f && rig.Torch.Intensity >= 0f && rig.Torch.Radius > 0f, name);
         }
     }
 
     [Fact]
-    public void Presets_TorchlitDungeon_HasTorchOn()
+    public void Presets_DungeonTorch_HasTorchOn()
     {
-        Assert.True(LightRig.Presets.Single(p => p.Name == "Torchlit dungeon").Rig.Torch.Enabled);
+        Assert.True(LightRig.Presets.Single(p => p.Name == "Dungeon torch").Rig.Torch.Enabled);
+    }
+
+    [Fact]
+    public void Presets_BuiltIn_CoverTheRequiredSituations()
+    {
+        string[] required = ["Exterior noon", "Overcast", "Dusk", "Night (moon)", "Dungeon torch", "Candle-lit interior"];
+
+        Assert.All(required, name => Assert.Contains(LightRig.Presets, p => p.Name == name && p.IsBuiltIn));
     }
 
     [Fact]
@@ -141,10 +152,101 @@ public sealed class LightingTests
     }
 
     [Fact]
-    public void GetPosition_Offset_ScalesByMeshRadius()
+    public void GetPosition_OrbitAtZeroDegrees_ScalesByMeshRadius()
     {
-        var torch = LightRig.Default.Torch with { Offset = new Vector3(1, 0, 2) };
+        var torch = LightRig.Default.Torch with { OrbitAngleDegrees = 0f, Distance = 1f, Height = 2f };
 
         Assert.Equal(new Vector3(15, 5, 25), torch.GetPosition(new Vector3(5, 5, 5), 10f));
     }
+
+    [Fact]
+    public void GetPosition_OrbitAt90Degrees_IsOnPlusYAtHeight()
+    {
+        var torch = LightRig.Default.Torch with { OrbitAngleDegrees = 90f, Distance = 2f, Height = 0.5f };
+
+        var position = torch.GetPosition(new Vector3(1, 2, 3), 4f);
+
+        Assert.Equal(new Vector3(1, 10, 5), Round(position));
+    }
+
+    [Fact]
+    public void GetPosition_AngleOffset_AddsToOrbitAngle()
+    {
+        var torch = LightRig.Default.Torch with { OrbitAngleDegrees = 45f, Distance = 1f, Height = 0f };
+
+        var position = torch.GetPosition(Vector3.Zero, 1f, angleOffsetDegrees: 135f);
+
+        Assert.Equal(new Vector3(-1, 0, 0), Round(position));
+    }
+
+    [Fact]
+    public void GetPosition_DistanceRelativeToBounds_KeepsSameRelativePlacementForAnySize()
+    {
+        var torch = LightRig.Default.Torch;
+
+        var small = torch.GetPosition(Vector3.Zero, 1f);
+        var large = torch.GetPosition(Vector3.Zero, 250f);
+
+        Assert.Equal(Round(small * 250f), Round(large));
+    }
+
+    [Fact]
+    public void Radiance_TorchOff_IsZero()
+    {
+        Assert.Equal(Vector3.Zero, (LightRig.Default.Torch with { Enabled = false }).Radiance);
+    }
+
+    [Fact]
+    public void Radiance_KelvinMode_UsesTemperatureColour()
+    {
+        var torch = LightRig.Default.Torch with { Enabled = true, UseTemperature = true, TemperatureKelvin = 1900f, Intensity = 2f };
+
+        Assert.Equal(ColorTemperature.ToLinear(1900f) * 2f, torch.Radiance);
+    }
+
+    [Theory]
+    [InlineData(6600f, 255, 255, 253)]
+    [InlineData(1800f, 255, 126, 0)]
+    [InlineData(10000f, 202, 218, 255)]
+    public void ToSwatch_KnownTemperatures_GiveExpectedBytes(float kelvin, int r, int g, int b)
+    {
+        var (red, green, blue) = ColorTemperature.ToSwatch(kelvin);
+
+        Assert.Equal((r, g, b), (red, green, blue));
+    }
+
+    [Fact]
+    public void ToSwatch_WarmerTemperature_HasLessBlue()
+    {
+        Assert.True(ColorTemperature.ToSwatch(2500f).B < ColorTemperature.ToSwatch(5000f).B);
+    }
+
+    [Fact]
+    public void WithLightingFrom_Preset_KeepsViewSettings()
+    {
+        var current = LightRig.Default with { SpecularEnabled = false, NormalStrength = 2f, Background = PreviewBackground.SkyGradient, AutoOrbitDegreesPerSecond = 30f };
+        var preset = LightRig.Presets.Single(p => p.Name == "Dusk").Rig;
+
+        var applied = current.WithLightingFrom(preset);
+
+        Assert.Equal((preset.Key, false, 2f, PreviewBackground.SkyGradient, 30f), (applied.Key, applied.SpecularEnabled, applied.NormalStrength, applied.Background, applied.AutoOrbitDegreesPerSecond));
+    }
+
+    [Fact]
+    public void Resolve_LightFollowsCamera_RotatesKeyWithCameraYaw()
+    {
+        var rig = LightRig.Default with { LightFollowsCamera = true };
+
+        var lighting = SceneLighting.Resolve(rig, Cameras.OrbitCamera.DefaultYaw + 90f, Vector3.Zero, 1f);
+
+        Assert.Equal(Round(rig.Key.GetDirection(90f)), Round(lighting.KeyDirection));
+    }
+
+    [Fact]
+    public void Resolve_SpecularOff_ZeroesSpecularScale()
+    {
+        Assert.Equal(0f, SceneLighting.Resolve(LightRig.Default with { SpecularEnabled = false }, 0f, Vector3.Zero, 1f).SpecularScale);
+    }
+
+    private static Vector3 Round(Vector3 v) => new(MathF.Round(v.X, 4) + 0f, MathF.Round(v.Y, 4) + 0f, MathF.Round(v.Z, 4) + 0f);
 }

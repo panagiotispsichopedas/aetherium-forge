@@ -52,6 +52,25 @@ public static class ColorTemperature
         return new Vector3(SrgbToLinear(srgb.X), SrgbToLinear(srgb.Y), SrgbToLinear(srgb.Z));
     }
 
+    /// <summary>
+    /// Gets the swatch colour the lighting panel shows next to a Kelvin slider: the sRGB colour rounded to bytes, normalised so that the
+    /// brightest channel is 255 (the swatch shows the hue of the light, not its brightness).
+    /// </summary>
+    /// <param name="kelvin">Temperature in Kelvin.</param>
+    /// <returns>The red, green and blue bytes.</returns>
+    public static (byte R, byte G, byte B) ToSwatch(float kelvin)
+    {
+        var srgb = ToSrgb(kelvin);
+        var max = MathF.Max(srgb.X, MathF.Max(srgb.Y, srgb.Z));
+        if (max <= 0f)
+        {
+            return (0, 0, 0);
+        }
+
+        static byte Byte(float value) => (byte)Math.Clamp(MathF.Round(value * 255f), 0f, 255f);
+        return (Byte(srgb.X / max), Byte(srgb.Y / max), Byte(srgb.Z / max));
+    }
+
     /// <summary>Decodes one sRGB channel to linear light.</summary>
     /// <param name="value">sRGB value 0..1.</param>
     /// <returns>The linear value.</returns>

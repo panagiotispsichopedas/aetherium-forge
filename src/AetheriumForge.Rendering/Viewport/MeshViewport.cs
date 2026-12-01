@@ -19,8 +19,8 @@ namespace AetheriumForge.Rendering.Viewport;
 /// <summary>
 /// A 3D mesh viewport on Avalonia's <see cref="OpenGlControlBase"/> (OpenGL ES 3.0 through ANGLE / Direct3D 11 on Windows). Draws a
 /// <see cref="PreviewMesh"/> with two texture sets split at <see cref="SplitPosition"/>: geometry, camera and lights are identical on
-/// both sides; only the textures differ. Renders only on change (or continuously while auto-orbit or
-/// <see cref="ContinuousRendering"/> is on).
+/// both sides; only the textures differ (one <see cref="SceneLighting"/> per frame, one draw pass, the half chosen per pixel). Renders
+/// only on change (or continuously while auto-orbit or <see cref="ContinuousRendering"/> is on).
 /// </summary>
 /// <remarks>
 /// Input: left drag orbits, middle drag or Shift+left drag pans, the wheel zooms, Alt+left drag moves the key light, double-click
@@ -37,6 +37,10 @@ public sealed class MeshViewport : OpenGlControlBase
     /// <summary>Defines the <see cref="AfterTextures"/> property.</summary>
     public static readonly StyledProperty<PreviewTextureSet?> AfterTexturesProperty = AvaloniaProperty.Register<MeshViewport, PreviewTextureSet?>(nameof(AfterTextures));
 
+    /// <summary>Defines the <see cref="PartTextures"/> property.</summary>
+    public static readonly StyledProperty<IReadOnlyList<PartTextureSets?>?> PartTexturesProperty =
+        AvaloniaProperty.Register<MeshViewport, IReadOnlyList<PartTextureSets?>?>(nameof(PartTextures));
+
     /// <summary>Defines the <see cref="LightRig"/> property.</summary>
     public static readonly StyledProperty<LightRig> LightRigProperty =
         AvaloniaProperty.Register<MeshViewport, LightRig>(nameof(LightRig), Lighting.LightRig.Default, defaultBindingMode: Avalonia.Data.BindingMode.TwoWay);
@@ -46,7 +50,13 @@ public sealed class MeshViewport : OpenGlControlBase
         AvaloniaProperty.Register<MeshViewport, double>(nameof(SplitPosition), 0.5, defaultBindingMode: Avalonia.Data.BindingMode.TwoWay, coerce: (_, v) => Math.Clamp(v, 0, 1));
 
     /// <summary>Defines the <see cref="NormalGreenUp"/> property.</summary>
-    public static readonly StyledProperty<bool> NormalGreenUpProperty = AvaloniaProperty.Register<MeshViewport, bool>(nameof(NormalGreenUp), true);
+    public static readonly StyledProperty<bool> NormalGreenUpProperty = AvaloniaProperty.Register<MeshViewport, bool>(nameof(NormalGreenUp), false);
+
+    /// <summary>Defines the <see cref="NifTangentsSwapped"/> property.</summary>
+    public static readonly StyledProperty<bool> NifTangentsSwappedProperty = AvaloniaProperty.Register<MeshViewport, bool>(nameof(NifTangentsSwapped), true);
+
+    /// <summary>Defines the <see cref="ModelSpaceSkyrimOrder"/> property.</summary>
+    public static readonly StyledProperty<bool> ModelSpaceSkyrimOrderProperty = AvaloniaProperty.Register<MeshViewport, bool>(nameof(ModelSpaceSkyrimOrder), true);
 
     /// <summary>Defines the <see cref="CullBackFaces"/> property.</summary>
     public static readonly StyledProperty<bool> CullBackFacesProperty = AvaloniaProperty.Register<MeshViewport, bool>(nameof(CullBackFaces), true);
@@ -64,28 +74,34 @@ public sealed class MeshViewport : OpenGlControlBase
         "uViewProjection", "uDiffuseBefore", "uNormalBefore", "uGlowBefore", "uDiffuseAfter", "uNormalAfter", "uGlowAfter", "uSplitX",
         "uCameraPosition", "uKeyDirection", "uKeyRadiance", "uSkyColor", "uGroundColor", "uTorchPosition", "uTorchRadiance", "uTorchRadius",
         "uExposure", "uSpecularColor", "uSpecularStrength", "uGlossiness", "uEmissive", "uHasGlow", "uAlpha", "uAlphaTest",
-        "uModelSpaceNormals", "uGreenUp", "uDebugView",
+        "uModelSpaceNormals", "uMsnSkyrimOrder", "uGreenUp", "uNormalStrength", "uDebugView",
     ];
 
     private readonly Dictionary<string, int> _uniforms = new(StringComparer.Ordinal);
     private readonly List<GpuPart> _parts = [];
     private readonly int[] _beforeTextures = new int[3];
     private readonly int[] _afterTextures = new int[3];
+    private readonly List<(int[] Before, int[] After)?> _partTextures = [];
+    private readonly Dictionary<(TextureImage Image, bool Srgb), int> _textureCache = [];
     private readonly Stopwatch _clock = Stopwatch.StartNew();
 
     private GlExtras? _extras;
     private int _program;
+    private int _backgroundProgram;
+    private int _backgroundVertexArray;
+    private int _backgroundBottom = -1;
+    private int _backgroundTop = -1;
     private int _blackTexture;
     private float _maxAnisotropy;
     private bool _meshDirty = true;
-    private bool _beforeDirty = true;
-    private bool _afterDirty = true;
+    private bool _texturesDirty = true;
     private bool _framePending;
     private TimeSpan _lastFrame;
     private TimeSpan _statsWindowStart;
     private int _statsFrames;
     private double _statsRenderMilliseconds;
     private int _triangleCount;
+    private MeshViewState? _lastViewState;
 
     private TaskCompletionSource<TextureImage>? _capture;
     private Point _lastPointer;
@@ -106,6 +122,9 @@ public sealed class MeshViewport : OpenGlControlBase
     /// <summary>Raised on the UI thread about twice a second while frames are being drawn.</summary>
     public event EventHandler<MeshViewportStats>? StatsUpdated;
 
+    /// <summary>Raised on the UI thread after a frame in which the camera or the effective light directions changed.</summary>
+    public event EventHandler<MeshViewState>? ViewStateChanged;
+
     private enum DragMode
     {
         None,
@@ -121,21 +140,31 @@ public sealed class MeshViewport : OpenGlControlBase
         set => SetValue(MeshProperty, value);
     }
 
-    /// <summary>Gets or sets the textures left of the split (applied to every part); <see langword="null"/> uses a neutral set.</summary>
+    /// <summary>Gets or sets the textures left of the split for parts without <see cref="PartTextures"/>; <see langword="null"/> uses a neutral set.</summary>
     public PreviewTextureSet? BeforeTextures
     {
         get => GetValue(BeforeTexturesProperty);
         set => SetValue(BeforeTexturesProperty, value);
     }
 
-    /// <summary>Gets or sets the textures right of the split; <see langword="null"/> uses <see cref="BeforeTextures"/>.</summary>
+    /// <summary>Gets or sets the textures right of the split for parts without <see cref="PartTextures"/>; <see langword="null"/> uses <see cref="BeforeTextures"/>.</summary>
     public PreviewTextureSet? AfterTextures
     {
         get => GetValue(AfterTexturesProperty);
         set => SetValue(AfterTexturesProperty, value);
     }
 
-    /// <summary>Gets or sets the lighting.</summary>
+    /// <summary>
+    /// Gets or sets the per-part textures (index-aligned with the mesh's parts). A part without an entry, or with a <see langword="null"/>
+    /// one, uses <see cref="BeforeTextures"/> and <see cref="AfterTextures"/>.
+    /// </summary>
+    public IReadOnlyList<PartTextureSets?>? PartTextures
+    {
+        get => GetValue(PartTexturesProperty);
+        set => SetValue(PartTexturesProperty, value);
+    }
+
+    /// <summary>Gets or sets the lighting. Both halves of the split always use this one rig.</summary>
     public LightRig LightRig
     {
         get => GetValue(LightRigProperty);
@@ -150,8 +179,9 @@ public sealed class MeshViewport : OpenGlControlBase
     }
 
     /// <summary>
-    /// Gets or sets a value indicating whether normal maps store +Y towards the top of the image ("OpenGL" / Y+ convention). Turn it off
-    /// for "DirectX" / Y- maps. Which one Skyrim uses is to be verified against real assets, hence the toggle.
+    /// Gets or sets a value indicating whether tangent-space normal maps store +Y towards the top of the image ("OpenGL" / Y+). Off by
+    /// default: vanilla Skyrim maps store +Y towards the bottom ("DirectX" / Y-), measured in M9c (a curl test preferred Y- for 29 of 31
+    /// vanilla maps). The toggle stays for debugging.
     /// </summary>
     public bool NormalGreenUp
     {
@@ -159,7 +189,30 @@ public sealed class MeshViewport : OpenGlControlBase
         set => SetValue(NormalGreenUpProperty, value);
     }
 
-    /// <summary>Gets or sets a value indicating whether back faces of one-sided materials are culled (counter-clockwise front faces).</summary>
+    /// <summary>
+    /// Gets or sets a value indicating whether the NIF's tangent arrays are swapped (its "bitangents" are the +U tangents). On by default,
+    /// as measured on vanilla meshes in M9c; see <see cref="GpuMeshData.Build"/>.
+    /// </summary>
+    public bool NifTangentsSwapped
+    {
+        get => GetValue(NifTangentsSwappedProperty);
+        set => SetValue(NifTangentsSwappedProperty, value);
+    }
+
+    /// <summary>
+    /// Gets or sets a value indicating whether model-space (<c>_msn</c>) normal maps use Skyrim's channel order (X = red, Y = blue,
+    /// Z = green; measured on vanilla bodies in M9c). Off reads them as X = red, Y = green, Z = blue.
+    /// </summary>
+    public bool ModelSpaceSkyrimOrder
+    {
+        get => GetValue(ModelSpaceSkyrimOrderProperty);
+        set => SetValue(ModelSpaceSkyrimOrderProperty, value);
+    }
+
+    /// <summary>
+    /// Gets or sets a value indicating whether back faces of one-sided materials are culled. NIF triangles are counter-clockwise seen from
+    /// the front (M9c: 1,480 of 1,489 vanilla parts agree with their normals), so culling is on by default.
+    /// </summary>
     public bool CullBackFaces
     {
         get => GetValue(CullBackFacesProperty);
@@ -235,20 +288,19 @@ public sealed class MeshViewport : OpenGlControlBase
             _meshDirty = true;
             FrameMesh();
         }
-        else if (change.Property == BeforeTexturesProperty)
+        else if (change.Property == NifTangentsSwappedProperty)
         {
-            _beforeDirty = true;
-            _afterDirty |= AfterTextures is null;
+            _meshDirty = true;
             Invalidate();
         }
-        else if (change.Property == AfterTexturesProperty)
+        else if (change.Property == BeforeTexturesProperty || change.Property == AfterTexturesProperty || change.Property == PartTexturesProperty)
         {
-            _afterDirty = true;
+            _texturesDirty = true;
             Invalidate();
         }
         else if (change.Property == LightRigProperty || change.Property == SplitPositionProperty || change.Property == NormalGreenUpProperty
             || change.Property == CullBackFacesProperty || change.Property == DebugViewProperty || change.Property == ContinuousRenderingProperty
-            || change.Property == BoundsProperty)
+            || change.Property == ModelSpaceSkyrimOrderProperty || change.Property == BoundsProperty)
         {
             Invalidate();
         }
@@ -260,12 +312,16 @@ public sealed class MeshViewport : OpenGlControlBase
         ArgumentNullException.ThrowIfNull(gl);
 
         base.OnOpenGlInit(gl);
-        _meshDirty = _beforeDirty = _afterDirty = true;
+        _meshDirty = _texturesDirty = true;
 
         try
         {
             _extras = new GlExtras(gl);
             _program = BuildProgram(gl);
+            _backgroundProgram = Link(gl, MeshShaders.BackgroundVertex, MeshShaders.BackgroundFragment);
+            _backgroundBottom = gl.GetUniformLocationString(_backgroundProgram, "uBottom");
+            _backgroundTop = gl.GetUniformLocationString(_backgroundProgram, "uTop");
+            _backgroundVertexArray = gl.GenVertexArray();
 
             var extensions = gl.GetExtensions();
             _maxAnisotropy = 1f;
@@ -291,8 +347,7 @@ public sealed class MeshViewport : OpenGlControlBase
         ArgumentNullException.ThrowIfNull(gl);
 
         DeleteParts(gl);
-        DeleteTextures(gl, _beforeTextures);
-        DeleteTextures(gl, _afterTextures);
+        DeleteTextures(gl);
         if (_blackTexture != 0)
         {
             gl.DeleteTexture(_blackTexture);
@@ -305,9 +360,21 @@ public sealed class MeshViewport : OpenGlControlBase
             _program = 0;
         }
 
+        if (_backgroundProgram != 0)
+        {
+            gl.DeleteProgram(_backgroundProgram);
+            _backgroundProgram = 0;
+        }
+
+        if (_backgroundVertexArray != 0)
+        {
+            gl.DeleteVertexArray(_backgroundVertexArray);
+            _backgroundVertexArray = 0;
+        }
+
         _uniforms.Clear();
         _extras = null;
-        _meshDirty = _beforeDirty = _afterDirty = true;
+        _meshDirty = _texturesDirty = true;
         base.OnOpenGlDeinit(gl);
     }
 
@@ -318,11 +385,15 @@ public sealed class MeshViewport : OpenGlControlBase
         _parts.Clear();
         Array.Clear(_beforeTextures);
         Array.Clear(_afterTextures);
+        _partTextures.Clear();
+        _textureCache.Clear();
         _blackTexture = 0;
         _program = 0;
+        _backgroundProgram = 0;
+        _backgroundVertexArray = 0;
         _uniforms.Clear();
         _extras = null;
-        _meshDirty = _beforeDirty = _afterDirty = true;
+        _meshDirty = _texturesDirty = true;
         SetRendererInfo("OpenGL context lost; re-initialising");
         base.OnOpenGlLost();
     }
@@ -347,24 +418,27 @@ public sealed class MeshViewport : OpenGlControlBase
         _lastFrame = start;
 
         var rig = LightRig;
-        if (rig.AutoOrbitDegreesPerSecond != 0f)
-        {
-            Camera.Yaw += rig.AutoOrbitDegreesPerSecond * deltaSeconds;
-        }
+        AdvanceAutoOrbit(rig, deltaSeconds);
 
         var scaling = TopLevel.GetTopLevel(this)?.RenderScaling ?? 1.0;
         var width = Math.Max(1, (int)(Bounds.Width * scaling));
         var height = Math.Max(1, (int)(Bounds.Height * scaling));
 
+        var (bottom, top) = SceneLighting.BackgroundColors(rig);
         gl.BindFramebuffer(0x8D40, fb);
         gl.Viewport(0, 0, width, height);
-        gl.ClearColor(0.11f, 0.115f, 0.13f, 1f);
+        gl.ClearColor(bottom.X, bottom.Y, bottom.Z, 1f);
         gl.ClearDepth(1f);
         gl.DepthMask(1);
         gl.Clear(ColorBufferBit | DepthBufferBit);
 
         if (_program != 0 && _extras is { } extras)
         {
+            if (bottom != top)
+            {
+                DrawBackground(gl, extras, bottom, top);
+            }
+
             UploadDirty(gl);
             Draw(gl, extras, width, height, rig);
         }
@@ -381,6 +455,7 @@ public sealed class MeshViewport : OpenGlControlBase
         }
 
         UpdateStats(start);
+        PublishViewState(rig);
 
         if (ContinuousRendering || rig.AutoOrbitDegreesPerSecond != 0f)
         {
@@ -524,6 +599,10 @@ public sealed class MeshViewport : OpenGlControlBase
         var center = (mesh.BoundsMin + mesh.BoundsMax) / 2f;
         var radius = MathF.Max(Vector3.Distance(mesh.BoundsMin, mesh.BoundsMax) / 2f, 1e-3f);
 
+        // Fair comparison: the lighting is resolved once from one rig snapshot and set once for the whole frame. The before and after
+        // halves are drawn in the same pass with these uniforms; the shader only picks the texture set per pixel (uSplitX).
+        var lighting = SceneLighting.Resolve(rig, Camera.Yaw, center, radius);
+
         gl.UseProgram(_program);
         SetMatrix(gl, "uViewProjection", viewProjection);
         SetInt(gl, "uDiffuseBefore", 0);
@@ -535,20 +614,18 @@ public sealed class MeshViewport : OpenGlControlBase
         SetFloat(gl, "uSplitX", (float)(SplitPosition * width));
 
         SetVector(extras, "uCameraPosition", Camera.Position);
-        var azimuthOffset = rig.LightFollowsCamera ? Camera.Yaw - OrbitCamera.DefaultYaw : 0f;
-        SetVector(extras, "uKeyDirection", rig.Key.GetDirection(azimuthOffset));
-        SetVector(extras, "uKeyRadiance", rig.Key.Radiance);
-        SetVector(extras, "uSkyColor", rig.Ambient.SkyColor * rig.Ambient.Intensity);
-        SetVector(extras, "uGroundColor", rig.Ambient.GroundColor * rig.Ambient.Intensity);
-        SetVector(extras, "uTorchPosition", rig.Torch.GetPosition(center, radius));
-        SetVector(extras, "uTorchRadiance", rig.Torch.Enabled ? rig.Torch.Color * rig.Torch.Intensity : Vector3.Zero);
-        SetFloat(gl, "uTorchRadius", rig.Torch.Radius * radius);
-        SetFloat(gl, "uExposure", MathF.Pow(2f, rig.ExposureStops));
+        SetVector(extras, "uKeyDirection", lighting.KeyDirection);
+        SetVector(extras, "uKeyRadiance", lighting.KeyRadiance);
+        SetVector(extras, "uSkyColor", lighting.SkyColor);
+        SetVector(extras, "uGroundColor", lighting.GroundColor);
+        SetVector(extras, "uTorchPosition", lighting.TorchPosition);
+        SetVector(extras, "uTorchRadiance", lighting.TorchRadiance);
+        SetFloat(gl, "uTorchRadius", lighting.TorchRadius);
+        SetFloat(gl, "uExposure", lighting.Exposure);
+        SetFloat(gl, "uNormalStrength", lighting.NormalStrength);
         SetInt(gl, "uGreenUp", NormalGreenUp ? 1 : 0);
+        SetInt(gl, "uMsnSkyrimOrder", ModelSpaceSkyrimOrder ? 1 : 0);
         SetInt(gl, "uDebugView", (int)DebugView);
-
-        BindSet(gl, 0, _beforeTextures);
-        BindSet(gl, 3, _afterTextures[0] != 0 ? _afterTextures : _beforeTextures);
 
         gl.Enable(DepthTest);
         gl.DepthFunc(Lequal);
@@ -560,7 +637,7 @@ public sealed class MeshViewport : OpenGlControlBase
         {
             foreach (var part in _parts.Where(p => p.Material.AlphaBlend == blended))
             {
-                DrawPart(gl, extras, part);
+                DrawPart(gl, extras, part, lighting.SpecularScale);
             }
         }
 
@@ -573,7 +650,7 @@ public sealed class MeshViewport : OpenGlControlBase
         gl.ActiveTexture(Texture0);
     }
 
-    private void DrawPart(GlInterface gl, GlExtras extras, GpuPart part)
+    private void DrawPart(GlInterface gl, GlExtras extras, GpuPart part, float specularScale)
     {
         var material = part.Material;
         if (material.TwoSided || !CullBackFaces)
@@ -597,11 +674,16 @@ public sealed class MeshViewport : OpenGlControlBase
             gl.DepthMask(1);
         }
 
+        // The only per-half difference: which textures are bound to the before units (0-2) and the after units (3-5).
+        var (before, after) = part.PartIndex < _partTextures.Count && _partTextures[part.PartIndex] is { } own ? own : (_beforeTextures, _afterTextures);
+        BindSet(gl, 0, before);
+        BindSet(gl, 3, after);
+
         SetVector(extras, "uSpecularColor", material.SpecularColor);
-        SetFloat(gl, "uSpecularStrength", material.SpecularStrength);
+        SetFloat(gl, "uSpecularStrength", material.SpecularStrength * specularScale);
         SetFloat(gl, "uGlossiness", material.Glossiness);
         SetVector(extras, "uEmissive", material.EmissiveColor * material.EmissiveMultiple);
-        var hasGlow = material.Textures.ContainsKey(Core.Meshes.TextureSlot.Glow) && (_beforeTextures[2] != _blackTexture || _afterTextures[2] != _blackTexture);
+        var hasGlow = material.Textures.ContainsKey(TextureSlot.Glow) && (before[2] != _blackTexture || after[2] != _blackTexture);
         SetInt(gl, "uHasGlow", hasGlow ? 1 : 0);
         SetFloat(gl, "uAlpha", material.Alpha);
         SetFloat(gl, "uAlphaTest", material.AlphaTestThreshold is { } threshold ? threshold / 255f : -1f);
@@ -609,6 +691,73 @@ public sealed class MeshViewport : OpenGlControlBase
 
         gl.BindVertexArray(part.VertexArray);
         gl.DrawElements(Triangles, part.IndexCount, UnsignedInt, IntPtr.Zero);
+    }
+
+    private void DrawBackground(GlInterface gl, GlExtras extras, Vector3 bottom, Vector3 top)
+    {
+        gl.Disable(DepthTest);
+        gl.DepthMask(0);
+        gl.UseProgram(_backgroundProgram);
+        extras.Uniform3F(_backgroundBottom, bottom.X, bottom.Y, bottom.Z);
+        extras.Uniform3F(_backgroundTop, top.X, top.Y, top.Z);
+        gl.BindVertexArray(_backgroundVertexArray);
+        extras.DrawArrays(Triangles, 0, 3);
+        gl.BindVertexArray(0);
+        gl.UseProgram(0);
+        gl.DepthMask(1);
+    }
+
+    private void AdvanceAutoOrbit(LightRig rig, float deltaSeconds)
+    {
+        var step = rig.AutoOrbitDegreesPerSecond * deltaSeconds;
+        if (step == 0f)
+        {
+            return;
+        }
+
+        if (rig.AutoOrbit == AutoOrbitTarget.Camera)
+        {
+            Camera.Yaw += step;
+            return;
+        }
+
+        // Turning a light edits the rig itself, so the panel, the gizmo and the saved rig show where the light really is.
+        void Apply()
+        {
+            var current = LightRig;
+            LightRig = current.AutoOrbit switch
+            {
+                AutoOrbitTarget.KeyLight => current with { Key = current.Key with { AzimuthDegrees = LightMath.WrapDegrees(current.Key.AzimuthDegrees + step) } },
+                AutoOrbitTarget.Torch => current with { Torch = current.Torch with { OrbitAngleDegrees = LightMath.WrapDegrees(current.Torch.OrbitAngleDegrees + step) } },
+                _ => current,
+            };
+        }
+
+        if (Dispatcher.UIThread.CheckAccess())
+        {
+            Apply();
+        }
+        else
+        {
+            Dispatcher.UIThread.Post(Apply);
+        }
+    }
+
+    private void PublishViewState(LightRig rig)
+    {
+        var view = Camera.GetViewMatrix();
+        var follow = SceneLighting.FollowOffset(rig, Camera.Yaw);
+        var key = Vector3.Normalize(Vector3.TransformNormal(rig.Key.GetDirection(follow), view));
+        var torchOffset = rig.Torch.GetOffset();
+        var torch = torchOffset.LengthSquared() > 1e-8f ? Vector3.Normalize(Vector3.TransformNormal(torchOffset, view)) : Vector3.UnitZ;
+        var state = new MeshViewState(Camera.Yaw, follow, key, torch, rig.Torch.Enabled);
+        if (state == _lastViewState)
+        {
+            return;
+        }
+
+        _lastViewState = state;
+        Dispatcher.UIThread.Post(() => ViewStateChanged?.Invoke(this, state));
     }
 
     private void BindSet(GlInterface gl, int firstUnit, int[] textures)
@@ -628,15 +777,16 @@ public sealed class MeshViewport : OpenGlControlBase
             _triangleCount = 0;
             if (Mesh is { } mesh)
             {
-                foreach (var part in mesh.Parts)
+                for (var index = 0; index < mesh.Parts.Count; index++)
                 {
+                    var part = mesh.Parts[index];
                     if (part.Positions.Count == 0 || part.Indices.Count == 0)
                     {
                         continue;
                     }
 
-                    var data = GpuMeshData.Build(part);
-                    _parts.Add(UploadPart(gl, data));
+                    var data = GpuMeshData.Build(part, NifTangentsSwapped);
+                    _parts.Add(UploadPart(gl, data, index));
                     _triangleCount += data.Indices.Length / 3;
                 }
             }
@@ -644,25 +794,48 @@ public sealed class MeshViewport : OpenGlControlBase
             _meshDirty = false;
         }
 
-        if (_beforeDirty)
+        if (_texturesDirty)
         {
-            UploadSet(gl, _beforeTextures, BeforeTextures ?? PreviewTextureSet.Neutral);
-            _beforeDirty = false;
-        }
+            // Re-upload everything; an image shared between parts or halves is uploaded once (the cache is keyed by instance).
+            DeleteTextures(gl);
+            var before = BeforeTextures ?? PreviewTextureSet.Neutral;
+            UploadSet(gl, _beforeTextures, before);
+            UploadSet(gl, _afterTextures, AfterTextures ?? before);
+            foreach (var sets in PartTextures ?? [])
+            {
+                if (sets is null)
+                {
+                    _partTextures.Add(null);
+                    continue;
+                }
 
-        if (_afterDirty)
-        {
-            UploadSet(gl, _afterTextures, AfterTextures ?? BeforeTextures ?? PreviewTextureSet.Neutral);
-            _afterDirty = false;
+                var partBefore = new int[3];
+                var partAfter = new int[3];
+                UploadSet(gl, partBefore, sets.Before);
+                UploadSet(gl, partAfter, sets.After);
+                _partTextures.Add((partBefore, partAfter));
+            }
+
+            _texturesDirty = false;
         }
     }
 
     private void UploadSet(GlInterface gl, int[] textures, PreviewTextureSet set)
     {
-        DeleteTextures(gl, textures);
-        textures[0] = UploadTexture(gl, set.Diffuse, srgb: true);
-        textures[1] = UploadTexture(gl, set.Normal, srgb: false);
-        textures[2] = set.Glow is { } glow ? UploadTexture(gl, glow, srgb: true) : _blackTexture;
+        textures[0] = CachedTexture(gl, set.Diffuse, srgb: true);
+        textures[1] = CachedTexture(gl, set.Normal, srgb: false);
+        textures[2] = set.Glow is { } glow ? CachedTexture(gl, glow, srgb: true) : _blackTexture;
+    }
+
+    private int CachedTexture(GlInterface gl, TextureImage image, bool srgb)
+    {
+        if (!_textureCache.TryGetValue((image, srgb), out var texture))
+        {
+            texture = UploadTexture(gl, image, srgb);
+            _textureCache[(image, srgb)] = texture;
+        }
+
+        return texture;
     }
 
     private unsafe int UploadTexture(GlInterface gl, TextureImage image, bool srgb)
@@ -690,7 +863,7 @@ public sealed class MeshViewport : OpenGlControlBase
         return texture;
     }
 
-    private static unsafe GpuPart UploadPart(GlInterface gl, GpuMeshData data)
+    private static unsafe GpuPart UploadPart(GlInterface gl, GpuMeshData data, int partIndex)
     {
         var vertexArray = gl.GenVertexArray();
         gl.BindVertexArray(vertexArray);
@@ -718,7 +891,7 @@ public sealed class MeshViewport : OpenGlControlBase
         gl.BindVertexArray(0);
         gl.BindBuffer(ArrayBuffer, 0);
         gl.BindBuffer(ElementArrayBuffer, 0);
-        return new GpuPart(vertexArray, vertexBuffer, indexBuffer, data.Indices.Length, data.Material);
+        return new GpuPart(vertexArray, vertexBuffer, indexBuffer, data.Indices.Length, data.Material, partIndex);
     }
 
     private static void Attribute(GlInterface gl, int location, int components, int floatOffset)
@@ -727,10 +900,10 @@ public sealed class MeshViewport : OpenGlControlBase
         gl.VertexAttribPointer(location, components, Float, 0, GpuMeshData.StrideBytes, (IntPtr)(floatOffset * sizeof(float)));
     }
 
-    private int BuildProgram(GlInterface gl)
+    private static int Link(GlInterface gl, string vertexSource, string fragmentSource)
     {
         var vertex = gl.CreateShader(VertexShader);
-        var vertexError = gl.CompileShaderAndGetError(vertex, MeshShaders.Vertex);
+        var vertexError = gl.CompileShaderAndGetError(vertex, vertexSource);
         if (vertexError is not null)
         {
             gl.DeleteShader(vertex);
@@ -738,7 +911,7 @@ public sealed class MeshViewport : OpenGlControlBase
         }
 
         var fragment = gl.CreateShader(FragmentShader);
-        var fragmentError = gl.CompileShaderAndGetError(fragment, MeshShaders.Fragment);
+        var fragmentError = gl.CompileShaderAndGetError(fragment, fragmentSource);
         if (fragmentError is not null)
         {
             gl.DeleteShader(vertex);
@@ -758,6 +931,12 @@ public sealed class MeshViewport : OpenGlControlBase
             throw new InvalidOperationException($"link: {linkError}");
         }
 
+        return program;
+    }
+
+    private int BuildProgram(GlInterface gl)
+    {
+        var program = Link(gl, MeshShaders.Vertex, MeshShaders.Fragment);
         _uniforms.Clear();
         foreach (var name in UniformNames)
         {
@@ -779,17 +958,17 @@ public sealed class MeshViewport : OpenGlControlBase
         _parts.Clear();
     }
 
-    private void DeleteTextures(GlInterface gl, int[] textures)
+    private void DeleteTextures(GlInterface gl)
     {
-        for (var i = 0; i < textures.Length; i++)
+        foreach (var texture in _textureCache.Values)
         {
-            if (textures[i] != 0 && textures[i] != _blackTexture)
-            {
-                gl.DeleteTexture(textures[i]);
-            }
-
-            textures[i] = 0;
+            gl.DeleteTexture(texture);
         }
+
+        _textureCache.Clear();
+        _partTextures.Clear();
+        Array.Clear(_beforeTextures);
+        Array.Clear(_afterTextures);
     }
 
     private static unsafe TextureImage ReadFramebuffer(GlInterface gl, int width, int height)
@@ -821,8 +1000,6 @@ public sealed class MeshViewport : OpenGlControlBase
             return;
         }
 
-
-
         var stats = new MeshViewportStats(_statsFrames / window.TotalSeconds, _statsRenderMilliseconds / _statsFrames, _triangleCount);
         _statsWindowStart = _clock.Elapsed;
         _statsFrames = 0;
@@ -844,5 +1021,5 @@ public sealed class MeshViewport : OpenGlControlBase
 
     private void SetVector(GlExtras extras, string name, Vector3 value) => extras.Uniform3F(_uniforms[name], value.X, value.Y, value.Z);
 
-    private sealed record GpuPart(int VertexArray, int VertexBuffer, int IndexBuffer, int IndexCount, MeshMaterial Material);
+    private sealed record GpuPart(int VertexArray, int VertexBuffer, int IndexBuffer, int IndexCount, MeshMaterial Material, int PartIndex);
 }
