@@ -232,5 +232,55 @@ public sealed class PreflightViewModelTests : IAsyncLifetime
         Assert.Equal((1, true), (_probe.TexconvLookups, preflight.RequiredPassed));
     }
 
+    [Fact]
+    public async Task RecheckAsync_ProfileCalibratedOnLowFreeMemory_WarnsAndOffersRecalibrate()
+    {
+        // Arrange
+        _probe.Concerns.Add(new GpuProfileConcern("realesrgan-x4plus", "was calibrated with only 451 MiB of 8,192 MiB video memory free (tile 64)"));
+        var preflight = new PreflightViewModel(_session, _probe, _navigation, () => _modelOverride, calibrate: _ => Task.FromResult<string?>(null));
+
+        // Act
+        await preflight.RecheckAsync();
+
+        // Assert
+        var gpu = preflight[PreflightCheckKind.Gpu];
+        Assert.Equal((ChecklistState.Warning, PreflightFix.Recalibrate), (gpu.State, gpu.Fix));
+    }
+
+    [Fact]
+    public async Task RecalibrateAsync_FlaggedProfile_CalibratesItsFamilyInPlace()
+    {
+        // Arrange
+        var calibrated = new List<string>();
+        _probe.Concerns.Add(new GpuProfileConcern("realesrgan-x4plus", "uses tile 64"));
+        var preflight = new PreflightViewModel(_session, _probe, _navigation, () => _modelOverride, calibrate: family =>
+        {
+            calibrated.Add(family);
+            _probe.Concerns.Clear();
+            return Task.FromResult<string?>(null);
+        });
+        await preflight.RecheckAsync();
+
+        // Act
+        await preflight.RecalibrateAsync();
+
+        // Assert
+        Assert.Equal(("realesrgan-x4plus", ChecklistState.Passed), (string.Join(',', calibrated), preflight[PreflightCheckKind.Gpu].State));
+    }
+
+    [Fact]
+    public async Task RecheckAsync_FlaggedProfileWithoutCalibrator_OffersOpenSettings()
+    {
+        // Arrange
+        _probe.Concerns.Add(new GpuProfileConcern("realesrgan-x4plus", "uses tile 64"));
+        var preflight = Create();
+
+        // Act
+        await preflight.RecheckAsync();
+
+        // Assert
+        Assert.Equal(PreflightFix.OpenSettings, preflight[PreflightCheckKind.Gpu].Fix);
+    }
+
     private PreflightViewModel Create() => new(_session, _probe, _navigation, () => _modelOverride);
 }

@@ -138,6 +138,29 @@ public sealed class ProjectPreviewBackend : IPreviewBackend, IDisposable
     }
 
     /// <inheritdoc />
+    public bool HoldsGpuSessions
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _upscalers is not null;
+            }
+        }
+    }
+
+    /// <inheritdoc />
+    public void ReleaseGpu()
+    {
+        lock (_gate)
+        {
+            _upscalers?.Dispose();
+            _upscalers = null;
+            _upscalerModels = string.Empty;
+        }
+    }
+
+    /// <inheritdoc />
     public void Dispose()
     {
         lock (_gate)

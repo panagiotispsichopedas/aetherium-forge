@@ -1,3 +1,4 @@
+using AetheriumForge.App.Services;
 using AetheriumForge.Core.Imaging;
 using AetheriumForge.Core.Pipeline;
 using AetheriumForge.Core.Rules;
@@ -36,7 +37,7 @@ public sealed record PreviewRender(PreviewSample Sample, LookSettings Look, Rgba
 /// <para>Renders go through a <see cref="LatestRenderScheduler{TRequest, TResult}"/>: stale renders are cancelled and intermediate slider
 /// values are skipped.</para>
 /// </remarks>
-public sealed partial class PreviewEngine : IDisposable
+public sealed partial class PreviewEngine : IDisposable, IGpuSessionOwner
 {
     /// <summary>The largest side of a draft render.</summary>
     public const int DefaultDraftMaxSide = 768;
@@ -46,6 +47,9 @@ public sealed partial class PreviewEngine : IDisposable
 
     /// <summary>What a preview holds the GPU lock for (follows "The GPU is busy with").</summary>
     public const string GpuPurpose = "a Compare preview";
+
+    /// <summary>How long the GPU sessions stay alive after the last upscale before they are released (their video memory is freed).</summary>
+    public static readonly TimeSpan DefaultIdleGpuRelease = TimeSpan.FromSeconds(60);
 
     /// <summary>The reason shown when no project is open.</summary>
     public const string NoProjectReason = "Open a project to preview textures.";
@@ -64,6 +68,9 @@ public sealed partial class PreviewEngine : IDisposable
     private readonly IPreviewGpuGate? _gpuLock;
     private readonly Lock _sourceGate = new();
     private readonly LinkedList<(string Key, RgbaImage Image)> _sources = new();
+    private readonly Lock _idleGate = new();
+    private ITimer? _idleTimer;
+    private bool _disposed;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="PreviewEngine"/> class.
@@ -115,6 +122,21 @@ public sealed partial class PreviewEngine : IDisposable
 
     /// <summary>Gets or sets the largest side of a draft render.</summary>
     public int DraftMaxSide { get; set; } = DefaultDraftMaxSide;
+
+    /// <summary>
+    /// Gets or sets how long the GPU sessions stay alive after the last upscale (<see cref="DefaultIdleGpuRelease"/>);
+    /// <see cref="Timeout.InfiniteTimeSpan"/> keeps them until <see cref="ReleaseGpuSessionsAsync"/>.
+    /// </summary>
+    public TimeSpan IdleGpuRelease { get; set; } = DefaultIdleGpuRelease;
+
+    /// <summary>Gets or sets the clock of the idle release (tests use a fake one).</summary>
+    internal TimeProvider Clock { get; set; } = TimeProvider.System;
+
+    /// <inheritdoc />
+    public string GpuOwnerName => "Style preview";
+
+    /// <inheritdoc />
+    public bool HoldsGpuSessions => _backend.HoldsGpuSessions;
 
     /// <summary>Gets the memory cache (for diagnostics and tests).</summary>
     public PreviewMemoryCache MemoryCache => _memory;
@@ -197,6 +219,11 @@ public sealed partial class PreviewEngine : IDisposable
             }
 
             BuiltSamples++;
+            if (request.UsesModel)
+            {
+                ScheduleIdleRelease();
+            }
+
             foreach (var evicted in _memory.Add(sample))
             {
                 LogEvicted(evicted);
@@ -277,8 +304,36 @@ public sealed partial class PreviewEngine : IDisposable
     }
 
     /// <inheritdoc />
+    public async Task ReleaseGpuSessionsAsync(CancellationToken cancellationToken)
+    {
+        CancelIdleRelease();
+
+        // The gate is held for the whole build, so waiting for it waits for an upscale in flight; no upscaler is in use afterwards.
+        await _gpuGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            if (_backend.HoldsGpuSessions)
+            {
+                _backend.ReleaseGpu();
+                LogGpuReleased();
+            }
+        }
+        finally
+        {
+            _gpuGate.Release();
+        }
+    }
+
+    /// <inheritdoc />
     public void Dispose()
     {
+        lock (_idleGate)
+        {
+            _disposed = true;
+            _idleTimer?.Dispose();
+            _idleTimer = null;
+        }
+
         _renders.CancelAll();
         _gpuGate.Dispose();
     }
@@ -291,6 +346,62 @@ public sealed partial class PreviewEngine : IDisposable
         scale >= 1.0 || look.Sharpen.Amount <= 0.0
             ? look
             : look with { Sharpen = look.Sharpen with { Radius = Math.Max(0.1, look.Sharpen.Radius * scale) } };
+
+    private void ScheduleIdleRelease()
+    {
+        if (IdleGpuRelease == Timeout.InfiniteTimeSpan)
+        {
+            return;
+        }
+
+        lock (_idleGate)
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            _idleTimer ??= Clock.CreateTimer(_ => _ = ReleaseWhenIdleAsync(), null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+            _idleTimer.Change(IdleGpuRelease, Timeout.InfiniteTimeSpan);
+        }
+    }
+
+    private void CancelIdleRelease()
+    {
+        lock (_idleGate)
+        {
+            _idleTimer?.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+        }
+    }
+
+    private async Task ReleaseWhenIdleAsync()
+    {
+        try
+        {
+            // A build in flight reschedules the release when it ends; never wait for it here.
+            if (!await _gpuGate.WaitAsync(0).ConfigureAwait(false))
+            {
+                return;
+            }
+
+            try
+            {
+                if (_backend.HoldsGpuSessions)
+                {
+                    _backend.ReleaseGpu();
+                    LogGpuReleasedIdle(IdleGpuRelease.TotalSeconds);
+                }
+            }
+            finally
+            {
+                _gpuGate.Release();
+            }
+        }
+        catch (ObjectDisposedException)
+        {
+            // The app is shutting down: the backend and the gate are gone with it.
+        }
+    }
 
     private Task<PreviewRender> RenderAsync(PreviewRenderRequest request, CancellationToken cancellationToken) =>
         Task.Run(
@@ -405,6 +516,12 @@ public sealed partial class PreviewEngine : IDisposable
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Preview built for {Path} with {Model} at {Width}×{Height}")]
     private partial void LogBuilt(string path, string model, int width, int height);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Preview GPU sessions released")]
+    private partial void LogGpuReleased();
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Preview GPU sessions released after {Seconds:F0} s idle")]
+    private partial void LogGpuReleasedIdle(double seconds);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Preview cache evicted {Key}")]
     private partial void LogEvicted(string key);

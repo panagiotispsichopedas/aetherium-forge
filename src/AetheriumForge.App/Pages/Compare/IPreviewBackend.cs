@@ -27,4 +27,15 @@ public interface IPreviewBackend
     /// <param name="model">The model name.</param>
     /// <returns>The upscaler.</returns>
     IUpscaler GetUpscaler(string model);
+
+    /// <summary>Gets a value indicating whether GPU sessions (and their video memory) are alive.</summary>
+    bool HoldsGpuSessions => false;
+
+    /// <summary>
+    /// Disposes the GPU sessions so their video memory is freed; the next <see cref="GetUpscaler"/> creates them again. Callers must make
+    /// sure no upscaler from <see cref="GetUpscaler"/> is running.
+    /// </summary>
+    void ReleaseGpu()
+    {
+    }
 }

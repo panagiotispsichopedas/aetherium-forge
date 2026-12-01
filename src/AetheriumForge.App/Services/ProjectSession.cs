@@ -240,6 +240,39 @@ public sealed partial class ProjectSession : IScanProjectSession, IDisposable
     }
 
     /// <inheritdoc />
+    public async Task RemoveRecentAsync(string projectFolder, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(projectFolder);
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await LoadRecentAsync(cancellationToken).ConfigureAwait(false);
+            var remaining = _recent.Where(folder => !string.Equals(folder, projectFolder, StringComparison.OrdinalIgnoreCase)).ToList();
+            if (remaining.Count == _recent.Count)
+            {
+                return;
+            }
+
+            _recent = remaining;
+            if (string.Equals(_last, projectFolder, StringComparison.OrdinalIgnoreCase))
+            {
+                _last = remaining.FirstOrDefault();
+            }
+
+            await _settings.SaveAsync(new AppSettings { RecentProjects = _recent, LastProject = _last }, CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SqliteException)
+        {
+            // Only the list could not be saved; it is updated in memory and shows correctly until the app restarts.
+            LogSettingsSaveFailed(_logger, ex, _settings.FilePath);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    /// <inheritdoc />
     public async Task<bool> ReopenLastAsync(CancellationToken cancellationToken = default)
     {
         await EnterAsync(cancellationToken).ConfigureAwait(false);

@@ -274,9 +274,7 @@ public sealed partial class ShellStatusViewModel : ObservableObject, IDisposable
         _ => "Idle",
     };
 
-    private static string FormatEta(TimeSpan eta) => eta.TotalHours >= 1
-        ? string.Create(CultureInfo.CurrentCulture, $"{(int)eta.TotalHours}h {eta.Minutes:D2}m")
-        : string.Create(CultureInfo.CurrentCulture, $"{eta.Minutes}m {eta.Seconds:D2}s");
+    private static string FormatEta(TimeSpan eta) => DisplayFormat.Eta(eta);
 
     private void OnSessionChanged(object? sender, EventArgs e) => _postToUi(() => ApplyProject(_session?.Current));
 

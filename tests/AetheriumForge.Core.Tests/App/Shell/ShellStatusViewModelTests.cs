@@ -61,7 +61,7 @@ public sealed class ShellStatusViewModelTests : IAsyncDisposable
 
         status.ApplyProgress(Progress(PipelineState.Running, done: 1, failed: 0, remaining: 3, eta: TimeSpan.FromSeconds(95)));
 
-        Assert.Equal("Forging 25% · ETA 1m 35s", status.RunText);
+        Assert.Equal("Forging 25% · ETA ~1 min 35 s", status.RunText);
     }
 
     [Fact]

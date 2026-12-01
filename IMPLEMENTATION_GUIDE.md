@@ -279,6 +279,8 @@ Also skip cubemaps (caps2 `0x200`).
 
 **Target size:** `target = min(cap, sourceMax × maxFactor)`. Skip if `sourceMax ≥ cap` or `sourceMax < minSource`. Keep the aspect ratio.
 
+**Skipped textures are the user's decision:** `includeSkipped` (optional, omitted when empty) lists the skip reasons to forge anyway: `TooSmall` (below `minSource`), `SkippedKind` (model-space normals, environment maps, skin tints) and `AlreadyAtCap` (forged at their own size: `target = sourceMax`, AI detail without enlarging). Cube maps (`Cubemap`) are not includable: the pipeline handles 2D textures only. The choice lives in Style → Matching → All groups (one checkbox per reason with its live count), because that section already owns the rule-wide settings and Style's Apply re-evaluates the jobs, confirms changes to finished textures and updates the counts, estimate and queue. The Project summary keeps the per-reason counts and links there ("Choose…").
+
 **Automatic small/large separation:** besides path patterns, a rule can match on source size (`sourceMax <= 512`) or kind. The Rules screen shows live counts per group before any processing.
 
 ### Look (artistic direction per group)
@@ -364,6 +366,9 @@ Runs on first launch, when the GPU or driver changes, or on request (Settings �
 3. **Precision:** if the FP16 model exists, run a short benchmark of FP16 against FP32 at the same tile and keep the faster. FP16 normally wins on RTX-class GPUs; Pascal (GTX 10xx) normally keeps FP32.
 4. **Tile size:** starting from a size estimated from the budget, run one tile, measure peak memory use, and grow or halve until it stays below about 80 % of the budget. The upscaler still halves the tile when the GPU runs out of memory at run time.
 5. **Throughput:** record seconds per megapixel. This seeds the ETA (§11).
+   The profile also stores the free video memory at calibration time (`freeVideoMemoryMiB`) and the tile of the profile it replaced (`previousTileSize`); both are optional, so older `gpu-profiles.json` files still load.
+
+**The app never holds the GPU against itself.** The Style preview keeps its ONNX/DirectML sessions only while it is used: they are released after 60 s idle, when the user leaves Style, before a forge run takes the GPU lock, and before a calibration measures (`IGpuSessionOwner` / `IAppGpuReleaser`). Calibration works from Models & GPU, Settings and the Forge pre-flight (Recalibrate) and is refused only while a forge run is active. A calibration that finds less than half of the dedicated memory free and picks a tile at most half the stored one does not replace the stored profile; the pre-flight flags a profile calibrated on low free memory, one far below its previous tile, or a 64-pixel tile on a 4 GB+ GPU, and offers Recalibrate in place. Memory warnings name this app's own use (a forge run, the Style preview) instead of blaming other processes.
 6. **Default model:** low tier (integrated GPU or under 4 GB of dedicated memory) recommends a compact model (for example `realesr-general-x4v3`); otherwise `realesrgan-x4plus`. This only sets the first-run defaults for the groups; the Rules screen keeps the per-group choice.
 
 DXGI interop lives in a separate `AetheriumForge.Native` project that uses `LibraryImport` with `AllowUnsafeBlocks`, so Core stays free of unsafe code (§4.2).
@@ -498,6 +503,13 @@ The app follows the workflow, not the build order. The left rail is a **stepper*
   - "Relief" for normal strength, "Shine" for specular scale (in every UI string, including the Look rows and the look summaries).
   - "Fast preview" (not "draft"). Since phase B the preview renders only on Render, so no draft render is shown to the user.
   - Core APIs and database columns keep their names (`Cap`, `MaxFactor`, `NormalStrength`, `SpecularScale`, the gap set).
+
+### Walkthrough fixes (2026-12-01)
+
+- **One run notice per page.** A page shows at most one run-state notice (the shell's forging banner on Project and Style, "State: Running" on Forge, the Settings banner); every control a run locks explains itself in its disabled tooltip.
+- **One formatter.** Counts use the current culture (`DisplayFormat.Count`), every ETA goes through `EtaFormatter` (`DisplayFormat.Eta`).
+- **Project:** a project is a folder (`forge.db` with the scan and jobs, `work\`, `output\`; no separate project file). Scan and Prototype import share one row; "Rescan open project" shows only when Scan would target another folder; missing recent projects are hidden and each entry has a ×.
+- **Style:** the preview never opens empty (a sample is picked when Style opens; otherwise an empty state says what to do); each group expands to its textures, 100 at a time; a diffuse travels with its `_n` normal map and the **Lit** channel shades it with that normal map (before and after). Results show in the action bar, dismissible and self-hiding.
 
 ### Screen contents (as built in M4/M5; the structure above regroups them)
 

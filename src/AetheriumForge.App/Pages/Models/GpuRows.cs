@@ -47,6 +47,7 @@ public sealed partial class GpuFamilyRow : ObservableObject
     /// <summary>Gets or sets a value indicating whether Calibrate is enabled (no calibration or pipeline run in progress).</summary>
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(CalibrateCommand))]
+    [NotifyPropertyChangedFor(nameof(CalibrateToolTip))]
     private bool _canCalibrate;
 
     /// <summary>
@@ -78,6 +79,11 @@ public sealed partial class GpuFamilyRow : ObservableObject
     public string ProfileText => Profile is { } profile
         ? $"{ModelFormatting.Precision(profile.Precision)}, tile {profile.TileSize}, {ModelFormatting.Number(profile.SecondsPerMegapixel, "0.00")} s/MP, calibrated {profile.CalibratedAt.ToLocalTime():yyyy-MM-dd HH:mm}"
         : NeedsRecalibration ? "Recalibration needed (driver changed)" : "Not calibrated";
+
+    /// <summary>Gets the calibrate button's tooltip: what it does, or why it is disabled.</summary>
+    public string CalibrateToolTip => CanCalibrate || _owner.CalibrateLockedReason is not { } reason
+        ? "Measure precision, tile size and throughput on this GPU (about a minute). The app frees its own preview GPU memory first; close games and GPU-heavy apps."
+        : reason;
 
     /// <summary>Gets the calibrate button label.</summary>
     public string CalibrateLabel => Profile is null && !NeedsRecalibration ? "Calibrate" : "Recalibrate";
