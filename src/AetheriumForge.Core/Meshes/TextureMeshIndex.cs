@@ -220,6 +220,80 @@ public sealed partial class TextureMeshIndex : ITextureMeshIndex, IDisposable
         return await Task.Run(() => handle.Reader.ReadFile(entry), cancellationToken).ConfigureAwait(false);
     }
 
+    /// <summary>
+    /// Finds indexed meshes whose path contains <paramref name="text"/> (case-insensitive; <c>/</c> matches <c>\</c>): vanilla first,
+    /// Skyrim LE (legacy) meshes last, then by path.
+    /// </summary>
+    /// <param name="text">The text to look for; leading and trailing spaces are ignored.</param>
+    /// <param name="limit">The most meshes to return.</param>
+    /// <param name="cancellationToken">Cancellation.</param>
+    /// <returns>The matching meshes; empty for an empty text.</returns>
+    public async Task<IReadOnlyList<MeshEntry>> SearchMeshesAsync(string text, int limit, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        ArgumentOutOfRangeException.ThrowIfLessThan(limit, 1);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        var needle = text.Trim().Replace('/', '\\').ToLowerInvariant();
+        if (needle.Length == 0)
+        {
+            return [];
+        }
+
+        var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await using (connection.ConfigureAwait(false))
+        {
+            var command = connection.CreateCommand();
+            await using (command.ConfigureAwait(false))
+            {
+                // instr() matches literally (no LIKE wildcards); stored paths are canonical lowercase.
+                command.CommandText = """
+                    SELECT path, origin, is_vanilla, legacy
+                    FROM mesh_file
+                    WHERE instr(path, $needle) > 0
+                    ORDER BY is_vanilla DESC, legacy, path
+                    LIMIT $limit;
+                    """;
+                command.Parameters.AddWithValue("$needle", needle);
+                command.Parameters.AddWithValue("$limit", limit);
+                var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+                await using (reader.ConfigureAwait(false))
+                {
+                    var meshes = new List<MeshEntry>();
+                    while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+                    {
+                        meshes.Add(new MeshEntry(reader.GetString(0), reader.GetString(1), reader.GetInt64(2) != 0, reader.GetInt64(3) != 0));
+                    }
+
+                    return meshes;
+                }
+            }
+        }
+    }
+
+    /// <summary>Counts the indexed meshes.</summary>
+    /// <param name="cancellationToken">Cancellation.</param>
+    /// <returns>All indexed meshes and the vanilla ones (both 0 before the first build).</returns>
+    public async Task<(long Meshes, long Vanilla)> CountMeshesAsync(CancellationToken cancellationToken)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await using (connection.ConfigureAwait(false))
+        {
+            var command = connection.CreateCommand();
+            await using (command.ConfigureAwait(false))
+            {
+                command.CommandText = "SELECT count(*), coalesce(sum(is_vanilla), 0) FROM mesh_file;";
+                var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+                await using (reader.ConfigureAwait(false))
+                {
+                    return await reader.ReadAsync(cancellationToken).ConfigureAwait(false) ? (reader.GetInt64(0), reader.GetInt64(1)) : (0, 0);
+                }
+            }
+        }
+    }
+
     /// <summary>Closes the archives opened by <see cref="LoadMeshAsync"/>.</summary>
     public void Dispose()
     {

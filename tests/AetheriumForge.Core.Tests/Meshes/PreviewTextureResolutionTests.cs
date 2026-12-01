@@ -22,6 +22,24 @@ public sealed class PreviewTextureResolutionTests
     }
 
     [Fact]
+    public void Plan_FinishedFileAndPreview_FinishedFileWins()
+    {
+        var upscaled = Path.Combine(Output, Diffuse);
+
+        var plan = PreviewTextureResolution.Plan(TextureSlot.Diffuse, Diffuse, _ => Vanilla, Output, path => path == upscaled, _ => true);
+
+        Assert.Equal(AfterTextureSource.Upscaled, plan.After);
+    }
+
+    [Fact]
+    public void Plan_OnlyPreview_AfterIsPreview()
+    {
+        var plan = PreviewTextureResolution.Plan(TextureSlot.Diffuse, Diffuse, _ => Vanilla, Output, _ => false, path => path == Diffuse);
+
+        Assert.Equal(AfterTextureSource.Preview, plan.After);
+    }
+
+    [Fact]
     public void Plan_OnlyVanilla_AfterIsSameAsBefore()
     {
         var plan = PreviewTextureResolution.Plan(TextureSlot.Diffuse, Diffuse, _ => Vanilla, Output, _ => false);

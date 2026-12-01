@@ -13,6 +13,9 @@ public enum AfterTextureSource
 
     /// <summary>Neither the load order nor the output folder has the texture: both halves show a neutral placeholder.</summary>
     Missing = 2,
+
+    /// <summary>No finished file, but an on-demand preview upscale (M9d "Upscale this mesh's textures").</summary>
+    Preview = 3,
 }
 
 /// <summary>
@@ -22,10 +25,15 @@ public enum AfterTextureSource
 /// <param name="TexturePath">The canonical texture path.</param>
 /// <param name="Before">The copy the game loads, or <see langword="null"/> when the load order has none.</param>
 /// <param name="UpscaledFile">The finished upscaled file, or <see langword="null"/> when there is none yet.</param>
-public sealed record PreviewTexturePlan(TextureSlot Slot, string TexturePath, TextureOrigin? Before, string? UpscaledFile)
+/// <param name="HasPreview">Whether an on-demand preview upscale exists (used only when there is no finished file).</param>
+public sealed record PreviewTexturePlan(TextureSlot Slot, string TexturePath, TextureOrigin? Before, string? UpscaledFile, bool HasPreview = false)
 {
-    /// <summary>Gets what "after" shows.</summary>
-    public AfterTextureSource After => UpscaledFile is not null ? AfterTextureSource.Upscaled : Before is not null ? AfterTextureSource.SameAsBefore : AfterTextureSource.Missing;
+    /// <summary>Gets what "after" shows: the finished output file, else the on-demand preview, else the same as before.</summary>
+    public AfterTextureSource After =>
+        UpscaledFile is not null ? AfterTextureSource.Upscaled
+        : HasPreview ? AfterTextureSource.Preview
+        : Before is not null ? AfterTextureSource.SameAsBefore
+        : AfterTextureSource.Missing;
 }
 
 /// <summary>
@@ -52,8 +60,15 @@ public static class PreviewTextureResolution
     /// <param name="locate">Finds the winning copy in the load order (usually <see cref="LoadOrderTextureLocator.Locate"/>).</param>
     /// <param name="outputRoot">The project's output folder, or <see langword="null"/> when there is no project.</param>
     /// <param name="fileExists">Tells whether a file exists; defaults to <see cref="File.Exists(string)"/>.</param>
-    /// <returns>The plan.</returns>
-    public static PreviewTexturePlan Plan(TextureSlot slot, string texturePath, Func<string, TextureOrigin?> locate, string? outputRoot, Func<string, bool>? fileExists = null)
+    /// <param name="hasPreview">Tells whether an on-demand preview upscale exists for a canonical path; <see langword="null"/> means none.</param>
+    /// <returns>The plan: the finished output file first, then the preview, then the same as before.</returns>
+    public static PreviewTexturePlan Plan(
+        TextureSlot slot,
+        string texturePath,
+        Func<string, TextureOrigin?> locate,
+        string? outputRoot,
+        Func<string, bool>? fileExists = null,
+        Func<string, bool>? hasPreview = null)
     {
         ArgumentNullException.ThrowIfNull(texturePath);
         ArgumentNullException.ThrowIfNull(locate);
@@ -61,7 +76,8 @@ public static class PreviewTextureResolution
         fileExists ??= File.Exists;
         var canonical = MeshPaths.CanonicalTexture(texturePath);
         var upscaled = string.IsNullOrWhiteSpace(outputRoot) ? null : UpscaledPath(outputRoot, canonical);
-        return new PreviewTexturePlan(slot, canonical, locate(canonical), upscaled is not null && fileExists(upscaled) ? upscaled : null);
+        var finished = upscaled is not null && fileExists(upscaled) ? upscaled : null;
+        return new PreviewTexturePlan(slot, canonical, locate(canonical), finished, finished is null && hasPreview?.Invoke(canonical) == true);
     }
 }
 
@@ -109,7 +125,20 @@ public sealed class MeshPreviewTextureLoader
     /// <param name="slots">The slots to load (the preview draws diffuse, normal and glow).</param>
     /// <param name="cancellationToken">Cancels between textures.</param>
     /// <returns>Per part (in <see cref="PreviewMesh.Parts"/> order), the loaded slots.</returns>
-    public async Task<IReadOnlyList<IReadOnlyDictionary<TextureSlot, LoadedPreviewTexture>>> LoadAsync(PreviewMesh mesh, IReadOnlyCollection<TextureSlot> slots, CancellationToken cancellationToken = default)
+    public Task<IReadOnlyList<IReadOnlyDictionary<TextureSlot, LoadedPreviewTexture>>> LoadAsync(PreviewMesh mesh, IReadOnlyCollection<TextureSlot> slots, CancellationToken cancellationToken = default) =>
+        LoadAsync(mesh, slots, null, cancellationToken);
+
+    /// <summary>Decodes the given slots of every part; where no finished file exists, an on-demand preview upscale is "after".</summary>
+    /// <param name="mesh">The mesh.</param>
+    /// <param name="slots">The slots to load (the preview draws diffuse, normal and glow).</param>
+    /// <param name="previews">On-demand preview upscales by canonical texture path, or <see langword="null"/>.</param>
+    /// <param name="cancellationToken">Cancels between textures.</param>
+    /// <returns>Per part (in <see cref="PreviewMesh.Parts"/> order), the loaded slots.</returns>
+    public async Task<IReadOnlyList<IReadOnlyDictionary<TextureSlot, LoadedPreviewTexture>>> LoadAsync(
+        PreviewMesh mesh,
+        IReadOnlyCollection<TextureSlot> slots,
+        IReadOnlyDictionary<string, RgbaImage>? previews,
+        CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(mesh);
         ArgumentNullException.ThrowIfNull(slots);
@@ -127,9 +156,14 @@ public sealed class MeshPreviewTextureLoader
                     continue;
                 }
 
-                var plan = PreviewTextureResolution.Plan(slot, path, _locator.Locate, _outputRoot);
+                var plan = PreviewTextureResolution.Plan(slot, path, _locator.Locate, _outputRoot, hasPreview: previews is null ? null : previews.ContainsKey);
                 var before = plan.Before is null ? (null, "not in the load order") : await DecodeCachedAsync(decoded, $"before|{plan.TexturePath}", () => DecodeWinnerAsync(plan.TexturePath, cancellationToken)).ConfigureAwait(false);
-                var after = plan.UpscaledFile is { } file ? await DecodeCachedAsync(decoded, $"after|{file}", () => DecodeFileAsync(file, cancellationToken)).ConfigureAwait(false) : before;
+                (RgbaImage? Image, string? Error) after = plan.After switch
+                {
+                    AfterTextureSource.Upscaled => await DecodeCachedAsync(decoded, $"after|{plan.UpscaledFile}", () => DecodeFileAsync(plan.UpscaledFile!, cancellationToken)).ConfigureAwait(false),
+                    AfterTextureSource.Preview => (previews![plan.TexturePath], null),
+                    _ => before,
+                };
                 loaded[slot] = new LoadedPreviewTexture(plan, before.Image, after.Image, before.Error ?? after.Error);
             }
 

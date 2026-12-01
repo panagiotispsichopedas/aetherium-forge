@@ -3,6 +3,7 @@ using AetheriumForge.App.Services;
 using AetheriumForge.Core.Jobs;
 using AetheriumForge.Core.Projects;
 using AetheriumForge.Core.Rules;
+using AetheriumForge.Core.Tests.App.Style;
 
 namespace AetheriumForge.Core.Tests.App.Scan;
 
@@ -192,6 +193,35 @@ public sealed class ScanViewModelTests
         await viewModel.ScanCommand.ExecuteAsync(null);
 
         Assert.Equal((100d, false), (viewModel.ProgressValue, viewModel.IsScanning));
+    }
+
+    [Fact]
+    public async Task Scan_Completes_StartsTheMeshIndexBuild()
+    {
+        var meshIndex = new CountingMeshIndexBuilder();
+        var viewModel = new ScanViewModel(_environment, _session, _navigation, _picker, _runner, postToUi: action => action(), meshIndex: meshIndex);
+        await viewModel.InitializeAsync();
+        await viewModel.ProfileLoad;
+        await viewModel.ProjectFolderLoad;
+
+        await viewModel.ScanCommand.ExecuteAsync(null);
+
+        Assert.Equal(1, meshIndex.Starts);
+    }
+
+    [Fact]
+    public async Task Scan_ScannerThrows_DoesNotStartTheMeshIndexBuild()
+    {
+        _environment.ScanError = new InvalidDataException("bad archive");
+        var meshIndex = new CountingMeshIndexBuilder();
+        var viewModel = new ScanViewModel(_environment, _session, _navigation, _picker, _runner, postToUi: action => action(), meshIndex: meshIndex);
+        await viewModel.InitializeAsync();
+        await viewModel.ProfileLoad;
+        await viewModel.ProjectFolderLoad;
+
+        await viewModel.ScanCommand.ExecuteAsync(null);
+
+        Assert.Equal(0, meshIndex.Starts);
     }
 
     [Fact]

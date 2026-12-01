@@ -126,7 +126,8 @@ public static class AppHost
             sp.GetService<IForgeRunner>(),
             sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<Pages.Scan.ScanViewModel>>(),
             unsaved: sp.GetRequiredService<IUnsavedChangesGuard>(),
-            prototypeImport: sp.GetService<Pages.Scan.PrototypeImportViewModel>()));
+            prototypeImport: sp.GetService<Pages.Scan.PrototypeImportViewModel>(),
+            meshIndex: sp.GetService<IMeshIndexBuilder>()));
         services.AddSingleton<ScanPagePlaceholder>(sp => new ScanPagePlaceholder(sp.GetRequiredService<Pages.Scan.ScanViewModel>()));
 
         // ── PAGE: Queue ──
@@ -196,7 +197,23 @@ public static class AppHost
             sp.GetService<AetheriumForge.App.Pages.Rules.IStyleSelection>(),
             sp.GetRequiredService<Pages.Compare.ICompareDialogs>(),
             sp.GetRequiredService<INavigationService>(),
-            sp.GetRequiredService<Pages.Compare.PreviewEngine>()));
+            sp.GetRequiredService<Pages.Compare.PreviewEngine>(),
+            sp.GetRequiredService<Pages.Style.MeshPreviewViewModel>()));
+
+        // ── M9d: the 3D mesh preview of Style ── the mesh index lives in the open project's forge.db; built after a scan or on request.
+        services.AddSingleton(sp => new ProjectMeshService(
+            sp.GetRequiredService<IProjectSession>(),
+            sp.GetRequiredService<Core.Meshes.TextureMeshIndexFactory>(),
+            sp.GetRequiredService<Core.Meshes.INifReader>(),
+            () => sp.GetRequiredService<Pages.Compare.ProjectPreviewBackend>().Codec,
+            sp.GetService<Microsoft.Extensions.Logging.ILogger<ProjectMeshService>>()));
+        services.AddSingleton<IProjectMeshes>(sp => sp.GetRequiredService<ProjectMeshService>());
+        services.AddSingleton<IMeshIndexBuilder>(sp => sp.GetRequiredService<ProjectMeshService>());
+        services.AddSingleton(sp => new Pages.Style.MeshPreviewViewModel(
+            sp.GetRequiredService<IProjectMeshes>(),
+            new Pages.Style.PreviewMeshTextureUpscaler(sp.GetRequiredService<Pages.Compare.PreviewEngine>(), sp.GetRequiredService<Pages.Compare.ICompareProjectData>()),
+            sp.GetService<Rendering.Lighting.ILightRigStore>(),
+            sp.GetService<Microsoft.Extensions.Logging.ILogger<Pages.Style.MeshPreviewViewModel>>()));
 
         // ── WORKSPACE: Forge (M5b phase B) ── pre-flight, Run and Queue in one page.
         services.AddSingleton<Pages.Forge.IPreflightProbe>(sp => new Pages.Forge.PreflightProbe(
@@ -270,7 +287,8 @@ public static class AppHost
             sp.GetRequiredService<INavigationService>(),
             sp.GetRequiredService<IReadOnlyDictionary<AppPage, object>>(),
             sp.GetRequiredService<ShellStatusViewModel>(),
-            sp.GetRequiredService<WalkthroughViewModel>()));
+            sp.GetRequiredService<WalkthroughViewModel>(),
+            sp.GetService<IProjectMeshes>()));
         services.AddSingleton<MainWindow>();
 
         return builder.Build();

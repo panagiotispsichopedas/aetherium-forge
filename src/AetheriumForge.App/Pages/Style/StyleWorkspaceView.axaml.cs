@@ -1,5 +1,8 @@
+using System.ComponentModel;
 using AetheriumForge.App.Pages.Compare;
 using AetheriumForge.App.Pages.Rules;
+using AetheriumForge.Rendering.Controls;
+using AetheriumForge.Rendering.Viewport;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
@@ -11,6 +14,8 @@ namespace AetheriumForge.App.Pages.Style;
 /// View for <see cref="StyleWorkspaceViewModel"/>. Code-behind only handles pointer gestures bindings cannot express: dragging a group's
 /// handle to reorder it, and in the preview viewport dragging the split line, panning, zooming with the mouse wheel and the preview keys
 /// (<see cref="PreviewKeys"/>: arrows pan, <c>+</c>/<c>-</c> zoom, <c>[</c>/<c>]</c> move the split) while the viewport has the focus.
+/// In the 3D mesh view it hands the mesh, textures and settings of <see cref="MeshPreviewViewModel"/> to the GL viewport (which has no
+/// bindable view model), keeps its split in step with the 2D one, and hosts the <see cref="LightingPanel"/>.
 /// </summary>
 public sealed partial class StyleWorkspaceView : UserControl
 {
@@ -20,6 +25,10 @@ public sealed partial class StyleWorkspaceView : UserControl
     private DragMode _drag;
     private Point _lastPointer;
     private RuleGroupViewModel? _draggedGroup;
+    private MeshPreviewViewModel? _mesh;
+    private CompareViewModel? _meshCompare;
+    private LightingPanel? _lighting;
+    private bool _lightingInitialized;
 
     /// <summary>Initializes a new instance of the <see cref="StyleWorkspaceView"/> class.</summary>
     public StyleWorkspaceView()
@@ -43,6 +52,14 @@ public sealed partial class StyleWorkspaceView : UserControl
         GroupsList.AddHandler(PointerMovedEvent, OnGroupsPointerMoved, RoutingStrategies.Tunnel);
         GroupsList.AddHandler(PointerReleasedEvent, OnGroupsPointerReleased, RoutingStrategies.Tunnel);
         GroupsList.PointerCaptureLost += (_, _) => _draggedGroup = null;
+
+        MeshPanel.Viewport.PropertyChanged += (_, e) =>
+        {
+            if (e.Property == MeshViewport.SplitPositionProperty && _meshCompare is { } compare && Math.Abs(compare.Split - MeshPanel.Viewport.SplitPosition) > 1e-6)
+            {
+                compare.Split = MeshPanel.Viewport.SplitPosition;
+            }
+        };
     }
 
     private enum DragMode
@@ -55,6 +72,24 @@ public sealed partial class StyleWorkspaceView : UserControl
     private StyleWorkspaceViewModel? ViewModel => DataContext as StyleWorkspaceViewModel;
 
     private CompareViewModel? Preview => ViewModel?.Compare;
+
+    /// <inheritdoc />
+    protected override void OnDataContextChanged(EventArgs e)
+    {
+        base.OnDataContextChanged(e);
+        AttachMesh(ViewModel);
+    }
+
+    /// <inheritdoc />
+    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnDetachedFromVisualTree(e);
+        if (_lighting is { } lighting)
+        {
+            // Saves the last-used rig now instead of after the save delay.
+            _ = lighting.FlushAsync();
+        }
+    }
 
     /// <inheritdoc />
     protected override void OnLoaded(RoutedEventArgs e)
@@ -78,6 +113,123 @@ public sealed partial class StyleWorkspaceView : UserControl
 
         await preview.EnsureSampleAsync();
     }
+
+    private static async Task InitializeLightingAsync(LightingPanel lighting, Rendering.Lighting.ILightRigStore store)
+    {
+        // The panel reports store failures through StoreError; a failure here never takes the page down.
+        await lighting.InitializeAsync(store);
+    }
+
+    private static string AfterLabel(MeshPreviewViewModel mesh) => mesh.AfterState == MeshAfterState.None ? "After" : mesh.AfterText;
+
+    private void AttachMesh(StyleWorkspaceViewModel? workspace)
+    {
+        if (_mesh is not null)
+        {
+            _mesh.PropertyChanged -= OnMeshChanged;
+        }
+
+        if (_meshCompare is not null)
+        {
+            _meshCompare.PropertyChanged -= OnMeshCompareChanged;
+        }
+
+        _mesh = workspace?.Mesh;
+        _meshCompare = _mesh is null ? null : workspace!.Compare;
+        if (_mesh is not { } mesh || _meshCompare is not { } compare)
+        {
+            return;
+        }
+
+        mesh.PropertyChanged += OnMeshChanged;
+        compare.PropertyChanged += OnMeshCompareChanged;
+        if (_lighting is null)
+        {
+            _lighting = new LightingPanel();
+            _lighting.AttachTo(MeshPanel.Viewport);
+            _lighting.StoreError += (_, message) => mesh.ReportLightingError(message);
+            LightingHost.Content = _lighting;
+        }
+
+        if (!_lightingInitialized && mesh.LightRigStore is { } store)
+        {
+            _lightingInitialized = true;
+            _ = InitializeLightingAsync(_lighting, store);
+        }
+
+        var viewport = MeshPanel.Viewport;
+        viewport.SplitPosition = compare.Split;
+        viewport.DragRotatesObject = mesh.RotateObject;
+        viewport.NormalGreenUp = mesh.NormalGreenUp;
+        viewport.NifTangentsSwapped = mesh.NifTangentsSwapped;
+        viewport.ModelSpaceSkyrimOrder = mesh.ModelSpaceSkyrimOrder;
+        viewport.CullBackFaces = mesh.CullBackFaces;
+        MeshPanel.Indicator.IsVisible = mesh.ShowLightIndicator;
+        MeshPanel.Overlay.AfterLabel = AfterLabel(mesh);
+        viewport.PartTextures = mesh.PartTextures;
+        viewport.Mesh = mesh.Mesh;
+    }
+
+    private void OnMeshChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (_mesh is not { } mesh)
+        {
+            return;
+        }
+
+        var viewport = MeshPanel.Viewport;
+        switch (e.PropertyName)
+        {
+            case nameof(MeshPreviewViewModel.Mesh):
+                viewport.PartTextures = mesh.PartTextures;
+                viewport.Mesh = mesh.Mesh;
+                if (mesh.Mesh is not null)
+                {
+                    viewport.ResetCamera();
+                }
+
+                break;
+            case nameof(MeshPreviewViewModel.PartTextures):
+                viewport.PartTextures = mesh.PartTextures;
+                break;
+            case nameof(MeshPreviewViewModel.AfterState):
+                MeshPanel.Overlay.AfterLabel = AfterLabel(mesh);
+                break;
+            case nameof(MeshPreviewViewModel.RotateObject):
+                viewport.DragRotatesObject = mesh.RotateObject;
+                break;
+            case nameof(MeshPreviewViewModel.NormalGreenUp):
+                viewport.NormalGreenUp = mesh.NormalGreenUp;
+                break;
+            case nameof(MeshPreviewViewModel.NifTangentsSwapped):
+                viewport.NifTangentsSwapped = mesh.NifTangentsSwapped;
+                break;
+            case nameof(MeshPreviewViewModel.ModelSpaceSkyrimOrder):
+                viewport.ModelSpaceSkyrimOrder = mesh.ModelSpaceSkyrimOrder;
+                break;
+            case nameof(MeshPreviewViewModel.CullBackFaces):
+                viewport.CullBackFaces = mesh.CullBackFaces;
+                break;
+            case nameof(MeshPreviewViewModel.ShowLightIndicator):
+                MeshPanel.Indicator.IsVisible = mesh.ShowLightIndicator;
+                break;
+            case nameof(MeshPreviewViewModel.IsActive) when !mesh.IsActive && _lighting is { } lighting:
+                _ = lighting.FlushAsync();
+                break;
+        }
+    }
+
+    private void OnMeshCompareChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(CompareViewModel.Split) && _meshCompare is { } compare && Math.Abs(compare.Split - MeshPanel.Viewport.SplitPosition) > 1e-6)
+        {
+            MeshPanel.Viewport.SplitPosition = compare.Split;
+        }
+    }
+
+    private void OnFrameMeshClick(object? sender, RoutedEventArgs e) => MeshPanel.Viewport.FrameMesh();
+
+    private void OnResetMeshViewClick(object? sender, RoutedEventArgs e) => MeshPanel.Viewport.ResetCamera();
 
     private void OnSliderDoubleTapped(object? sender, TappedEventArgs e)
     {

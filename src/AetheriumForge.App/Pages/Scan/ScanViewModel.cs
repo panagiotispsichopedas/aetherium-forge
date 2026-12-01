@@ -24,6 +24,7 @@ public sealed partial class ScanViewModel : ObservableObject
     private static readonly ScanPhase[] Phases = Enum.GetValues<ScanPhase>();
 
     private readonly IScanEnvironment _environment;
+    private readonly IMeshIndexBuilder? _meshIndex;
     private readonly IScanProjectSession _session;
     private readonly INavigationService _navigation;
     private readonly IFolderPicker _folderPicker;
@@ -49,6 +50,7 @@ public sealed partial class ScanViewModel : ObservableObject
     /// <param name="postToUi">Runs an action on the UI thread; <see langword="null"/> uses <see cref="Dispatcher.UIThread"/>. Tests pass an inline runner.</param>
     /// <param name="unsaved">Asks before scanning, rescanning or opening a project drops unsaved Style edits; <see langword="null"/> never asks.</param>
     /// <param name="prototypeImport">"Import from prototype…" (M7); <see langword="null"/> hides it.</param>
+    /// <param name="meshIndex">Builds the project's mesh index in the background after a scan (M9d); <see langword="null"/> builds none.</param>
     public ScanViewModel(
         IScanEnvironment environment,
         IScanProjectSession session,
@@ -58,7 +60,8 @@ public sealed partial class ScanViewModel : ObservableObject
         ILogger<ScanViewModel>? logger = null,
         Action<Action>? postToUi = null,
         IUnsavedChangesGuard? unsaved = null,
-        PrototypeImportViewModel? prototypeImport = null)
+        PrototypeImportViewModel? prototypeImport = null,
+        IMeshIndexBuilder? meshIndex = null)
     {
         ArgumentNullException.ThrowIfNull(environment);
         ArgumentNullException.ThrowIfNull(session);
@@ -73,6 +76,7 @@ public sealed partial class ScanViewModel : ObservableObject
         _logger = logger ?? NullLogger<ScanViewModel>.Instance;
         _postToUi = postToUi ?? (action => Dispatcher.UIThread.Post(action));
         _unsaved = unsaved;
+        _meshIndex = meshIndex;
         PrototypeImport = prototypeImport;
         if (prototypeImport is not null)
         {
@@ -531,6 +535,10 @@ public sealed partial class ScanViewModel : ObservableObject
             var request = new ScanImportRequest(projectFolder, game, rules, result);
             var imported = await Task.Run(() => _session.ApplyScanAsync(request, ct), ct);
             _session.NotifyJobsChanged();
+
+            // The 3D preview needs to know which meshes use which textures: update the mesh index in the background (incremental,
+            // cancellable from the status bar).
+            _meshIndex?.StartBuild();
 
             Summary = ScanSummary.FromScan(result, $"Scan of {game.GameFolder}, {DateTime.Now.ToString("g", CultureInfo.CurrentCulture)}");
             ProgressValue = 100;
