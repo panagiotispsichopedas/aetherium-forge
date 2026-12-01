@@ -42,7 +42,9 @@ public sealed partial class App : Application
 
             // AppSettingsStartup loaded the stored theme while the host started; apply it before the window is created.
             _host.Services.GetRequiredService<Services.IThemeService>().ApplyCurrent();
-            desktop.MainWindow = _host.Services.GetRequiredService<MainWindow>();
+            desktop.MainWindow = desktop.Args?.Contains(Dev.DevViewportWindow.Flag, StringComparer.OrdinalIgnoreCase) == true
+                ? new Dev.DevViewportWindow(_host.Services, CaptureArgument(desktop.Args))
+                : _host.Services.GetRequiredService<MainWindow>();
             desktop.ShutdownRequested += (_, _) => _host.Dispose();
 
             if (_singleInstance is { } singleInstance)
@@ -54,6 +56,15 @@ public sealed partial class App : Application
         }
 
         base.OnFrameworkInitializationCompleted();
+    }
+
+    /// <summary>Gets the value after <c>--capture</c> (the dev 3D window's scripted screenshot run), or <see langword="null"/>.</summary>
+    /// <param name="args">Command-line arguments.</param>
+    /// <returns>The capture path.</returns>
+    private static string? CaptureArgument(string[]? args)
+    {
+        var index = args is null ? -1 : Array.FindIndex(args, a => string.Equals(a, "--capture", StringComparison.OrdinalIgnoreCase));
+        return index >= 0 && index + 1 < args!.Length ? args[index + 1] : null;
     }
 
     /// <summary>Restores, shows and activates the window, and raises it above other windows.</summary>

@@ -15,6 +15,12 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
+        // The M9 3D preview dev window runs beside the normal app, so it skips the single-instance guard.
+        if (args.Contains(Dev.DevViewportWindow.Flag, StringComparer.OrdinalIgnoreCase))
+        {
+            return BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
+        }
+
         // One app per logon session: a second launch brings the running window to the front and exits.
         if (!SingleInstance.TryAcquire(out var instance))
         {
