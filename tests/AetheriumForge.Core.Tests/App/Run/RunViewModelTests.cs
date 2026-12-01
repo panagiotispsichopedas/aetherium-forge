@@ -170,7 +170,7 @@ public sealed class RunViewModelTests : IDisposable
 
         // Assert
         Assert.Equal(
-            (3, 1, 6, 10, 40.0, "~3 min 20 s", "1:02:05", "1.25 MP/s", "boom", PipelineState.Running),
+            (3, 1, 6, 10, 40.0, "~3 min 20 s", "1:02:05", $"{1.25.ToString("F2", System.Globalization.CultureInfo.CurrentCulture)} MP/s", "boom", PipelineState.Running),
             (vm.Done, vm.Failed, vm.Remaining, vm.Total, vm.ProgressPercent, vm.EtaText, vm.ElapsedText, vm.ThroughputText, vm.LastError, vm.State));
     }
 

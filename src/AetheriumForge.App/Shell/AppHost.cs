@@ -172,6 +172,12 @@ public static class AppHost
                 logger: sp.GetService<Microsoft.Extensions.Logging.ILogger<Pages.Compare.PreviewEngine>>(),
                 gpuLock: sp.GetService<Core.Concurrency.GpuWorkLock>() is { } gpuLock ? new Pages.Compare.GpuWorkLockGate(gpuLock) : null);
         });
+
+        // The preview keeps GPU sessions (video memory) between upscales; calibration and forge runs release them first through the releaser.
+        services.AddSingleton<IGpuSessionOwner>(sp => sp.GetRequiredService<Pages.Compare.PreviewEngine>());
+        services.AddSingleton<IAppGpuReleaser>(sp => new AppGpuReleaser(
+            () => sp.GetServices<IGpuSessionOwner>(),
+            sp.GetService<Microsoft.Extensions.Logging.ILogger<AppGpuReleaser>>()));
         services.AddSingleton<Pages.Compare.ICompareProjectData>(sp => new Pages.Compare.SessionCompareProjectData(sp.GetService<IProjectSession>()));
         services.AddSingleton<Pages.Compare.ICompareDialogs, Pages.Compare.AvaloniaCompareDialogs>();
         services.AddSingleton(sp => new Pages.Compare.CompareViewModel(
@@ -189,7 +195,8 @@ public static class AppHost
             sp.GetRequiredService<Pages.Compare.CompareViewModel>(),
             sp.GetService<AetheriumForge.App.Pages.Rules.IStyleSelection>(),
             sp.GetRequiredService<Pages.Compare.ICompareDialogs>(),
-            sp.GetRequiredService<INavigationService>()));
+            sp.GetRequiredService<INavigationService>(),
+            sp.GetRequiredService<Pages.Compare.PreviewEngine>()));
 
         // ── WORKSPACE: Forge (M5b phase B) ── pre-flight, Run and Queue in one page.
         services.AddSingleton<Pages.Forge.IPreflightProbe>(sp => new Pages.Forge.PreflightProbe(
@@ -201,7 +208,8 @@ public static class AppHost
             sp.GetRequiredService<Pages.Forge.IPreflightProbe>(),
             sp.GetRequiredService<INavigationService>(),
             () => sp.GetRequiredService<Pages.Run.RunViewModel>().SelectedModel?.Name,
-            sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<Pages.Forge.PreflightViewModel>>()));
+            sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<Pages.Forge.PreflightViewModel>>(),
+            calibrate: family => sp.GetRequiredService<Pages.Models.ModelsViewModel>().CalibrateFamilyAsync(family)));
         services.AddSingleton(sp => new Pages.Forge.ForgeWorkspaceViewModel(
             sp.GetRequiredService<Pages.Run.RunViewModel>(),
             sp.GetRequiredService<Pages.Queue.QueueViewModel>(),

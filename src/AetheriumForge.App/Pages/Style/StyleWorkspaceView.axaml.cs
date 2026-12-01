@@ -14,7 +14,8 @@ namespace AetheriumForge.App.Pages.Style;
 /// </summary>
 public sealed partial class StyleWorkspaceView : UserControl
 {
-    private const double SplitGrabDistance = 10;
+    // Matches the 28 px grab area around the split line in the view (14 px each side).
+    private const double SplitGrabDistance = 14;
 
     private DragMode _drag;
     private Point _lastPointer;
@@ -63,11 +64,19 @@ public sealed partial class StyleWorkspaceView : UserControl
         {
             preview.ViewportWidth = Viewport.Bounds.Width;
             preview.ViewportHeight = Viewport.Bounds.Height;
-            if (preview.Groups.Count == 0)
-            {
-                preview.RefreshCommand.Execute(null);
-            }
+            _ = LoadPreviewAsync(preview);
         }
+    }
+
+    /// <summary>Loads the groups on the first visit, then shows a sample so the preview never opens empty.</summary>
+    private static async Task LoadPreviewAsync(CompareViewModel preview)
+    {
+        if (preview.Groups.Count == 0)
+        {
+            await preview.RefreshAsync();
+        }
+
+        await preview.EnsureSampleAsync();
     }
 
     private void OnSliderDoubleTapped(object? sender, TappedEventArgs e)

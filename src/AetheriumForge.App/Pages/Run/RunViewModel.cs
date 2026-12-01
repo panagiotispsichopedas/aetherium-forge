@@ -183,6 +183,22 @@ public sealed partial class RunViewModel : ObservableObject, IDisposable
     [NotifyCanExecuteChangedFor(nameof(StartCommand))]
     private bool _isStarting;
 
+    /// <summary>Gets the jobs in flight across every stage of the active run (the In progress count); 0 when idle.</summary>
+    [ObservableProperty]
+    private int _inFlight;
+
+    partial void OnStateChanged(PipelineState value)
+    {
+        if (value == PipelineState.Idle)
+        {
+            InFlight = 0;
+            foreach (var lane in Lanes)
+            {
+                lane.Reset();
+            }
+        }
+    }
+
     /// <summary>Gets or sets the model override.</summary>
     [ObservableProperty]
     private RunModelOption? _selectedModel;
@@ -290,18 +306,23 @@ public sealed partial class RunViewModel : ObservableObject, IDisposable
         Remaining = progress.Remaining;
         Total = progress.Total;
         ProgressPercent = progress.Total > 0 ? 100.0 * (progress.Done + progress.Failed) / progress.Total : 0;
-        CountsText = string.Create(CultureInfo.InvariantCulture, $"{progress.Done:N0} done · {progress.Failed:N0} failed · {progress.Remaining:N0} remaining of {progress.Total:N0}");
-        EtaText = EtaFormatter.Format(progress.Eta);
+        CountsText = string.Create(CultureInfo.CurrentCulture, $"{progress.Done:N0} done · {progress.Failed:N0} failed · {progress.Remaining:N0} remaining of {progress.Total:N0}");
+        EtaText = DisplayFormat.Eta(progress.Eta);
         ElapsedText = FormatElapsed(progress.Elapsed);
-        ThroughputText = string.Create(CultureInfo.InvariantCulture, $"{progress.SourceMegapixelsPerSecond:F2} MP/s");
+        ThroughputText = string.Create(CultureInfo.CurrentCulture, $"{progress.SourceMegapixelsPerSecond:F2} MP/s");
         LastError = progress.LastError;
-        foreach (var activity in progress.Stages)
+        var stages = progress.Stages.OrderBy(activity => activity.Stage).ToList();
+        for (var i = 0; i < stages.Count; i++)
         {
+            var activity = stages[i];
             if ((int)activity.Stage < Lanes.Count)
             {
-                Lanes[(int)activity.Stage].Update(activity);
+                // The next stage tells a stage that waits because its output has nowhere to go (back-pressure) from one that is idle.
+                Lanes[(int)activity.Stage].Update(activity, i + 1 < stages.Count ? stages[i + 1] : null);
             }
         }
+
+        InFlight = progress.Stages.Sum(activity => activity.InFlight);
 
         State = _runner.State;
     }

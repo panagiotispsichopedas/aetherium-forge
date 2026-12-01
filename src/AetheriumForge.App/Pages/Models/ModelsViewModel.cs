@@ -47,6 +47,7 @@ public sealed partial class ModelsViewModel : ObservableObject
     private readonly IForgeRunner? _runner;
     private readonly GpuWorkLock? _gpuLock;
     private readonly IForgeSettingsService? _forgeSettings;
+    private readonly IAppGpuReleaser? _gpuReleaser;
     private readonly Action<Action> _post;
     private readonly ILogger _logger;
     private readonly HashSet<string> _offerCalibrationFor = new(StringComparer.OrdinalIgnoreCase);
@@ -160,6 +161,7 @@ public sealed partial class ModelsViewModel : ObservableObject
     /// <param name="post">Runs an action on the UI thread; defaults to running it inline.</param>
     /// <param name="logger">Receives page events.</param>
     /// <param name="forgeSettings">The app settings (preferred adapter), or <see langword="null"/> for the automatic choice.</param>
+    /// <param name="gpuReleaser">Frees this app's own GPU sessions (the Style preview) before calibrating; <see langword="null"/> frees nothing.</param>
     public ModelsViewModel(
         Func<ModelLibrary> libraryFactory,
         ModelDownloadCoordinator downloads,
@@ -173,7 +175,8 @@ public sealed partial class ModelsViewModel : ObservableObject
         GpuWorkLock? gpuLock = null,
         Action<Action>? post = null,
         ILogger<ModelsViewModel>? logger = null,
-        IForgeSettingsService? forgeSettings = null)
+        IForgeSettingsService? forgeSettings = null,
+        IAppGpuReleaser? gpuReleaser = null)
     {
         ArgumentNullException.ThrowIfNull(libraryFactory);
         ArgumentNullException.ThrowIfNull(downloads);
@@ -196,6 +199,7 @@ public sealed partial class ModelsViewModel : ObservableObject
         _post = post ?? (action => action());
         _logger = logger ?? (ILogger)NullLogger.Instance;
         _forgeSettings = forgeSettings;
+        _gpuReleaser = gpuReleaser;
 
         downloads.OperationChanged += (_, operation) => _post(() => OnDownloadChanged(operation));
         if (runner is not null)
@@ -259,6 +263,45 @@ public sealed partial class ModelsViewModel : ObservableObject
 
     /// <summary>Gets or sets how long a calibration waits for the GPU work lock before reporting the GPU as busy.</summary>
     internal TimeSpan GpuLockTimeout { get; set; } = TimeSpan.FromSeconds(5);
+
+    /// <summary>Gets or sets how long a calibration waits after releasing the preview's GPU sessions, so the driver reports the freed memory.</summary>
+    internal TimeSpan ReleaseSettleDelay { get; set; } = TimeSpan.FromMilliseconds(750);
+
+    /// <summary>Gets the reason Calibrate is disabled (for the disabled button's tooltip), or <see langword="null"/> when it is enabled.</summary>
+    public string? CalibrateLockedReason =>
+        IsRunActive ? "A forge run is using the GPU: calibrate after it ends."
+        : IsCalibrating ? "A calibration is running."
+        : _selectedAdapter is null ? "No usable GPU adapter was found."
+        : null;
+
+    /// <summary>
+    /// Calibrates one installed model family from anywhere in the app (for example the Forge pre-flight's Recalibrate): loads the page data
+    /// when needed, then runs <see cref="CalibrateAsync(GpuFamilyRow)"/>.
+    /// </summary>
+    /// <param name="family">The model family.</param>
+    /// <returns>The calibration status line, or <see langword="null"/> when the profile was saved without remarks.</returns>
+    public async Task<string?> CalibrateFamilyAsync(string family)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(family);
+        if (!_loaded)
+        {
+            await RefreshAsync();
+        }
+
+        var row = Families.FirstOrDefault(candidate => string.Equals(candidate.Family, family, StringComparison.OrdinalIgnoreCase));
+        if (row is null)
+        {
+            return $"{family} is not installed.";
+        }
+
+        if (!CanCalibrate)
+        {
+            return CalibrateLockedReason;
+        }
+
+        await CalibrateAsync(row);
+        return CalibrationStatus;
+    }
 
     /// <summary>Gets background work started by events (reloads, prompts); tests await it.</summary>
     internal Task BackgroundWork { get; private set; } = Task.CompletedTask;
@@ -414,6 +457,13 @@ public sealed partial class ModelsViewModel : ObservableObject
         IDisposable? gpu = null;
         try
         {
+            // A preview upscale in flight holds the GPU lock: wait for it and free its sessions first, so the lock is free in time.
+            if (_gpuReleaser is not null && _gpuReleaser.ActiveOwners.Count > 0)
+            {
+                CalibrationStatus = "Releasing the preview's GPU memory…";
+                await _gpuReleaser.ReleaseAsync(cancellation.Token);
+            }
+
             if (_gpuLock is not null)
             {
                 try
@@ -428,6 +478,17 @@ public sealed partial class ModelsViewModel : ObservableObject
                 }
             }
 
+            // Measure the whole GPU: free what the preview may have taken again meanwhile, then let the driver report the freed memory.
+            if (_gpuReleaser is not null)
+            {
+                if (_gpuReleaser.ActiveOwners.Count > 0)
+                {
+                    await _gpuReleaser.ReleaseAsync(cancellation.Token);
+                }
+
+                await Task.Delay(ReleaseSettleDelay, cancellation.Token);
+            }
+
             await UpdateVramWarningAsync();
             if (IsRunnerBusy)
             {
@@ -436,15 +497,34 @@ public sealed partial class ModelsViewModel : ObservableObject
                 return;
             }
 
+            CalibrationStatus = $"Calibrating {row.Family} on {adapter.Name}…";
+
             // Calibrate with the overlap the runs use (Settings → Processing): each benchmark tile is tile + 2 × overlap.
             var options = new CalibrationOptions { Overlap = ForgeSettingsResolver.TileOverlap(_forgeSettings?.Current ?? ForgeSettings.Default) };
-            var profile = await _profiler.CalibrateAsync(adapter, row.Variants, options, progress, cancellation.Token);
-            var saved = await _profileStore.SaveAsync(profile, CancellationToken.None);
-            var summary = $"{row.Family}: {ModelFormatting.Precision(profile.Precision)}, tile {profile.TileSize}, {ModelFormatting.Number(profile.SecondsPerMegapixel, "0.00")} s/MP";
-            CalibrationStatus = saved
-                ? $"Calibrated {summary}."
-                : $"Measured {summary}, but the profile was not saved (provisional: the FP16 variant failed to load). Calibration runs again next time.";
+            var measured = await _profiler.CalibrateAsync(adapter, row.Variants, options, progress, cancellation.Token);
+            var existing = (await _profileStore.ListAsync(CancellationToken.None))
+                .FirstOrDefault(profile => profile.MatchesHardware(adapter) && string.Equals(profile.Model, measured.Model, StringComparison.OrdinalIgnoreCase));
+            var summary = $"{row.Family}: {ModelFormatting.Precision(measured.Precision)}, tile {measured.TileSize}, {ModelFormatting.Number(measured.SecondsPerMegapixel, "0.00")} s/MP";
             CalibrationPercent = 100;
+            if (GpuProfileQuality.ShouldKeepExisting(existing, measured, adapter.DedicatedVideoMemory))
+            {
+                // A disturbed calibration must not replace a good profile with a much smaller tile (a 2.7× slower run).
+                LogKeptProfile(_logger, row.Family, existing!.TileSize, measured.TileSize, measured.FreeVideoMemoryMiB ?? 0);
+                CalibrationStatus = $"Kept the existing profile (tile {existing.TileSize}): this calibration found only "
+                    + $"{ModelFormatting.Number(measured.FreeVideoMemoryMiB ?? 0, "N0")} MiB of video memory free and picked tile {measured.TileSize}. "
+                    + "Close games or GPU-heavy apps, then calibrate again.";
+                return;
+            }
+
+            var profile = existing is null ? measured : measured with { PreviousTileSize = existing.TileSize };
+            var saved = await _profileStore.SaveAsync(profile, CancellationToken.None);
+
+            // On success the family row shows the new profile; repeating it here would only duplicate that row.
+            CalibrationStatus = !saved
+                ? $"Measured {summary}, but the profile was not saved (provisional: the FP16 variant failed to load). Calibration runs again next time."
+                : GpuProfileQuality.Concern(profile, adapter.DedicatedVideoMemory) is { } concern
+                    ? $"Calibrated, but the profile {concern}. Close games or GPU-heavy apps, then calibrate again."
+                    : null;
             await RefreshProfilesAsync();
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
@@ -974,8 +1054,33 @@ public sealed partial class ModelsViewModel : ObservableObject
             return;
         }
 
-        VramWarning = $"Only {ModelFormatting.Bytes(memory.Available)} of {ModelFormatting.Bytes(adapter.DedicatedVideoMemory)} video memory is available: other "
-            + "processes are using the GPU. Close games or GPU-heavy apps first, or calibration picks a tile that is too small.";
+        VramWarning = DescribeLowVram(memory.Available, adapter.DedicatedVideoMemory, IsRunActive || IsRunnerBusy, _gpuReleaser?.ActiveOwners ?? []);
+    }
+
+    /// <summary>
+    /// Explains low free video memory without blaming other processes for this app's own use: a forge run (the page's run notice covers it,
+    /// so no warning), this app's preview (released automatically before calibrating), or other processes.
+    /// </summary>
+    /// <param name="available">The free video memory in bytes.</param>
+    /// <param name="dedicated">The adapter's dedicated video memory in bytes.</param>
+    /// <param name="isRunActive">Whether a forge run of this app is active.</param>
+    /// <param name="ownUsers">This app's GPU session owners that hold video memory now.</param>
+    /// <returns>The warning, or <see langword="null"/> when nothing needs saying.</returns>
+    internal static string? DescribeLowVram(ulong available, ulong dedicated, bool isRunActive, IReadOnlyList<string> ownUsers)
+    {
+        ArgumentNullException.ThrowIfNull(ownUsers);
+        var free = $"{ModelFormatting.Bytes(available)} of {ModelFormatting.Bytes(dedicated)}";
+        if (isRunActive)
+        {
+            return null;
+        }
+
+        if (ownUsers.Count > 0)
+        {
+            return $"The {string.Join(" and ", ownUsers)} holds video memory ({free} free). It is released automatically before a calibration or a run.";
+        }
+
+        return $"Only {free} video memory is free: other programs are using the GPU. Close games or GPU-heavy apps before calibrating, or the tile will be too small.";
     }
 
     /// <summary>Gets a value indicating whether the runner is not idle right now (read directly, not from the posted <see cref="IsRunActive"/>).</summary>
@@ -1013,6 +1118,7 @@ public sealed partial class ModelsViewModel : ObservableObject
     private void UpdateCanCalibrate()
     {
         OnPropertyChanged(nameof(CanCalibrate));
+        OnPropertyChanged(nameof(CalibrateLockedReason));
         foreach (var row in Families)
         {
             row.CanCalibrate = CanCalibrate;
@@ -1107,6 +1213,9 @@ public sealed partial class ModelsViewModel : ObservableObject
 
     [LoggerMessage(EventId = 418, Level = LogLevel.Warning, Message = "Calibration of {Family} not started: {Reason}")]
     private static partial void LogGpuBusy(ILogger logger, string family, string reason);
+
+    [LoggerMessage(EventId = 419, Level = LogLevel.Warning, Message = "Kept the {Family} profile (tile {Kept}): the new calibration picked tile {Measured} with only {FreeMiB} MiB free")]
+    private static partial void LogKeptProfile(ILogger logger, string family, int kept, int measured, long freeMiB);
 
     [LoggerMessage(EventId = 417,Level = LogLevel.Warning, Message = "Removing the leftover file {Path} failed")]
     private static partial void LogCleanupFailed(ILogger logger, Exception exception, string path);

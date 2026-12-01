@@ -34,8 +34,12 @@ internal sealed class FakePreflightProbe : IPreflightProbe
 
     public Exception? Throw { get; set; }
 
+    public List<GpuProfileConcern> Concerns { get; } = [];
+
     public Task<GpuCalibrationStatus> GetCalibrationAsync(IReadOnlyCollection<string> families, CancellationToken cancellationToken) =>
-        Throw is { } failure ? Task.FromException<GpuCalibrationStatus>(failure) : Task.FromResult(new GpuCalibrationStatus(AdapterName, AdapterName is null ? [.. families] : [.. families.Where(f => !Calibrated.Contains(f))]));
+        Throw is { } failure
+            ? Task.FromException<GpuCalibrationStatus>(failure)
+            : Task.FromResult(new GpuCalibrationStatus(AdapterName, AdapterName is null ? [.. families] : [.. families.Where(f => !Calibrated.Contains(f))], [.. Concerns]));
 
     public long? GetAvailableFreeSpace(string folder)
     {

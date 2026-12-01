@@ -89,6 +89,7 @@ public sealed partial class RulesViewModel : ObservableObject, IDisposable, IUns
         _populating = true;
         ExclusionsText = string.Empty;
         MinSourceText = string.Empty;
+        SkipOptions = [.. new[] { SkipReason.TooSmall, SkipReason.SkippedKind, SkipReason.AlreadyAtCap, SkipReason.Cubemap }.Select(reason => new SkipReasonOption(reason, OnEdited))];
         _populating = false;
         UpdateRunState();
 
@@ -103,6 +104,12 @@ public sealed partial class RulesViewModel : ObservableObject, IDisposable, IUns
 
     /// <summary>Gets the groups in evaluation order (the first match wins).</summary>
     public ObservableCollection<RuleGroupViewModel> Groups { get; } = [];
+
+    /// <summary>
+    /// Gets the skip reasons the user may forge anyway (All groups → "Skipped textures"), with their counts. The choice is stored in the rules
+    /// (<see cref="ForgeRules.IncludeSkipped"/>) and applied like any other group edit, so counts, estimate and queue follow it.
+    /// </summary>
+    public IReadOnlyList<SkipReasonOption> SkipOptions { get; }
 
     /// <summary>Gets the installed models plus the models the rules use.</summary>
     public ObservableCollection<string> AvailableModels { get; } = [];
@@ -164,6 +171,26 @@ public sealed partial class RulesViewModel : ObservableObject, IDisposable, IUns
     /// <summary>Gets the estimated time line.</summary>
     [ObservableProperty]
     public partial string TimeText { get; private set; } = "…";
+
+    /// <summary>Gets the live estimate's textures-to-upscale count (a short number for the stat block).</summary>
+    [ObservableProperty]
+    public partial string EstimateUpscaled { get; private set; } = "…";
+
+    /// <summary>Gets the live estimate's skipped count.</summary>
+    [ObservableProperty]
+    public partial string EstimateSkipped { get; private set; } = "…";
+
+    /// <summary>Gets the live estimate's output size.</summary>
+    [ObservableProperty]
+    public partial string EstimateSize { get; private set; } = "…";
+
+    /// <summary>Gets the live estimate's remaining time ("—" without calibration).</summary>
+    [ObservableProperty]
+    public partial string EstimateTime { get; private set; } = "…";
+
+    /// <summary>Gets the live estimate's footnote (scan skips, uncalibrated models), or <see langword="null"/>.</summary>
+    [ObservableProperty]
+    public partial string? EstimateNote { get; private set; }
 
     /// <summary>Gets the last status message (applied, imported, errors).</summary>
     [ObservableProperty]
@@ -284,6 +311,7 @@ public sealed partial class RulesViewModel : ObservableObject, IDisposable, IUns
             Groups = groups,
             MinSource = minSource,
             Exclude = [.. RuleGroupViewModel.SplitLines(ExclusionsText)],
+            IncludeSkipped = [.. SkipOptions.Where(option => option.IsIncluded && option.IsSupported).Select(option => option.Reason)],
         };
         error = RulesApplier.Validate(rules);
         return error is null ? rules : null;
@@ -563,13 +591,7 @@ public sealed partial class RulesViewModel : ObservableObject, IDisposable, IUns
         _ => string.Create(CultureInfo.CurrentCulture, $"{bytes / 1024.0:0} KB"),
     };
 
-    private static string FormatDuration(double seconds)
-    {
-        var span = TimeSpan.FromSeconds(seconds);
-        return span.TotalHours >= 1
-            ? string.Create(CultureInfo.CurrentCulture, $"{(int)span.TotalHours} h {span.Minutes} min")
-            : string.Create(CultureInfo.CurrentCulture, $"{Math.Max(span.Minutes, seconds > 0 ? 1 : 0)} min");
-    }
+    private static string FormatDuration(double seconds) => DisplayFormat.Eta(TimeSpan.FromSeconds(seconds));
 
     private async Task<ForgeRules?> ReadStoredRulesAsync(JobStore store)
     {
@@ -679,6 +701,10 @@ public sealed partial class RulesViewModel : ObservableObject, IDisposable, IUns
 
             ExclusionsText = string.Join(Environment.NewLine, rules.Exclude);
             MinSourceText = rules.MinSource.ToString(CultureInfo.InvariantCulture);
+            foreach (var option in SkipOptions)
+            {
+                option.Load(rules.Includes(option.Reason));
+            }
             // Keep the group the user was on when it still exists (a reload after Apply must not jump back to the first group).
             SelectedGroup = Groups.FirstOrDefault(g => string.Equals(g.Name.Trim(), selected, StringComparison.OrdinalIgnoreCase)) ?? Groups.FirstOrDefault();
         }
@@ -765,9 +791,13 @@ public sealed partial class RulesViewModel : ObservableObject, IDisposable, IUns
 
             var rows = _rows;
             var options = new RulesPreviewOptions { SecondsPerSourceMegapixel = _timings };
-            var preview = await Task.Run(() => RulesApplier.Preview(rows, rules, options, ct), ct).ConfigureAwait(true);
+            var (preview, cubemaps) = await Task.Run(() => (RulesApplier.Preview(rows, rules, options, ct), CountScanSkips(rows, SkipReason.Cubemap)), ct).ConfigureAwait(true);
             ct.ThrowIfCancellationRequested();
             ShowPreview(preview);
+            foreach (var option in SkipOptions)
+            {
+                option.Count = option.Reason == SkipReason.Cubemap ? cubemaps : preview.SkippedByReason.GetValueOrDefault(option.Reason);
+            }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -791,10 +821,38 @@ public sealed partial class RulesViewModel : ObservableObject, IDisposable, IUns
         SizeText = $"≈ {FormatBytes(preview.EstimatedBytes)} output (BC7 with mips)";
         TimeText = preview.EstimatedSeconds is double seconds
             ? preview.UntimedCount > 0
-                ? string.Create(culture, $"≈ {FormatDuration(seconds)} remaining (+{preview.UntimedCount:N0} with an uncalibrated model)")
-                : $"≈ {FormatDuration(seconds)} remaining"
+                ? string.Create(culture, $"{FormatDuration(seconds)} remaining (+{preview.UntimedCount:N0} with an uncalibrated model)")
+                : $"{FormatDuration(seconds)} remaining"
             : "No time estimate: calibrate the GPU on the Models page";
+
+        EstimateUpscaled = string.Create(culture, $"{preview.UpscaledCount:N0}");
+        EstimateSkipped = string.Create(culture, $"{preview.SkippedCount + preview.NotRuleManaged:N0}");
+        EstimateSize = FormatBytes(preview.EstimatedBytes);
+        EstimateTime = preview.EstimatedSeconds is double total ? FormatDuration(total) : "—";
+        var notes = new List<string>(2);
+        if (preview.NotRuleManaged > 0)
+        {
+            notes.Add(string.Create(culture, $"{preview.NotRuleManaged:N0} skipped by the scan."));
+        }
+
+        if (preview.EstimatedSeconds is null)
+        {
+            notes.Add("No time estimate: calibrate the GPU.");
+        }
+        else if (preview.UntimedCount > 0)
+        {
+            notes.Add(string.Create(culture, $"+{preview.UntimedCount:N0} with an uncalibrated model."));
+        }
+
+        EstimateNote = notes.Count == 0 ? null : string.Join(" ", notes);
     }
+
+    /// <summary>Counts the rows the scan skipped for <paramref name="reason"/> (the rules cannot change those).</summary>
+    /// <param name="rows">The job rows.</param>
+    /// <param name="reason">The scan-only reason.</param>
+    /// <returns>The count.</returns>
+    internal static int CountScanSkips(IEnumerable<JobRecord> rows, SkipReason reason) =>
+        rows.Count(row => row.State == JobState.Skipped && string.Equals(row.Error, reason.ToString(), StringComparison.Ordinal));
 
     private void UpdateRunState() => IsRunActive = _runner is not null && _runner.State != PipelineState.Idle;
 

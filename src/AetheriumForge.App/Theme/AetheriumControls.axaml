@@ -40,12 +40,13 @@
         <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1"
                 CornerRadius="{DynamicResource AfCornerRadius}" Padding="{DynamicResource AfBannerPadding}">
           <DockPanel>
-            <Button DockPanel.Dock="Right" Content="✕" Command="{TemplateBinding DismissCommand}" Padding="8,2" VerticalAlignment="Top" Margin="8,0,0,0"
+            <Button DockPanel.Dock="Right" Content="✕" Command="{TemplateBinding DismissCommand}" Padding="8,2" VerticalAlignment="Center" Margin="8,0,0,0"
                     AutomationProperties.Name="Dismiss"
                     IsVisible="{Binding DismissCommand, RelativeSource={RelativeSource TemplatedParent}, Converter={x:Static ObjectConverters.IsNotNull}}" />
             <ContentPresenter DockPanel.Dock="Right" Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}" VerticalAlignment="Center" Margin="8,0,0,0" />
+            <!-- Centred with the message, also when it wraps onto several lines. -->
             <TextBlock DockPanel.Dock="Left" Text="{TemplateBinding Glyph}" Foreground="{TemplateBinding BorderBrush}" FontWeight="Bold" Margin="0,0,8,0"
-                       VerticalAlignment="Top" AutomationProperties.Name="{TemplateBinding KindLabel}" />
+                       VerticalAlignment="Center" AutomationProperties.Name="{TemplateBinding KindLabel}" />
             <SelectableTextBlock Text="{TemplateBinding Message}" TextWrapping="Wrap" VerticalAlignment="Center" Foreground="{DynamicResource AfTextBrush}" />
           </DockPanel>
         </Border>

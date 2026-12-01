@@ -35,6 +35,12 @@ public interface IScanProjectSession : IProjectSession
     /// <returns>Every job, or an empty list when no project is open.</returns>
     Task<IReadOnlyList<JobRecord>> GetJobsAsync(CancellationToken cancellationToken = default);
 
+    /// <summary>Removes a folder from the recent list (the × next to an entry); the folder itself is not touched.</summary>
+    /// <param name="projectFolder">The folder.</param>
+    /// <param name="cancellationToken">Cancels the save.</param>
+    /// <returns>A task that completes when the list is saved.</returns>
+    Task RemoveRecentAsync(string projectFolder, CancellationToken cancellationToken = default) => Task.CompletedTask;
+
     /// <summary>Reopens the most recent project that still exists.</summary>
     /// <param name="cancellationToken">Cancels the open.</param>
     /// <returns><see langword="true"/> when a project was opened.</returns>

@@ -392,3 +392,17 @@ internal sealed class TestUiThread : IDisposable
         public override SynchronizationContext CreateCopy() => this;
     }
 }
+
+/// <summary>A GPU releaser that records its calls and holds sessions until the first release.</summary>
+internal sealed class RecordingGpuReleaser : AetheriumForge.App.Services.IAppGpuReleaser
+{
+    public int Releases { get; private set; }
+
+    public IReadOnlyList<string> ActiveOwners => Releases == 0 ? ["Style preview"] : [];
+
+    public Task ReleaseAsync(CancellationToken cancellationToken)
+    {
+        Releases++;
+        return Task.CompletedTask;
+    }
+}

@@ -77,6 +77,22 @@ public sealed record ForgeRules
     public IReadOnlyList<string> Exclude { get; init; } = DefaultExcludedFolders;
 
     /// <summary>
+    /// Gets the skip reasons the user chose to forge anyway (<see cref="IncludableSkipReasons"/> only): textures below
+    /// <see cref="MinSource"/>, kinds skipped by default, and textures already at their group's cap (forged at their own size). Empty by default.
+    /// </summary>
+    public IReadOnlyList<SkipReason> IncludeSkipped { get; init; } = [];
+
+    /// <summary>
+    /// Gets the skip reasons <see cref="IncludeSkipped"/> may name. Cube maps are not among them: the pipeline handles 2D textures only.
+    /// </summary>
+    public static IReadOnlyList<SkipReason> IncludableSkipReasons { get; } = [SkipReason.TooSmall, SkipReason.SkippedKind, SkipReason.AlreadyAtCap];
+
+    /// <summary>Returns whether textures skipped for <paramref name="reason"/> are forged anyway (<see cref="IncludeSkipped"/>).</summary>
+    /// <param name="reason">The skip reason.</param>
+    /// <returns><see langword="true"/> when included.</returns>
+    public bool Includes(SkipReason reason) => IncludeSkipped.Contains(reason);
+
+    /// <summary>
     /// Deserialises rules from JSON and validates them. Comments and trailing commas are allowed; omitted properties keep their defaults.
     /// </summary>
     /// <param name="json">The JSON text.</param>
@@ -190,7 +206,8 @@ public sealed record ForgeRules
         && MinSource == other.MinSource
         && Equals(Look, other.Look)
         && Groups.SequenceEqual(other.Groups)
-        && Exclude.SequenceEqual(other.Exclude);
+        && Exclude.SequenceEqual(other.Exclude)
+        && IncludeSkipped.Order().SequenceEqual(other.IncludeSkipped.Order());
 
     /// <inheritdoc/>
     public override int GetHashCode() => HashCode.Combine(MinSource, Groups.Count, Exclude.Count);
@@ -213,6 +230,11 @@ public sealed record ForgeRules
         if (MinSource < 0)
         {
             throw new JsonException("'minSource' must not be negative.");
+        }
+
+        if (IncludeSkipped is null || IncludeSkipped.Any(reason => !IncludableSkipReasons.Contains(reason)))
+        {
+            throw new JsonException($"'includeSkipped' may only list {string.Join(", ", IncludableSkipReasons)}.");
         }
 
         Look?.Validate("Rules");

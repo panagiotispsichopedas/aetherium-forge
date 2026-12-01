@@ -36,6 +36,9 @@ public sealed partial class CompareViewModel : ObservableObject, IUnsavedChanges
     /// <summary>The banner shown while a pipeline run is active.</summary>
     public const string RunActiveReason = "A run is active. New GPU previews and rule changes (Apply, Use model) are locked until it ends; cached previews still work.";
 
+    /// <summary>The hint shown while a project is open and nothing is previewed yet.</summary>
+    public const string PickTextureHint = "Pick a texture or click Preview random.";
+
     /// <summary>How far an arrow key pans the preview, in screen pixels.</summary>
     public const double PanKeyStep = 48;
 
@@ -61,6 +64,9 @@ public sealed partial class CompareViewModel : ObservableObject, IUnsavedChanges
     private PreviewRender? _render;
     private LookOverrides? _renderedOverrides;
     private ForgeRules? _rules;
+    private int _imagesVersion;
+    private string? _normalKey;
+    private (RgbaImage Source, RgbaImage? After)? _normalPair;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="CompareViewModel"/> class.
@@ -202,11 +208,19 @@ public sealed partial class CompareViewModel : ObservableObject, IUnsavedChanges
 
     /// <summary>Gets or sets the "before" image: the source, shown nearest-upscaled to the target size.</summary>
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(EmptyPreviewText))]
     public partial RgbaImage? BeforeImage { get; set; }
 
     /// <summary>Gets or sets the "after" image: the rendered look (a draft while dragging).</summary>
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(EmptyPreviewText))]
     public partial RgbaImage? AfterImage { get; set; }
+
+    /// <summary>Gets the text of the empty preview (what to do next), or <see langword="null"/> while an image is shown or loading.</summary>
+    public string? EmptyPreviewText =>
+        BeforeImage is not null || AfterImage is not null || IsLoading ? null
+        : !_data.HasProject ? PreviewEngine.NoProjectReason
+        : PickTextureHint;
 
     /// <summary>Gets or sets the channel view.</summary>
     [ObservableProperty]
@@ -278,6 +292,7 @@ public sealed partial class CompareViewModel : ObservableObject, IUnsavedChanges
 
     /// <summary>Gets or sets whether a sample is being built (decode and upscale).</summary>
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(EmptyPreviewText))]
     public partial bool IsLoading { get; set; }
 
     /// <summary>Gets or sets the upscale progress, 0–1.</summary>
@@ -370,10 +385,17 @@ public sealed partial class CompareViewModel : ObservableObject, IUnsavedChanges
 
         Groups.Clear();
         _rules = null;
+        OnPropertyChanged(nameof(EmptyPreviewText));
         if (!_data.HasProject)
         {
             Status = PreviewEngine.NoProjectReason;
             return;
+        }
+
+        if (Status == PreviewEngine.NoProjectReason || SelectedSample is null)
+        {
+            // A project is open now: the "open a project" line is stale.
+            Status = PickTextureHint;
         }
 
         try
@@ -472,16 +494,62 @@ public sealed partial class CompareViewModel : ObservableObject, IUnsavedChanges
             return;
         }
 
-        var picks = PickRandom(jobs, Math.Max(1, SampleCount), _random);
+        // One item per material: a normal map whose diffuse is in the group travels with it (Lit view, "Normal map" button).
+        var pairs = TexturePairs.Pair(jobs);
+        var normals = pairs.Where(pair => pair.Normal is not null).ToDictionary(pair => pair.Primary.Id, pair => pair.Normal);
+        var picks = PickRandom([.. pairs.Select(pair => pair.Primary)], Math.Max(1, SampleCount), _random);
         Samples.Clear();
         foreach (var job in picks)
         {
-            Samples.Add(new CompareSampleViewModel(job));
+            Samples.Add(new CompareSampleViewModel(job) { PairedNormal = normals.GetValueOrDefault(job.Id) });
         }
 
         Status = picks.Count == 0 ? $"{group} has no textures to preview." : $"{picks.Count} random samples from {group}. Pick one to compare.";
         SelectedStripSample = Samples.FirstOrDefault();
         await LoadThumbnailsAsync([.. Samples]);
+    }
+
+    /// <summary>
+    /// Fills the strip once when Style opens with a project and nothing is shown yet, so the preview never starts empty. Does nothing during
+    /// a run (GPU previews are locked) or when samples are already listed.
+    /// </summary>
+    /// <returns>A task that completes when the strip is filled or nothing was needed.</returns>
+    public async Task EnsureSampleAsync()
+    {
+        if (_data.HasProject && SelectedGroup is not null && Samples.Count == 0 && SelectedSample is null && !IsRunActive)
+        {
+            await PreviewRandomAsync();
+        }
+    }
+
+    /// <summary>Gets the jobs of a group that can be previewed (not skipped).</summary>
+    /// <param name="group">The group name.</param>
+    /// <param name="cancellationToken">Cancels the read.</param>
+    /// <returns>The jobs, ordered by id.</returns>
+    public Task<IReadOnlyList<JobRecord>> GetGroupJobsAsync(string group, CancellationToken cancellationToken) => _data.GetGroupJobsAsync(group, cancellationToken);
+
+    /// <summary>Previews one job (for example a texture picked in the Style group list), switching to its group first.</summary>
+    /// <param name="job">The job.</param>
+    /// <param name="pairedNormal">Its paired normal map, or <see langword="null"/>.</param>
+    public void ShowJob(JobRecord job, JobRecord? pairedNormal = null)
+    {
+        ArgumentNullException.ThrowIfNull(job);
+        if (job.Group is { } group && FindGroup(group) is { } match && !string.Equals(match, SelectedGroup, StringComparison.Ordinal))
+        {
+            SelectedGroup = match;
+        }
+
+        SelectedSample = new CompareSampleViewModel(job) { PairedNormal = pairedNormal };
+    }
+
+    /// <summary>Shows the normal map paired with the previewed texture on its own.</summary>
+    [RelayCommand]
+    public void ShowPairedNormal()
+    {
+        if (SelectedSample?.PairedNormal is { } normal)
+        {
+            SelectedSample = new CompareSampleViewModel(normal);
+        }
     }
 
     /// <summary>Searches finished jobs by path.</summary>
@@ -1193,8 +1261,84 @@ public sealed partial class CompareViewModel : ObservableObject, IUnsavedChanges
 
     private void UpdateImages()
     {
+        var version = ++_imagesVersion;
+        if (Channel == ChannelMode.Lit && _sample is not null)
+        {
+            _ = UpdateLitImagesAsync(version);
+            return;
+        }
+
         BeforeImage = _sample is null ? null : ChannelView.Convert(_sample.Source, Channel);
         AfterImage = _render is null ? null : ChannelView.Convert(_render.Image, Channel);
+    }
+
+    /// <summary>Shows the diffuse lit by its paired normal map: the source pair before, the upscaled pair after.</summary>
+    private async Task UpdateLitImagesAsync(int version)
+    {
+        var sample = _sample!;
+        var render = _render;
+        var item = SelectedSample;
+        if (item?.PairedNormal is not { } normal)
+        {
+            BeforeImage = ChannelView.Convert(sample.Source, ChannelMode.Rgb);
+            AfterImage = render is null ? null : ChannelView.Convert(render.Image, ChannelMode.Rgb);
+            Status = item?.Kind == Core.Textures.TextureKind.Normal
+                ? "Lit shows a diffuse texture lit by its normal map; this is a normal map. Pick its diffuse texture."
+                : $"{item?.Name} has no paired normal map (_n); Lit shows its colour only.";
+            return;
+        }
+
+        try
+        {
+            var (normalSource, normalAfter) = await LoadPairedNormalAsync(normal);
+            if (version != _imagesVersion)
+            {
+                return;
+            }
+
+            var before = await Task.Run(() => LitShading.Shade(sample.Source, normalSource));
+            var after = render is null ? null
+                : normalAfter is null ? ChannelView.Convert(render.Image, ChannelMode.Rgb)
+                : await Task.Run(() => LitShading.Shade(render.Image, normalAfter));
+            if (version != _imagesVersion)
+            {
+                return;
+            }
+
+            BeforeImage = before;
+            AfterImage = after;
+            if (normalAfter is null)
+            {
+                Status = $"The upscaled {Path.GetFileName(normal.Path)} is not available now (GPU busy); After shows the colour only.";
+            }
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or InvalidDataException or TexconvException or KeyNotFoundException)
+        {
+            ReportError($"Could not load the normal map {Path.GetFileName(normal.Path)}", ex);
+        }
+    }
+
+    /// <summary>Loads the paired normal map: its decoded source and its upscale at the diffuse's target size (cached for the current pair).</summary>
+    private async Task<(RgbaImage Source, RgbaImage? After)> LoadPairedNormalAsync(JobRecord normal)
+    {
+        var key = $"{normal.Path}|{normal.Archive}|{SelectedModel}|{TargetWidth}x{TargetHeight}";
+        if (_normalKey == key && _normalPair is { } cached)
+        {
+            return cached;
+        }
+
+        var source = await _engine.GetSourceAsync(normal.Path, normal.Archive, CancellationToken.None);
+        var request = new PreviewRequest(normal.Path, normal.Archive, Core.Textures.TextureKind.Normal, TargetWidth, TargetHeight, SelectedModel);
+        var result = await _engine.GetSampleAsync(request, null, CancellationToken.None);
+        RgbaImage? after = result.Sample is { } upscaled ? await Task.Run(() => ImageOps.ToRgba(upscaled.AiRgb, null)) : null;
+        if (after is not null)
+        {
+            // Without the upscale (GPU busy) try again next time.
+            _normalKey = key;
+            _normalPair = (source, after);
+        }
+
+        return (source, after);
     }
 
     private bool CanChangeRules() => !IsRunActive;

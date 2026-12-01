@@ -373,6 +373,7 @@ public sealed partial class GpuProfiler
             VendorId = adapter.VendorId,
             DeviceId = adapter.DeviceId,
             IsProvisional = reference.Provisional,
+            FreeVideoMemoryMiB = initial is null ? null : (long)(initial.Available / (1024 * 1024)),
         };
 
         var totalSeconds = run.Elapsed(_timeProvider).TotalSeconds;

@@ -69,7 +69,14 @@ public sealed partial class StyleWorkspaceViewModel : ObservableObject, IUnsaved
     /// <param name="selection">The group shown in the preview, shared with <paramref name="compare"/>; <see langword="null"/> drives it directly.</param>
     /// <param name="dialogs">Asks before a group switch drops unsaved Group-scope look edits; <see langword="null"/> never asks.</param>
     /// <param name="navigation">Opens the pages the blocked-Apply fixes point to; <see langword="null"/> hides those fixes.</param>
-    public StyleWorkspaceViewModel(RulesViewModel rules, CompareViewModel compare, IStyleSelection? selection = null, ICompareDialogs? dialogs = null, INavigationService? navigation = null)
+    /// <param name="previewGpu">The preview's GPU sessions, released when the user leaves Style; <see langword="null"/> releases nothing.</param>
+    public StyleWorkspaceViewModel(
+        RulesViewModel rules,
+        CompareViewModel compare,
+        IStyleSelection? selection = null,
+        ICompareDialogs? dialogs = null,
+        INavigationService? navigation = null,
+        IGpuSessionOwner? previewGpu = null)
     {
         ArgumentNullException.ThrowIfNull(rules);
         ArgumentNullException.ThrowIfNull(compare);
@@ -86,9 +93,49 @@ public sealed partial class StyleWorkspaceViewModel : ObservableObject, IUnsaved
         compare.PropertyChanged += OnCompareChanged;
         compare.SearchGroupSwitchHandler = OnSearchResultInOtherGroup;
         compare.Groups.CollectionChanged += (_, _) => SyncPreviewGroup();
+        rules.Groups.CollectionChanged += (_, _) => AttachTextureLists();
+        rules.PropertyChanged += (_, e) =>
+        {
+            // Rules messages (import, export, reset, apply) show in the action bar's status line, not as a banner above the page.
+            if (e.PropertyName == nameof(RulesViewModel.StatusMessage) && !IsApplying && rules.StatusMessage is { } message)
+            {
+                StatusMessage = message;
+            }
+        };
+        AttachTextureLists();
         WatchSelectedGroup();
         SyncPreviewGroup();
+
+        if (navigation is not null && previewGpu is not null)
+        {
+            // Leaving Style frees the preview's video memory at once; the idle timeout covers staying on the page.
+            navigation.Navigated += (_, page) =>
+            {
+                if (AppSteps.WorkspaceOf(page) != AppPage.Style && previewGpu.HoldsGpuSessions)
+                {
+                    _ = previewGpu.ReleaseGpuSessionsAsync(CancellationToken.None);
+                }
+            };
+        }
+
+        if (navigation is not null)
+        {
+            // Opening Style with a project shows a sample at once instead of an empty preview.
+            navigation.Navigated += (_, page) =>
+            {
+                if (AppSteps.WorkspaceOf(page) == AppPage.Style)
+                {
+                    _ = compare.EnsureSampleAsync();
+                }
+            };
+        }
     }
+
+    /// <summary>Gets or sets how long a status message stays in the action bar before it hides itself.</summary>
+    public TimeSpan StatusAutoHide { get; set; } = TimeSpan.FromSeconds(12);
+
+    /// <summary>Gets or sets the clock of <see cref="StatusAutoHide"/> (tests use a fake one).</summary>
+    internal TimeProvider Clock { get; set; } = TimeProvider.System;
 
     /// <summary>Gets the group editor (left list, Matching and Output tabs).</summary>
     public RulesViewModel Rules { get; }
@@ -116,9 +163,20 @@ public sealed partial class StyleWorkspaceViewModel : ObservableObject, IUnsaved
     [NotifyCanExecuteChangedFor(nameof(ApplyCommand), nameof(RevertCommand))]
     public partial bool IsApplying { get; private set; }
 
-    /// <summary>Gets the result of the last Apply or Revert, or <see langword="null"/>.</summary>
+    /// <summary>
+    /// Gets the result of the last Apply, Revert or rules action, or <see langword="null"/>. It shows in the action bar (no layout shift),
+    /// can be dismissed and hides itself after <see cref="StatusAutoHide"/>.
+    /// </summary>
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasStatusMessage))]
     public partial string? StatusMessage { get; private set; }
+
+    /// <summary>Gets a value indicating whether <see cref="StatusMessage"/> is shown.</summary>
+    public bool HasStatusMessage => StatusMessage is not null;
+
+    /// <summary>Hides the status message.</summary>
+    [RelayCommand]
+    public void DismissStatus() => StatusMessage = null;
 
     /// <summary>Gets a value indicating whether the group edits differ from the project.</summary>
     public bool HasGroupChanges => Rules.IsDirty;
@@ -153,6 +211,17 @@ public sealed partial class StyleWorkspaceViewModel : ObservableObject, IUnsaved
         : HasGroupChanges && Rules.ValidationError is { } error ? error
         : HasGroupChanges && !Rules.HasProject ? "Open or scan a project first."
         : null;
+
+    /// <summary>
+    /// Gets a value indicating whether the blocked-Apply banner shows. A run lock does not get a banner: the shell's forging notice is the
+    /// page's one run-state notice, and the disabled Apply explains itself in its tooltip (<see cref="ApplyToolTip"/>).
+    /// </summary>
+    public bool ShowApplyBlockedBanner => ApplyBlockedReason is not null && !Rules.IsRunActive;
+
+    /// <summary>Gets the Apply button's tooltip: what it does, or why it is disabled.</summary>
+    public string ApplyToolTip => ApplyBlockedReason is { } reason
+        ? $"Apply is unavailable: {reason}"
+        : "Save the groups and looks to the project (Ctrl+S). You are asked before finished textures change.";
 
     /// <summary>Gets the fix the blocked-Apply banner offers.</summary>
     public ApplyBlockedFix ApplyFix =>
@@ -233,6 +302,7 @@ public sealed partial class StyleWorkspaceViewModel : ObservableObject, IUnsaved
             }
 
             StatusMessage = string.Join(" ", messages);
+            InvalidateTextureLists();
         }
         finally
         {
@@ -307,6 +377,76 @@ public sealed partial class StyleWorkspaceViewModel : ObservableObject, IUnsaved
     public void MoveGroup(int from, int to) => Rules.MoveGroup(from, to);
 
     private bool CanApply() => !IsApplying && HasUnsavedChanges && ApplyBlockedReason is null;
+
+    private CancellationTokenSource? _statusHide;
+
+    partial void OnStatusMessageChanged(string? value)
+    {
+        _statusHide?.Cancel();
+        _statusHide?.Dispose();
+        _statusHide = null;
+        if (value is null || StatusAutoHide <= TimeSpan.Zero)
+        {
+            return;
+        }
+
+        var hide = new CancellationTokenSource();
+        _statusHide = hide;
+        _ = HideStatusLaterAsync(value, hide.Token);
+    }
+
+    private async Task HideStatusLaterAsync(string message, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await Task.Delay(StatusAutoHide, Clock, cancellationToken).ConfigureAwait(true);
+        }
+        catch (OperationCanceledException)
+        {
+            // A newer message (or a dismiss) replaced this one.
+            return;
+        }
+
+        if (string.Equals(StatusMessage, message, StringComparison.Ordinal))
+        {
+            StatusMessage = null;
+        }
+    }
+
+    /// <summary>Gives every group row its expandable texture list (loaded on first expand, 100 at a time).</summary>
+    private void AttachTextureLists()
+    {
+        foreach (var group in Rules.Groups)
+        {
+            if (group.Textures is not null)
+            {
+                continue;
+            }
+
+            var row = group;
+            group.Textures = new GroupTextureList(
+                async ct =>
+                {
+                    // Only applied groups have textures; an added or renamed group shows none until Apply.
+                    if (StoredGroup(row.Name.Trim()) is not { } stored)
+                    {
+                        return [];
+                    }
+
+                    var jobs = await Compare.GetGroupJobsAsync(stored, ct).ConfigureAwait(true);
+                    return TexturePairs.Pair(jobs);
+                },
+                item => Compare.ShowJob(item.Job, item.Normal));
+        }
+    }
+
+    private void InvalidateTextureLists()
+    {
+        foreach (var group in Rules.Groups)
+        {
+            group.Textures?.Invalidate();
+        }
+    }
 
     private bool CanRevert() => !IsApplying && HasUnsavedChanges;
 
@@ -583,6 +723,8 @@ public sealed partial class StyleWorkspaceViewModel : ObservableObject, IUnsaved
         OnPropertyChanged(nameof(UnsavedText));
         OnPropertyChanged(nameof(UnsavedChangesDescription));
         OnPropertyChanged(nameof(ApplyBlockedReason));
+        OnPropertyChanged(nameof(ShowApplyBlockedBanner));
+        OnPropertyChanged(nameof(ApplyToolTip));
         OnPropertyChanged(nameof(ApplyFix));
         OnPropertyChanged(nameof(ApplyFixLabel));
         OnPropertyChanged(nameof(HasApplyFix));

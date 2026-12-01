@@ -1,3 +1,4 @@
+using System.Globalization;
 using AetheriumForge.App.Pages.Models;
 using AetheriumForge.App.Services;
 using AetheriumForge.Core.Gpu;
@@ -489,7 +490,8 @@ public sealed class ModelsViewModelTests
         await fixture.Ui.RunAsync(() => fixture.ViewModel.RefreshAsync());
 
         // Assert
-        Assert.StartsWith("FP32, tile 1024, 0.51 s/MP, calibrated", Assert.Single(fixture.ViewModel.Families).ProfileText, StringComparison.Ordinal);
+        // Numbers use the current culture (one formatter for the whole app): 0.51 or 0,51.
+        Assert.StartsWith($"FP32, tile 1024, {0.51.ToString("0.00", CultureInfo.CurrentCulture)} s/MP, calibrated", Assert.Single(fixture.ViewModel.Families).ProfileText, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -525,6 +527,39 @@ public sealed class ModelsViewModelTests
         Assert.Equal(
             (true, true, 100.0, false, "FP32 + FP16"),
             (stored is not null, Assert.Single(fixture.ViewModel.Families).IsCalibrated, fixture.ViewModel.CalibrationPercent, fixture.ViewModel.IsCalibrating, family.VariantsText));
+    }
+
+    [Fact]
+    public async Task CalibrateCommand_PreviewHoldsTheGpu_ReleasesItBeforeMeasuring()
+    {
+        // Arrange
+        using var fixture = SimulatedModelsPage.Create(out _);
+        fixture.Install(ModelsPageFixture.General);
+        var releaser = new RecordingGpuReleaser();
+        var viewModel = new ModelsViewModel(
+            fixture.CreateLibrary, fixture.Downloads, fixture.Adapters, fixture.Profiler, fixture.Store, fixture.Dialogs, fixture.Settings, null, fixture.Runner,
+            fixture.GpuLock, fixture.Ui.Post, gpuReleaser: releaser) { ReleaseSettleDelay = TimeSpan.Zero };
+        await fixture.Ui.RunAsync(() => viewModel.RefreshAsync());
+
+        // Act
+        await fixture.Ui.RunAsync(() => Assert.Single(viewModel.Families).CalibrateCommand.ExecuteAsync(null));
+
+        // Assert
+        Assert.Equal((1, true), (releaser.Releases, Assert.Single(viewModel.Families).IsCalibrated));
+    }
+
+    [Fact]
+    public async Task CalibrateFamilyAsync_FromAnotherPage_LoadsAndCalibrates()
+    {
+        // Arrange
+        using var fixture = SimulatedModelsPage.Create(out _);
+        fixture.Install(ModelsPageFixture.General);
+
+        // Act
+        await fixture.Ui.RunAsync(() => fixture.ViewModel.CalibrateFamilyAsync(ModelsPageFixture.General));
+
+        // Assert
+        Assert.NotNull(await fixture.Store.FindAsync(SimulatedGpu.Adapter, ModelsPageFixture.General, Ct));
     }
 
     [Fact]

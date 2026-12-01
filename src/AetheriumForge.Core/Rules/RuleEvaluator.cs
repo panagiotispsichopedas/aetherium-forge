@@ -50,7 +50,7 @@ public sealed class RuleEvaluator
             return Skipped(SkipReason.ExcludedFolder, kind);
         }
 
-        if (TextureClassifier.IsSkippedByDefault(kind))
+        if (TextureClassifier.IsSkippedByDefault(kind) && !_rules.Includes(SkipReason.SkippedKind))
         {
             return Skipped(SkipReason.SkippedKind, kind);
         }
@@ -72,17 +72,18 @@ public sealed class RuleEvaluator
             return Skipped(SkipReason.NoMatchingGroup, kind);
         }
 
-        if (sourceMax < _rules.MinSource)
+        if (sourceMax < _rules.MinSource && !_rules.Includes(SkipReason.TooSmall))
         {
             return Skipped(SkipReason.TooSmall, kind, group.Name);
         }
 
-        if (sourceMax >= group.Cap)
+        if (sourceMax >= group.Cap && !_rules.Includes(SkipReason.AlreadyAtCap))
         {
             return Skipped(SkipReason.AlreadyAtCap, kind, group.Name);
         }
 
-        long targetMax = Math.Min(group.Cap, (long)sourceMax * group.MaxFactor);
+        // A texture at or above its cap that the user included is forged at its own size (AI detail, no enlargement).
+        long targetMax = sourceMax >= group.Cap ? sourceMax : Math.Min(group.Cap, (long)sourceMax * group.MaxFactor);
         int width = Scale(header.Width, targetMax, sourceMax);
         int height = Scale(header.Height, targetMax, sourceMax);
         LookSettings look = LookResolver.Resolve(_rules, group.Name, null);

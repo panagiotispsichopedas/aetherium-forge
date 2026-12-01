@@ -475,7 +475,7 @@ public sealed class ScanViewModelTests
     }
 
     [Fact]
-    public async Task Scan_ArchiveSimplyNotInstalled_MentionsItInInfo()
+    public async Task Scan_ArchiveSimplyNotInstalled_KeepsItOutOfTheBanner()
     {
         _environment.Result = ScanTestData.Sample() with { MissingArchives = ["Skyrim - Patch.bsa"] };
         _session.NotInstalledArchives.Add("Skyrim - Patch.bsa");
@@ -483,7 +483,8 @@ public sealed class ScanViewModelTests
 
         await viewModel.ScanCommand.ExecuteAsync(null);
 
-        Assert.Contains("Skyrim - Patch.bsa is listed in the INI files but not installed", viewModel.InfoMessage, StringComparison.Ordinal);
+        // Normal for SE: the note goes to the log, the banner stays a short scan result.
+        Assert.Equal((false, true), (viewModel.InfoMessage!.Contains("Patch.bsa", StringComparison.Ordinal), viewModel.InfoMessage.StartsWith("Scan complete:", StringComparison.Ordinal)));
     }
 
     private static JobRecord Job(string path, JobState state, string? error, int target) =>

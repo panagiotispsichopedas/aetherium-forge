@@ -57,15 +57,20 @@ public sealed class PreflightProbe(IGpuAdapterProvider adapters, GpuProfileStore
         }
 
         var missing = new List<string>();
+        var concerns = new List<GpuProfileConcern>();
         foreach (var family in families)
         {
-            if (await profiles.FindAsync(adapter, family, cancellationToken).ConfigureAwait(false) is null)
+            if (await profiles.FindAsync(adapter, family, cancellationToken).ConfigureAwait(false) is not { } profile)
             {
                 missing.Add(family);
             }
+            else if (GpuProfileQuality.Concern(profile, adapter.DedicatedVideoMemory) is { } reason)
+            {
+                concerns.Add(new GpuProfileConcern(family, reason));
+            }
         }
 
-        return new GpuCalibrationStatus(adapter.Name, missing);
+        return new GpuCalibrationStatus(adapter.Name, missing, concerns);
     }
 
     /// <inheritdoc />
