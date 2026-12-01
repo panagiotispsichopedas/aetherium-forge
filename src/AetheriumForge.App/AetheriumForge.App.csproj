@@ -26,6 +26,7 @@
   <ItemGroup>
     <ProjectReference Include="..\AetheriumForge.Core\AetheriumForge.Core.csproj" />
     <ProjectReference Include="..\AetheriumForge.Native\AetheriumForge.Native.csproj" />
+    <ProjectReference Include="..\AetheriumForge.Rendering\AetheriumForge.Rendering.csproj" />
   </ItemGroup>
 
   <ItemGroup>

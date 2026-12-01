@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- M9 3D mesh preview: the OpenGL (ANGLE on Windows) viewport plus the pure math it is driven by (camera, light rig, tangents). -->
+  <PropertyGroup>
+    <RootNamespace>AetheriumForge.Rendering</RootNamespace>
+    <AssemblyName>AetheriumForge.Rendering</AssemblyName>
+    <!-- GL entry points that Avalonia's GlInterface does not wrap are called through unmanaged function pointers. -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Avalonia" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\AetheriumForge.Core\AetheriumForge.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="AetheriumForge.Core.Tests" />
+  </ItemGroup>
+
+</Project>
