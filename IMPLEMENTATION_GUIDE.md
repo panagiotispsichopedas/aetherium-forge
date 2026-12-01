@@ -436,6 +436,74 @@ CREATE TABLE run (id INTEGER PRIMARY KEY, started TEXT, ended TEXT, done INT, fa
 
 ---
 
+## 12a. Meshes and the texture-to-mesh index (M9a)
+
+M9 adds a 3D preview to the Style page: the real mesh, with the texture applied. M9a is the Core half: a NIF reader and an index of which meshes use which texture. The contracts are in `Core/Meshes/MeshContracts.cs` (`INifReader`, `PreviewMesh`, `MeshPart`, `MeshMaterial`, `ITextureMeshIndex`, `MeshUsage`).
+
+### NIF reader (`Meshes/NifReader`)
+
+Skyrim SE NIFs only: version 20.2.0.7, user version 12, BS version 100. Field layouts follow the niftools `nif.xml`. `Read` never throws on an unknown block: it skips the block by its size and adds a warning. It throws `InvalidDataException` only when the file is not a NIF it can read.
+
+| Block | Support |
+|---|---|
+| Header | Block types, block type indices (the PhysX bit is masked), block sizes, string table, groups; root references from the footer (block 0 when the footer is missing). |
+| `NiNode`, `BSFadeNode`, `BSLeafAnimNode`, and other `NiNode` subclasses (`BSMultiBoundNode`, `BSOrderedNode`, `NiSwitchNode`, `NiLODNode`, `NiBillboardNode`, …) | Transform hierarchy. Each node's transform (translation, 3×3 rotation, uniform scale) is combined from the roots down, so every part comes out in model space. Fields after the `NiNode` part are skipped by block size. |
+| `BSTriShape`, `BSMeshLODTriShape`, `BSSubIndexTriShape` | Plain geometry. The `BSVertexDesc` gives the vertex size, the attribute flags and the offsets of the UV, normal, tangent and colour fields. Positions are full floats in Skyrim SE meshes even when the *Full_Precision* flag is clear. Half floats are accepted when the position field is only 8 bytes, which the reader tells from the offset of the first other attribute. Positions stored as NaN (some vanilla effect meshes have them) are set to the origin, with a warning. UVs are half floats. Normals and tangents are bytes mapped from 0..255 to −1..1. The bitangent is split across three fields: X in the position's W, Y in the normal's W byte, Z in the tangent's W byte. Vertex colours are RGBA bytes, and are kept only when shader flag 2 *Vertex_Colors* is set. Triangles are 16-bit. Shapes without normals get normals computed from the faces. LOD and segment data at the end of the block is skipped. |
+| Skinned shapes (with a skin instance) | Shown in bind pose without skinning, with a warning. When the shape holds no vertex data, the vertex buffer and triangles come from `NiSkinPartition`: the partition triangles are mapped through the vertex map, and strips are converted to triangles. |
+| `BSDynamicTriShape` | Skipped, with a warning. |
+| `BSLightingShaderProperty` | Shader flags 1 and 2 (*Model_Space_Normals* is flag 1 bit 12, *Double_Sided* is flag 2 bit 4), UV offset and scale (applied to the UVs), emissive colour and multiple, alpha, glossiness, specular colour and strength, and the `BSShaderTextureSet`. |
+| `BSShaderTextureSet` | Up to 8 slots (`TextureSlot`). Paths are canonical: lowercase, backslashes, a leading `data\` or an absolute `…\data\` part removed, and `textures\` added when missing. Empty slots are left out. |
+| `NiAlphaProperty` | Blend (flag bit 0), test (flag bit 9), and the threshold. |
+| `BSEffectShaderProperty` | The source texture becomes the diffuse texture, with a warning. |
+| Collision (`bhk*`), animation (`*Controller`, `*Interpolator`, `NiControllerSequence`, …), particle modifiers and emitters (`NiPSys*`, `BSPSys*`), multi-bounds (`BSMultiBound*`), cameras and extra data (`*ExtraData`, `BSXFlags`, `BSBound`, …) | Skipped without a warning, because they draw nothing. A node transform that is not finite (set by an animation at run time) is replaced by identity, with a warning. |
+| Any other block | Skipped by its size. One warning per type with the count. |
+
+Skyrim LE NIFs (BS version 83) are rejected by `Read` with a clear `InvalidDataException`. Their geometry (`NiTriShape` with `NiTriShapeData`) is a separate format and is not drawn yet. The texture pass reads them, though (see below).
+
+### Texture pass (`NifReader.ScanTextures`)
+
+The index does not need the geometry. `ScanTextures(NifRangeReader, randomAccess)` reads the header first (16 KiB, grown when the header is longer). Then it reads only the `BSShaderTextureSet` and `BSEffectShaderProperty` blocks.
+
+- **Loose file:** the blocks are read at their offsets, and blocks less than 64 KiB apart are merged into one read. Geometry bytes are never read.
+- **Archive entry:** the entry is LZ4-compressed, so it is read as one prefix that ends at the last texture block.
+
+The pass also reports the block types that a full `Read` would warn about. It accepts Skyrim LE headers and flags the mesh as legacy, because their texture sets use the same layout.
+
+### Index (`Meshes/TextureMeshIndex`)
+
+- **Winners:** meshes are resolved like textures (`Game/ArchiveTiers`, also used by `TextureScanner`). First the base archives (the INI list, then the implicit masters and the Creation Club plugins), then the mod archives in load order, then loose files under `Data\meshes`. The last one wins. Only the winning copy of each path is indexed. Base-archive winners are *vanilla*.
+- **Build:** `BuildAsync(profile, progress, ct)` is explicit. It is incremental: a mesh whose origin and stamp are unchanged keeps its rows. The stamp is the texture-pass version, the archive length, the archive write time, and the entry's offset and size; for a loose file it is the version, the file length and the write time. Raising the version makes the next build read every mesh again. New or changed meshes are read in parallel (at most 8 workers, one core left free), in archive and offset order, so reads stay mostly sequential on hard disks. Meshes that no longer win are removed. Everything is written in one transaction. Meshes that cannot be read are kept with their error, so they are not retried until they change.
+- **Queries:** `FindMeshesAsync(texture)` lists vanilla meshes first, then Skyrim SE meshes before LE ones, then by slot and path. `LoadMeshAsync(mesh)` returns the winning copy's bytes: a loose file, or the entry from the winning archive. Archives are opened once and kept until the index is disposed.
+- **Schema:** the tables are created by `JobStore` (`CREATE TABLE IF NOT EXISTS`, the same upgrade path as `texture_look`), so opening an older `forge.db` adds them:
+
+```sql
+CREATE TABLE mesh_file (
+  path TEXT PRIMARY KEY,             -- meshes\...\x.nif (canonical)
+  origin TEXT NOT NULL,              -- winning archive file name, or 'loose'
+  is_vanilla INT NOT NULL,           -- 1 when the winner is a base-game archive
+  legacy INT NOT NULL DEFAULT 0,     -- 1 for a Skyrim LE NIF (indexed, not drawable)
+  stamp TEXT NOT NULL,               -- change detection for incremental builds
+  warning_types TEXT,                -- comma-separated block types a full read warns about
+  error TEXT                         -- why the mesh could not be read
+);
+CREATE TABLE mesh_texture (
+  texture TEXT NOT NULL,             -- textures\...\x.dds (canonical)
+  mesh TEXT NOT NULL,
+  slot INT NOT NULL,                 -- TextureSlot
+  PRIMARY KEY (texture, mesh, slot)
+) WITHOUT ROWID;
+CREATE INDEX mesh_texture_mesh ON mesh_texture(mesh);
+```
+
+### CLI
+
+- `aetherium-forge mesh-index [--project <dir>]` builds or refreshes the index of an existing project. It takes the project lock. It prints the number of winning meshes (vanilla and mod), how many were read, unchanged, removed and unreadable, the texture links, the time, missing archives, the block types that the preview skips or only partly supports (by the number of meshes), and the reasons meshes were unreadable.
+- `aetherium-forge mesh-info <texture> [--project <dir>]` lists the meshes that use a texture (vanilla first, with slot and origin). It then parses the first mesh and prints its parts, vertex and triangle counts, bounds, material flags, texture slots and warnings. It reads the project without locking it.
+
+Both commands are registered in `CompositionRoot` through `AddMeshPreview()` (`INifReader` and `TextureMeshIndexFactory`).
+
+---
+
 ## 13. Packaging (any mod manager)
 
 1. **Plan the archives:** sort the finished textures by path and fill archives up to about 1.9 GB each. Two archives per plugin: `AetheriumForge - Textures NN.bsa` and `AetheriumForge - Textures NN - Textures.bsa`.
@@ -547,6 +615,7 @@ The app follows the workflow, not the build order. The left rail is a **stepper*
 | M5b | UI redesign (§14 Structure), in three phases after the M4/M5 merge: **A** design system, rail stepper, run and unsaved-changes guards; **B** Style workspace (Rules + Compare) and Forge workspace (Run + Queue + pre-flight); **C** accessibility, keyboard, wording, first-run walkthrough | A first-time user goes from launch to a running forge without leaving the stepper or hitting a dead end. No hex colours in views. Every icon button has an accessible name. |
 | M6 | Packaging: BSA/ESL/FOMOD/zip | The mod installs in Vortex, the game loads it, and xEdit opens the plugins cleanly |
 | M7 | Import from prototype (§12), rescan, settings, polish | The prototype's finished textures aren't redone: after `import`, the prototype's 5 finished textures are `Done` in the project, and a second import skips them as already done |
+| M9a | 3D preview, Core half (§12a): Skyrim SE NIF reader and texture-to-mesh index in `forge.db`, CLI `mesh-index` and `mesh-info` | The vanilla hay bale parses and binds `textures\clutter\hay\hay01.dds`; the index of the reference load order builds in minutes and lists vanilla meshes first |
 
 ---
 

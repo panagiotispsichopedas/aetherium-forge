@@ -24,7 +24,6 @@ public sealed partial class TextureScanner
 {
     private const string TexturesPrefix = @"textures\";
     private const string DdsExtension = ".dds";
-    private const string CccFileName = "Skyrim.ccc";
 
     private readonly ILogger<TextureScanner> _logger;
 
@@ -52,7 +51,7 @@ public sealed partial class TextureScanner
 
         var loose = await Task.Run(() => EnumerateLooseTextures(dataFolder, progress, cancellationToken), cancellationToken).ConfigureAwait(false);
 
-        var (baseArchiveNames, modArchiveNames) = SplitArchives(profile);
+        var (baseArchiveNames, modArchiveNames) = ArchiveTiers.Split(profile);
 
         var modFiles = new HashSet<string>(StringComparer.Ordinal);
         var modDone = 0;
@@ -144,35 +143,6 @@ public sealed partial class TextureScanner
 
         progress?.Report(new ScanProgress(ScanPhase.LooseFiles, result.Count, result.Count));
         return result;
-    }
-
-    private static (List<string> BaseArchives, List<string> ModArchives) SplitArchives(GameProfile profile)
-    {
-        var gameFolder = Path.GetDirectoryName(Path.GetFullPath(profile.DataFolder)) ?? profile.DataFolder;
-        var cccPath = Path.Combine(gameFolder, CccFileName);
-        var basePlugins = new HashSet<string>(LoadOrderBuilder.ImplicitMasters, GamePath.Comparer);
-        if (File.Exists(cccPath))
-        {
-            basePlugins.UnionWith(PluginListParser.ParseCcc(File.ReadAllText(cccPath)));
-        }
-
-        bool Exists(string name) => File.Exists(Path.Combine(profile.DataFolder, name));
-
-        var baseLoadOrder = profile.LoadOrder.Where(basePlugins.Contains).ToList();
-        var baseArchives = new List<string>(profile.IniArchives);
-        foreach (var archive in PluginArchives.For(baseLoadOrder, Exists))
-        {
-            if (!baseArchives.Contains(archive, GamePath.Comparer))
-            {
-                baseArchives.Add(archive);
-            }
-        }
-
-        var modArchives = profile.PluginArchives
-            .Where(a => !baseArchives.Contains(a, GamePath.Comparer))
-            .ToList();
-
-        return (baseArchives, modArchives);
     }
 
     private BsaReader? TryOpen(string dataFolder, string archiveName, List<string> missing)
