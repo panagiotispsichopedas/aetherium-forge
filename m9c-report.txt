@@ -1,0 +1,41 @@
+Renderer: Google Inc. (NVIDIA) | ANGLE (NVIDIA, NVIDIA GeForce GTX 1080 (0x00001B80) Direct3D11 vs_5_0 ps_5_0, D3D11-32.0.15.8278) | OpenGL ES 3.0 (ANGLE 2.1.1 git hash: 1c89805903c1) | GLSL OpenGL ES GLSL ES 3.00 (ANGLE 2.1.1 git hash: 1c89805903c1) | OpenGLES 3.0 | aniso 16x
+Render scaling: 1
+Last stats: MeshViewportStats { FramesPerSecond = 4,1317118108976105, AverageFrameMilliseconds = 14,404066666666667, TriangleCount = 2674 }
+49.153 meshes indexed (10.589 vanilla). The project's forge.db is only read; the index is in C:\Users\erevo\AppData\Local\AetheriumForge\dev-3d\shadow-fde128d987a8\forge.db.
+
+meshes\clutter\barrel01.nif: 3 part(s), 2,674 triangles
+Diffuse: textures\smim\clutter\barrel_smim_metal.dds [loose] → after = before (no upscaled version yet)
+Normal: textures\smim\clutter\barrel_smim_metal_n.dds [loose] → after = before (no upscaled version yet)
+Diffuse: textures\smim\clutter\barrel_smim_wood.dds [loose] → after = before (no upscaled version yet)
+Normal: textures\smim\clutter\barrel_smim_wood_n.dds [loose] → after = before (no upscaled version yet)
+· Barrel01MainMesh:MetalTri: CCW 100 %, stored tangent·dP/dV 0.93, stored bitangent·dP/dU 1.00
+· Barrel01MainMesh:WoodTri: CCW 100 %, stored tangent·dP/dV 0.99, stored bitangent·dP/dU 0.96
+· Barrel01Lid: CCW 100 %, stored tangent·dP/dV 0.99, stored bitangent·dP/dU 0.80
+
+Overlay note: No upscaled version yet: the after half shows the current textures.
+
+meshes\architecture\whiterun\wrclutter\wrcoffin01.nif: 4 part(s), 246 triangles
+Diffuse: textures\clutter\katariahclutter01.dds [Skyrim - Textures3.bsa (vanilla)] → after = before (no upscaled version yet)
+Normal: textures\clutter\sovngardeclutter01_n.dds [Skyrim - Textures3.bsa (vanilla)] → after = before (no upscaled version yet)
+Diffuse: textures\architecture\whiterun\wrwoodfloorint01.dds [loose] → after = before (no upscaled version yet)
+Normal: textures\architecture\whiterun\wrwoodfloorint01_n.dds [loose] → after = before (no upscaled version yet)
+Diffuse: textures\architecture\whiterun\wrtemplefloor01.dds [loose] → after = before (no upscaled version yet)
+Normal: textures\architecture\whiterun\wrtemplefloor01_n.dds [loose] → after = before (no upscaled version yet)
+Diffuse: textures\architecture\whiterun\wrtempletiles01.dds [loose] → after = before (no upscaled version yet)
+Normal: textures\architecture\whiterun\wrtempletiles01_n.dds [loose] → after = before (no upscaled version yet)
+· WRCoffin01:27: CCW 100 %, stored tangent·dP/dV 0.93, stored bitangent·dP/dU 0.96
+· WRCoffin01:38: CCW 100 %, stored tangent·dP/dV 0.96, stored bitangent·dP/dU 1.00
+· WRCoffin01:42: CCW 100 %, stored tangent·dP/dV 0.87, stored bitangent·dP/dU 1.00
+· WRCoffin01:45: CCW 100 %, stored tangent·dP/dV 1.00, stored bitangent·dP/dU 1.00
+
+Overlay note: No upscaled version yet: the after half shows the current textures.
+
+meshes\_byoh\architecture\byohhouse\coffin\byohcoffin01.nif: 2 part(s), 3,921 triangles
+Diffuse: textures\_byoh\architecture\hearse\hearsewood.dds [Skyrim - Textures8.bsa (vanilla)] → after = before (no upscaled version yet)
+Normal: textures\_byoh\architecture\hearse\hearsewood_n.dds [Skyrim - Textures8.bsa (vanilla)] → after = before (no upscaled version yet)
+Diffuse: textures\_byoh\architecture\hearse\coffin01.dds [Skyrim - Textures8.bsa (vanilla)] → after = upscaled output
+Normal: textures\_byoh\architecture\hearse\coffin01_n.dds [Skyrim - Textures8.bsa (vanilla)] → after = upscaled output
+· Coffin01:0: CCW 100 %, stored tangent·dP/dV 1.00, stored bitangent·dP/dU 0.89
+· Coffin01:2: CCW 100 %, stored tangent·dP/dV 1.00, stored bitangent·dP/dU 0.99
+
+Overlay note: After: 2 upscaled; 2 with no upscaled version yet (shown unchanged).
