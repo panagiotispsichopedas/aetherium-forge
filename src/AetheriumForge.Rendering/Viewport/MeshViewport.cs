@@ -9,6 +9,7 @@ using AetheriumForge.Rendering.Textures;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
+using Avalonia.Rendering;
 using Avalonia.OpenGL;
 using Avalonia.OpenGL.Controls;
 using Avalonia.Threading;
@@ -23,10 +24,12 @@ namespace AetheriumForge.Rendering.Viewport;
 /// only on change (or continuously while auto-orbit or <see cref="ContinuousRendering"/> is on).
 /// </summary>
 /// <remarks>
-/// Input: left drag orbits, middle drag or Shift+left drag pans, the wheel zooms, Alt+left drag moves the key light, double-click
-/// frames the mesh, F frames and R resets the camera.
+/// Input: left drag orbits (or turns the object, <see cref="DragRotatesObject"/>), middle drag or Shift+left drag pans, the wheel zooms,
+/// Alt+left drag moves the key light, double-click frames the mesh, F frames and R resets the camera. The whole control is hit-testable
+/// (<see cref="ICustomHitTest"/>): the GL surface draws nothing Avalonia's hit tester can see, so without it the pointer would go to
+/// whatever lies behind the viewport.
 /// </remarks>
-public sealed class MeshViewport : OpenGlControlBase
+public sealed class MeshViewport : OpenGlControlBase, ICustomHitTest
 {
     /// <summary>Defines the <see cref="Mesh"/> property.</summary>
     public static readonly StyledProperty<PreviewMesh?> MeshProperty = AvaloniaProperty.Register<MeshViewport, PreviewMesh?>(nameof(Mesh));
@@ -286,6 +289,11 @@ public sealed class MeshViewport : OpenGlControlBase
         Invalidate();
         return capture.Task;
     }
+
+    /// <summary>Gets whether a point is on the viewport: anywhere inside its bounds.</summary>
+    /// <param name="point">The point in the viewport's coordinates.</param>
+    /// <returns><see langword="true"/> inside the bounds.</returns>
+    public bool HitTest(Point point) => point.X >= 0 && point.Y >= 0 && point.X <= Bounds.Width && point.Y <= Bounds.Height;
 
     /// <summary>Requests a new frame.</summary>
     public void Invalidate()

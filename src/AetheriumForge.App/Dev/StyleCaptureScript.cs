@@ -129,6 +129,13 @@ internal static class StyleCaptureScript
                 await SaveAsync(window, viewport, folder, $"{stem}-{++step}", mesh, report, $"mesh {path}").ConfigureAwait(true);
             }
 
+            if (viewport.Mesh is not null)
+            {
+                // Mouse input through the window's real input pipeline (hit testing, routing, capture), as a user's mouse would.
+                await StyleInputCheck.RunAsync(window, viewport, workspace, report).ConfigureAwait(true);
+                await SaveFrameAsync(viewport, Path.Combine(folder, $"{stem}-input-frame.png")).ConfigureAwait(true);
+            }
+
             // The 2D view afterwards: the mode switch must not move the layout.
             workspace.PreviewMode = StylePreviewMode.Texture;
             await Task.Delay(800).ConfigureAwait(true);
