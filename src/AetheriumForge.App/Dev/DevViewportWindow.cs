@@ -15,6 +15,8 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Platform.Storage;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace AetheriumForge.App.Dev;
 
@@ -24,7 +26,7 @@ namespace AetheriumForge.App.Dev;
 /// <see cref="LightingPanel"/>, convention toggles for debugging and the GL renderer string and frame rate. Built in code because it is
 /// a test harness, not product UI.
 /// </summary>
-internal sealed class DevViewportWindow : Window
+internal sealed partial class DevViewportWindow : Window
 {
     /// <summary>The command-line flag that opens this window instead of the main window.</summary>
     public const string Flag = "--dev-3d";
@@ -57,9 +59,13 @@ internal sealed class DevViewportWindow : Window
         MaxWidth = 420,
     };
 
-    private readonly TextBox _projectBox = new() { PlaceholderText = "Project folder" };
-    private readonly TextBlock _indexStatus = new() { TextWrapping = TextWrapping.Wrap, Opacity = 0.8 };
+    private readonly TextBox _projectBox = new() { PlaceholderText = "Project folder (contains forge.db)" };
+    private readonly TextBlock _indexStatus = new() { TextWrapping = TextWrapping.Wrap };
     private readonly TextBox _searchBox = new() { PlaceholderText = @"textures\...\x.dds or meshes\...\x.nif" };
+    private readonly TextBlock _findStatus = new() { TextWrapping = TextWrapping.Wrap, IsVisible = false };
+    private readonly ProgressBar _busy = new() { IsIndeterminate = true, Height = 4, MinHeight = 4, IsVisible = false };
+    private readonly ILogger _logger;
+    private int _busyCount;
     private readonly ListBox _usages = new() { MaxHeight = 260 };
     private readonly TextBlock _info = new() { TextWrapping = TextWrapping.Wrap, FontSize = 11 };
     private readonly ComboBox _meshPicker = new();
@@ -80,6 +86,7 @@ internal sealed class DevViewportWindow : Window
 
         _services = services;
         _options = options;
+        _logger = services.GetService<ILogger<DevViewportWindow>>() ?? (ILogger)NullLogger.Instance;
         Title = "Aetherium Forge – 3D preview (dev)";
         Width = 1500;
         Height = 950;
@@ -103,8 +110,8 @@ internal sealed class DevViewportWindow : Window
         root.Children.Add(new Panel { Children = { _preview, _afterNote } });
         Content = root;
 
-        Opened += async (_, _) => await OnOpenedAsync().ConfigureAwait(true);
-        Closing += async (_, _) => await _lighting.FlushAsync().ConfigureAwait(true);
+        Opened += async (_, _) => await RunSafeAsync("Starting the window", _indexStatus, OnOpenedAsync).ConfigureAwait(true);
+        Closing += async (_, _) => await RunSafeAsync("Saving the lighting", null, _lighting.FlushAsync).ConfigureAwait(true);
         Closed += (_, _) => _source?.Dispose();
     }
 
@@ -113,6 +120,11 @@ internal sealed class DevViewportWindow : Window
     private async Task OnOpenedAsync()
     {
         _projectBox.Text = _options.ProjectFolder ?? await LastProjectAsync().ConfigureAwait(true);
+        if (string.IsNullOrWhiteSpace(_projectBox.Text))
+        {
+            Report(_indexStatus, "No last project found in the app settings. Pick the project folder with Browse…, then Open.", error: true);
+        }
+
         if (_options.CapturePath is { } capture)
         {
             await RunCaptureScriptAsync(capture).ConfigureAwait(true);
@@ -135,11 +147,12 @@ internal sealed class DevViewportWindow : Window
     {
         try
         {
-            return _services.GetService<IAppSettingsDatabase>() is { } settings ? await settings.GetAsync(AppSettingKeys.LastProject).ConfigureAwait(true) : null;
+            return await DevLastProject.ResolveAsync(_services.GetService<IAppSettingsStore>(), _services.GetService<IAppSettingsDatabase>()).ConfigureAwait(true);
         }
-        catch (Exception ex) when (ex is IOException or InvalidOperationException or System.Data.Common.DbException)
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or UnauthorizedAccessException or System.Data.Common.DbException)
         {
-            _message.Text = $"Could not read the last project: {ex.Message}";
+            LogActionFailed(_logger, ex, "Reading the last project");
+            Report(_indexStatus, $"Could not read the last project: {ex.Message}", error: true);
             return null;
         }
     }
@@ -147,30 +160,40 @@ internal sealed class DevViewportWindow : Window
     private StackPanel BuildSourcePanel()
     {
         var panel = new StackPanel { Margin = new Thickness(10), Spacing = 6 };
+        panel.Children.Add(_busy);
 
         panel.Children.Add(Header("Project (real meshes)"));
         panel.Children.Add(_projectBox);
-        var projectRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
-        projectRow.Children.Add(Button("Open", OpenProjectAsync));
-        projectRow.Children.Add(Button("Build / update mesh index", BuildIndexAsync));
+        var projectRow = new WrapPanel { Orientation = Orientation.Horizontal };
+        projectRow.Children.Add(Button("Browse…", BrowseProjectAsync, _indexStatus));
+        projectRow.Children.Add(Button("Open", OpenProjectAsync, _indexStatus));
+        projectRow.Children.Add(Button("Build / update mesh index", BuildIndexAsync, _indexStatus));
+        foreach (var child in projectRow.Children.OfType<Button>())
+        {
+            child.Margin = new Thickness(0, 0, 6, 6);
+            child.HorizontalAlignment = HorizontalAlignment.Left;
+        }
+
         panel.Children.Add(projectRow);
         panel.Children.Add(_indexStatus);
 
         panel.Children.Add(Header("Find meshes"));
         panel.Children.Add(_searchBox);
+        var find = Button("Find (texture → meshes, or load a mesh path)", FindAsync, _findStatus);
         _searchBox.KeyDown += async (_, e) =>
         {
-            if (e.Key == Avalonia.Input.Key.Enter)
+            if (e.Key == Avalonia.Input.Key.Enter && find.IsEnabled)
             {
-                await FindAsync().ConfigureAwait(true);
+                await RunSafeAsync("Find", _findStatus, FindAsync, find).ConfigureAwait(true);
             }
         };
-        panel.Children.Add(Button("Find (texture → meshes, or load a mesh path)", FindAsync));
+        panel.Children.Add(find);
+        panel.Children.Add(_findStatus);
         _usages.SelectionChanged += async (_, _) =>
         {
             if (_usages.SelectedItem is UsageItem item)
             {
-                await LoadProjectMeshAsync(item.Usage.MeshPath).ConfigureAwait(true);
+                await RunSafeAsync($"Loading {item.Usage.MeshPath}", _findStatus, () => LoadProjectMeshAsync(item.Usage.MeshPath), _usages).ConfigureAwait(true);
             }
         };
         panel.Children.Add(_usages);
@@ -180,7 +203,7 @@ internal sealed class DevViewportWindow : Window
         _meshPicker.ItemsSource = new[] { "UV sphere", "UV sphere (50k triangles)", "Cube", "Bumpy plane" };
         _meshPicker.SelectedIndex = 0;
         _meshPicker.HorizontalAlignment = HorizontalAlignment.Stretch;
-        _meshPicker.SelectionChanged += async (_, _) => await LoadSyntheticAsync().ConfigureAwait(true);
+        _meshPicker.SelectionChanged += async (_, _) => await RunSafeAsync("Loading the synthetic mesh", null, LoadSyntheticAsync, _meshPicker).ConfigureAwait(true);
         panel.Children.Add(_meshPicker);
         _sizePicker.ItemsSource = new[] { "512²", "1024²", "2048²" };
         _sizePicker.SelectedIndex = 1;
@@ -188,7 +211,7 @@ internal sealed class DevViewportWindow : Window
         _sizePicker.SelectionChanged += async (_, _) =>
         {
             _textureSize = 512 << _sizePicker.SelectedIndex;
-            await LoadSyntheticAsync().ConfigureAwait(true);
+            await RunSafeAsync("Generating textures", null, LoadSyntheticAsync, _sizePicker).ConfigureAwait(true);
         };
         panel.Children.Add(Labeled("Procedural texture size", _sizePicker));
         panel.Children.Add(Button("Load NIF file…", LoadNifFileAsync));
@@ -231,25 +254,30 @@ internal sealed class DevViewportWindow : Window
 
     private async Task OpenProjectAsync()
     {
-        var folder = _projectBox.Text?.Trim();
+        var folder = _projectBox.Text?.Trim().Trim('"');
         if (string.IsNullOrEmpty(folder))
         {
-            _message.Text = "Enter a project folder.";
+            Report(_indexStatus, "Enter or browse to a project folder first.", error: true);
             return;
         }
 
         _source?.Dispose();
         _source = null;
-        _indexStatus.Text = "Opening…";
+        Report(_indexStatus, $"Opening {folder}…");
         try
         {
             _source = await DevMeshSource.OpenAsync(folder).ConfigureAwait(true);
             await UpdateIndexStatusAsync().ConfigureAwait(true);
             _ = _source.GetLocatorAsync();
+            if (_services.GetService<IAppSettingsDatabase>() is { } settings)
+            {
+                await DevLastProject.RememberAsync(settings, _source.Project.Root).ConfigureAwait(true);
+            }
         }
         catch (Exception ex) when (ex is InvalidOperationException or IOException or InvalidDataException or UnauthorizedAccessException or System.Data.Common.DbException)
         {
-            _indexStatus.Text = $"Could not open the project: {ex.Message}";
+            LogActionFailed(_logger, ex, $"Opening {folder}");
+            Report(_indexStatus, $"Could not open the project: {ex.Message}", error: true);
         }
     }
 
@@ -261,9 +289,9 @@ internal sealed class DevViewportWindow : Window
         }
 
         var (meshes, vanilla) = await _source.CountMeshesAsync().ConfigureAwait(true);
-        _indexStatus.Text = meshes == 0
-            ? $"No mesh index yet. Build it (reads every mesh in the load order: seconds with a warm disk cache, minutes cold).\nIndex copy: {_source.ShadowDatabase}"
-            : $"{meshes:N0} meshes indexed ({vanilla:N0} vanilla). The project's forge.db is only read; the index is in {_source.ShadowDatabase}.";
+        Report(_indexStatus, meshes == 0
+            ? $"Opened. No mesh index yet: click Build (reads every mesh in the load order: seconds with a warm disk cache, minutes cold).\nIndex copy: {_source.ShadowDatabase}"
+            : $"Opened. {meshes:N0} meshes indexed ({vanilla:N0} vanilla). The project's forge.db is only read; the index is in {_source.ShadowDatabase}.", error: meshes == 0);
     }
 
     private async Task BuildIndexAsync()
@@ -278,24 +306,26 @@ internal sealed class DevViewportWindow : Window
             return;
         }
 
-        var progress = new Progress<MeshIndexProgress>(p => _indexStatus.Text = $"{p.Phase}: {p.Done:N0} / {p.Total:N0}");
+        var progress = new Progress<MeshIndexProgress>(p => Report(_indexStatus, $"Building the mesh index. {p.Phase}: {p.Done:N0} / {p.Total:N0}"));
         try
         {
             var result = await source.Index.BuildAsync(source.Profile, progress).ConfigureAwait(true);
-            _message.Text = $"Mesh index: {result.Meshes:N0} meshes, {result.Parsed:N0} read, {result.Failed:N0} unreadable, {result.Elapsed.TotalSeconds:0.0} s.";
             await UpdateIndexStatusAsync().ConfigureAwait(true);
+            Report(_indexStatus, $"Mesh index built: {result.Meshes:N0} meshes, {result.Parsed:N0} read, {result.Failed:N0} unreadable, {result.Elapsed.TotalSeconds:0.0} s.");
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or System.Data.Common.DbException)
         {
-            _indexStatus.Text = $"Index build failed: {ex.Message}";
+            LogActionFailed(_logger, ex, "Building the mesh index");
+            Report(_indexStatus, $"Index build failed: {ex.Message}", error: true);
         }
     }
 
     private async Task FindAsync()
     {
-        var query = _searchBox.Text?.Trim();
+        var query = _searchBox.Text?.Trim().Trim('"');
         if (string.IsNullOrEmpty(query))
         {
+            Report(_findStatus, @"Type a texture path (textures\...\x.dds) or a mesh path (meshes\...\x.nif) first.", error: true);
             return;
         }
 
@@ -306,18 +336,35 @@ internal sealed class DevViewportWindow : Window
 
         if (_source is not { } source)
         {
+            Report(_findStatus, "No project is open: fix the project folder above, then Find again.", error: true);
+            return;
+        }
+
+        if ((await source.CountMeshesAsync().ConfigureAwait(true)).Meshes == 0)
+        {
+            Report(_findStatus, "The mesh index is empty: click \"Build / update mesh index\" above first.", error: true);
             return;
         }
 
         if (query.EndsWith(MeshPaths.NifExtension, StringComparison.OrdinalIgnoreCase))
         {
+            _usages.ItemsSource = null;
             await LoadProjectMeshAsync(query).ConfigureAwait(true);
             return;
         }
 
         var usages = await source.Index.FindMeshesAsync(query, CancellationToken.None).ConfigureAwait(true);
         _usages.ItemsSource = usages.Select(u => new UsageItem(u)).ToList();
-        _message.Text = usages.Count == 0 ? $"No indexed mesh uses {MeshPaths.CanonicalTexture(query)}." : $"{usages.Count} mesh(es) use {MeshPaths.CanonicalTexture(query)} (vanilla first).";
+        if (usages.Count == 0)
+        {
+            Report(_findStatus, $"No indexed mesh uses {MeshPaths.CanonicalTexture(query)}.", error: true);
+            return;
+        }
+
+        Report(_findStatus, $"{usages.Count} mesh(es) use {MeshPaths.CanonicalTexture(query)} (vanilla first). Loading the first…");
+
+        // One click shows a mesh: selecting the first result loads it (SelectionChanged).
+        _usages.SelectedIndex = 0;
     }
 
     private async Task<bool> LoadProjectMeshAsync(string meshPath)
@@ -328,11 +375,11 @@ internal sealed class DevViewportWindow : Window
         }
 
         var canonical = MeshPaths.CanonicalMesh(meshPath);
-        _message.Text = $"Loading {canonical}…";
+        Report(_findStatus, $"Loading {canonical}…");
         var bytes = await source.Index.LoadMeshAsync(canonical, CancellationToken.None).ConfigureAwait(true);
         if (bytes is null)
         {
-            _message.Text = $"{canonical} is not in the mesh index (build the index, or check the path).";
+            Report(_findStatus, $"{canonical} is not in the mesh index (build the index, or check the path).", error: true);
             return false;
         }
 
@@ -348,7 +395,7 @@ internal sealed class DevViewportWindow : Window
         }
         catch (InvalidDataException ex)
         {
-            _message.Text = $"Cannot draw {meshPath}: {ex.Message} Try another mesh from the list.";
+            Report(_findStatus, $"Cannot draw {meshPath}: {ex.Message} Try another mesh from the list.", error: true);
             return false;
         }
 
@@ -362,7 +409,7 @@ internal sealed class DevViewportWindow : Window
         IReadOnlyList<PartTextureSets?>? sets = null;
         if (_source is { } source && FindCodec() is { } codec)
         {
-            _message.Text = $"Decoding the textures of {meshPath}…";
+            Report(_findStatus, $"Decoding the textures of {meshPath}…");
             try
             {
                 var loaded = await source.LoadTexturesAsync(mesh, codec).ConfigureAwait(true);
@@ -385,7 +432,7 @@ internal sealed class DevViewportWindow : Window
         Viewport.Mesh = mesh;
         Viewport.ResetCamera();
         _info.Text = report.ToString();
-        _message.Text = $"Loaded {meshPath}.";
+        Report(_findStatus, $"Loaded {meshPath}.");
         return true;
     }
 
@@ -434,7 +481,7 @@ internal sealed class DevViewportWindow : Window
         path ??= File.Exists(ProjectPreviewBackend.TexconvPath) ? ProjectPreviewBackend.TexconvPath : null;
         if (path is null)
         {
-            _message.Text = "texconv not found: set it in Settings (Models & GPU) or run tools\\fetch-tools.ps1.";
+            Report(_findStatus, "texconv not found: set it in Settings (Models & GPU) or run tools\\fetch-tools.ps1. Showing neutral textures.", error: true);
             return null;
         }
 
@@ -547,7 +594,24 @@ internal sealed class DevViewportWindow : Window
                 await BuildIndexAsync().ConfigureAwait(true);
             }
 
+            report.AppendLine(CultureInfo.InvariantCulture, $"Project folder: {_projectBox.Text} ({(_options.ProjectFolder is null ? "prefilled from the app settings" : "from --project")})");
             report.AppendLine(_indexStatus.Text);
+
+            // The one-click path a user takes: type a texture, Find, and the first mesh loads by itself.
+            Viewport.Mesh = null;
+            _searchBox.Text = @"textures\clutter\barrel01.dds";
+            await FindAsync().ConfigureAwait(true);
+            for (var wait = 0; wait < 600 && Viewport.Mesh is null; wait++)
+            {
+                await Task.Delay(50).ConfigureAwait(true);
+            }
+
+            report.AppendLine(CultureInfo.InvariantCulture, $"Find textures\\clutter\\barrel01.dds: {(Viewport.Mesh is { } found ? $"loaded {found.SourcePath}" : "NOTHING LOADED")}; status: {_findStatus.Text}");
+            if (Viewport.Mesh is not null)
+            {
+                await SaveFrameAsync(Path.Combine(folder, $"{stem}-find-barrel.png")).ConfigureAwait(true);
+                SaveWindow(Path.Combine(folder, $"{stem}-find-window.png"));
+            }
             var meshes = _options.MeshPaths.Count > 0 ? _options.MeshPaths : DefaultCaptureMeshes;
             for (var m = 0; m < meshes.Count; m++)
             {
@@ -616,22 +680,99 @@ internal sealed class DevViewportWindow : Window
 
     private static StackPanel Labeled(string label, Control control) => new() { Spacing = 2, Children = { new TextBlock { Text = label, Opacity = 0.8 }, control } };
 
-    private Button Button(string text, Func<Task> action)
+    private Button Button(string text, Func<Task> action, TextBlock? status = null)
     {
         var button = new Button { Content = text, HorizontalAlignment = HorizontalAlignment.Stretch };
-        button.Click += async (_, _) =>
-        {
-            try
-            {
-                await action().ConfigureAwait(true);
-            }
-            catch (Exception ex) when (ex is InvalidOperationException or IOException or InvalidDataException)
-            {
-                _message.Text = ex.Message;
-            }
-        };
+        button.Click += async (_, _) => await RunSafeAsync(text.TrimEnd('…'), status, action, button).ConfigureAwait(true);
         return button;
     }
+
+    /// <summary>
+    /// Runs a UI action: disables its control and shows the busy bar while it runs, and logs and shows any failure next to the control
+    /// that caused it (and in the bottom bar). Nothing fails silently.
+    /// </summary>
+    private async Task RunSafeAsync(string what, TextBlock? status, Func<Task> action, Control? trigger = null)
+    {
+        var label = trigger is Button { Content: string text } ? text : null;
+        if (trigger is not null)
+        {
+            trigger.IsEnabled = false;
+        }
+
+        if (trigger is Button button && label is not null)
+        {
+            button.Content = $"{label} ⏳";
+        }
+
+        _busyCount++;
+        _busy.IsVisible = true;
+        try
+        {
+            await action().ConfigureAwait(true);
+        }
+        catch (Exception ex)
+        {
+            // The UI boundary: every failure is logged and shown, never swallowed.
+            LogActionFailed(_logger, ex, what);
+            Report(status, $"{what} failed: {ex.GetType().Name}: {ex.Message}", error: true);
+        }
+        finally
+        {
+            _busyCount--;
+            _busy.IsVisible = _busyCount > 0;
+            if (trigger is not null)
+            {
+                trigger.IsEnabled = true;
+            }
+
+            if (trigger is Button done && label is not null)
+            {
+                done.Content = label;
+            }
+        }
+    }
+
+    /// <summary>Shows a status line next to the control it belongs to and in the bottom bar.</summary>
+    private void Report(TextBlock? near, string text, bool error = false)
+    {
+        _message.Text = text;
+        if (near is null)
+        {
+            return;
+        }
+
+        near.Text = text;
+        near.IsVisible = true;
+        if (error)
+        {
+            near.Foreground = Brushes.OrangeRed;
+        }
+        else
+        {
+            near.ClearValue(TextBlock.ForegroundProperty);
+        }
+    }
+
+    private async Task BrowseProjectAsync()
+    {
+        var folders = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions { Title = "Pick the Aetherium Forge project folder (it contains forge.db)" }).ConfigureAwait(true);
+        if (folders.Count == 0 || folders[0].TryGetLocalPath() is not { } path)
+        {
+            return;
+        }
+
+        if (!DevLastProject.IsProjectFolder(path))
+        {
+            Report(_indexStatus, $"{path} has no forge.db; pick the project folder.", error: true);
+            return;
+        }
+
+        _projectBox.Text = path;
+        await OpenProjectAsync().ConfigureAwait(true);
+    }
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "Dev 3D window: {Action} failed")]
+    private static partial void LogActionFailed(ILogger logger, Exception exception, string action);
 
     private static CheckBox Check(string text, bool value, Action<bool> changed)
     {
