@@ -96,7 +96,21 @@ internal sealed class CompareFakeBackend : IPreviewBackend
         new ModelInfo("other", "other.onnx", "Other", 2, "fp32", null, []),
     ];
 
-    public IUpscaler GetUpscaler(string model) => Upscaler;
+    public bool HoldsGpuSessions { get; set; }
+
+    public int Releases { get; private set; }
+
+    public IUpscaler GetUpscaler(string model)
+    {
+        HoldsGpuSessions = true;
+        return Upscaler;
+    }
+
+    public void ReleaseGpu()
+    {
+        Releases++;
+        HoldsGpuSessions = false;
+    }
 }
 
 internal sealed class CompareFakeData : ICompareProjectData

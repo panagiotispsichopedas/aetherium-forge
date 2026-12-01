@@ -5,7 +5,13 @@ namespace AetheriumForge.App.Pages.Forge;
 /// <summary>The GPU calibration state of the model families a run needs.</summary>
 /// <param name="AdapterName">The adapter a run would use, or <see langword="null"/> when none was found.</param>
 /// <param name="Uncalibrated">The families without a GPU profile for that adapter and driver; empty when all are calibrated.</param>
-public sealed record GpuCalibrationStatus(string? AdapterName, IReadOnlyList<string> Uncalibrated);
+/// <param name="Concerns">Calibrated families whose profile looks unreliable (see <see cref="Core.Gpu.GpuProfileQuality.Concern"/>); <see langword="null"/> for none.</param>
+public sealed record GpuCalibrationStatus(string? AdapterName, IReadOnlyList<string> Uncalibrated, IReadOnlyList<GpuProfileConcern>? Concerns = null);
+
+/// <summary>A calibrated model family whose profile looks unreliable.</summary>
+/// <param name="Family">The model family.</param>
+/// <param name="Reason">Why, phrased to follow "The profile …".</param>
+public sealed record GpuProfileConcern(string Family, string Reason);
 
 /// <summary>
 /// What the Forge pre-flight checklist reads from the machine: installed models, texconv, GPU profiles and free disk space. A seam so the

@@ -27,6 +27,7 @@ public sealed partial class ForgeRunner : IForgeRunner, IDisposable
     private readonly IForgeRunBackend _backend;
     private readonly ChildProcessTracker _processes;
     private readonly IForgeSettingsService? _settings;
+    private readonly IAppGpuReleaser? _gpuReleaser;
     private readonly ILogger _logger;
     private readonly Lock _gate = new();
 
@@ -47,8 +48,9 @@ public sealed partial class ForgeRunner : IForgeRunner, IDisposable
     /// <param name="profiles">The GPU profile store.</param>
     /// <param name="loggerFactory">Logger factory.</param>
     /// <param name="settings">The app settings (adapter, overrides, overlap, workers, texconv, models folder); <see langword="null"/> uses the defaults.</param>
-    public ForgeRunner(IProjectSession session, IGpuAdapterProvider adapters, GpuProfileStore profiles, ILoggerFactory loggerFactory, IForgeSettingsService? settings = null)
-        : this(session, adapters, new ChildProcessTracker(), profiles, loggerFactory, settings)
+    /// <param name="gpuReleaser">Frees this app's own GPU sessions (the Style preview) before a run takes the GPU; <see langword="null"/> frees nothing.</param>
+    public ForgeRunner(IProjectSession session, IGpuAdapterProvider adapters, GpuProfileStore profiles, ILoggerFactory loggerFactory, IForgeSettingsService? settings = null, IAppGpuReleaser? gpuReleaser = null)
+        : this(session, adapters, new ChildProcessTracker(), profiles, loggerFactory, settings, gpuReleaser)
     {
     }
 
@@ -59,7 +61,8 @@ public sealed partial class ForgeRunner : IForgeRunner, IDisposable
     /// <param name="processes">The child-process tracker.</param>
     /// <param name="logger">Logger.</param>
     /// <param name="settings">The app settings, or <see langword="null"/> for the defaults.</param>
-    internal ForgeRunner(IProjectSession session, IGpuAdapterProvider adapters, IForgeRunBackend backend, ChildProcessTracker processes, ILogger logger, IForgeSettingsService? settings = null)
+    /// <param name="gpuReleaser">Frees this app's own GPU sessions before a run; <see langword="null"/> frees nothing.</param>
+    internal ForgeRunner(IProjectSession session, IGpuAdapterProvider adapters, IForgeRunBackend backend, ChildProcessTracker processes, ILogger logger, IForgeSettingsService? settings = null, IAppGpuReleaser? gpuReleaser = null)
     {
         ArgumentNullException.ThrowIfNull(session);
         ArgumentNullException.ThrowIfNull(adapters);
@@ -72,12 +75,13 @@ public sealed partial class ForgeRunner : IForgeRunner, IDisposable
         _backend = backend;
         _processes = processes;
         _settings = settings;
+        _gpuReleaser = gpuReleaser;
         _logger = logger;
         AppDomain.CurrentDomain.ProcessExit += OnProcessExit;
     }
 
-    private ForgeRunner(IProjectSession session, IGpuAdapterProvider adapters, ChildProcessTracker processes, GpuProfileStore profiles, ILoggerFactory loggerFactory, IForgeSettingsService? settings)
-        : this(session, adapters, new ForgeRunBackend(profiles, processes, loggerFactory, settings), processes, loggerFactory.CreateLogger<ForgeRunner>(), settings)
+    private ForgeRunner(IProjectSession session, IGpuAdapterProvider adapters, ChildProcessTracker processes, GpuProfileStore profiles, ILoggerFactory loggerFactory, IForgeSettingsService? settings, IAppGpuReleaser? gpuReleaser)
+        : this(session, adapters, new ForgeRunBackend(profiles, processes, loggerFactory, settings), processes, loggerFactory.CreateLogger<ForgeRunner>(), settings, gpuReleaser)
     {
     }
 
@@ -142,8 +146,16 @@ public sealed partial class ForgeRunner : IForgeRunner, IDisposable
             RunStateChanged?.Invoke(this, null);
             var plan = await BuildPlanAsync(request, run.Stop.Token).ConfigureAwait(false);
 
+            // The run needs the whole GPU: free the video memory this app's own preview holds. This also waits for a preview upscale in
+            // flight, which holds the GPU lock (the preview starts no new upscale once the run is active).
+            if (_gpuReleaser is not null)
+            {
+                await _gpuReleaser.ReleaseAsync(run.Stop.Token).ConfigureAwait(false);
+            }
+
             // One GPU job at a time on this machine (another run, a calibration, or the CLI): wait briefly, then report who holds it.
             using var gpu = await _gpuLock.AcquireAsync("forge run", GpuLockTimeout, run.Stop.Token).ConfigureAwait(false);
+
             using var resources = _backend.CreateRun(plan);
             using var throttled = new ThrottledProgress<PipelineProgress>(p => OnProgress(run, p), _progressInterval);
             var pipeline = resources.Pipeline;

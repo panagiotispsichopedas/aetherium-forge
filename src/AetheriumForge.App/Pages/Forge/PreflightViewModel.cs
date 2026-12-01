@@ -50,6 +50,9 @@ public enum PreflightFix
 
     /// <summary>Open Models &amp; GPU → Settings (texconv path, GPU adapter and calibration).</summary>
     OpenSettings,
+
+    /// <summary>Calibrate the listed model families in place (the app frees its own GPU use first).</summary>
+    Recalibrate,
 }
 
 /// <summary>One row of the pre-flight checklist.</summary>
@@ -106,6 +109,7 @@ public sealed partial class PreflightCheckViewModel : ObservableObject
         PreflightFix.OpenStyle => "Open Style",
         PreflightFix.Recheck => "Check again",
         PreflightFix.OpenSettings => "Open Settings",
+        PreflightFix.Recalibrate => "Recalibrate",
         _ => string.Empty,
     };
 
@@ -142,7 +146,9 @@ public sealed partial class PreflightViewModel : ObservableObject
     private readonly ILogger _logger;
     private readonly TimeProvider _timeProvider;
     private readonly TimeSpan _recheckDelay;
+    private readonly Func<string, Task<string?>>? _calibrate;
     private CancellationTokenSource? _pendingRecheck;
+    private IReadOnlyList<string> _calibrationTargets = [];
     private int _version;
 
     /// <summary>Initializes a new instance of the <see cref="PreflightViewModel"/> class.</summary>
@@ -153,6 +159,10 @@ public sealed partial class PreflightViewModel : ObservableObject
     /// <param name="logger">Logger.</param>
     /// <param name="timeProvider">Clock of the <see cref="RequestRecheck"/> delay; <see langword="null"/> uses the system clock.</param>
     /// <param name="recheckDelay">The <see cref="RequestRecheck"/> delay; <see langword="null"/> uses <see cref="DefaultRecheckDelay"/>.</param>
+    /// <param name="calibrate">
+    /// Calibrates one model family in place and returns its status line (<see cref="Models.ModelsViewModel.CalibrateFamilyAsync"/>);
+    /// <see langword="null"/> offers Open Settings instead of Recalibrate.
+    /// </param>
     public PreflightViewModel(
         IProjectSession? session,
         IPreflightProbe probe,
@@ -160,7 +170,8 @@ public sealed partial class PreflightViewModel : ObservableObject
         Func<string?>? modelOverride = null,
         ILogger<PreflightViewModel>? logger = null,
         TimeProvider? timeProvider = null,
-        TimeSpan? recheckDelay = null)
+        TimeSpan? recheckDelay = null,
+        Func<string, Task<string?>>? calibrate = null)
     {
         ArgumentNullException.ThrowIfNull(probe);
         ArgumentNullException.ThrowIfNull(navigation);
@@ -172,6 +183,7 @@ public sealed partial class PreflightViewModel : ObservableObject
         _logger = logger ?? (ILogger)NullLogger.Instance;
         _timeProvider = timeProvider ?? TimeProvider.System;
         _recheckDelay = recheckDelay ?? DefaultRecheckDelay;
+        _calibrate = calibrate;
         Checks =
         [
             new(PreflightCheckKind.Project, "Project scanned", isRequired: true, FixCommand),
@@ -187,6 +199,10 @@ public sealed partial class PreflightViewModel : ObservableObject
 
     /// <summary>Gets the checks, in display order.</summary>
     public IReadOnlyList<PreflightCheckViewModel> Checks { get; }
+
+    /// <summary>Gets a value indicating whether an in-place calibration started from the GPU check is running.</summary>
+    [ObservableProperty]
+    public partial bool IsCalibrating { get; private set; }
 
     /// <summary>Gets a value indicating whether the checks are running.</summary>
     [ObservableProperty]
@@ -285,6 +301,7 @@ public sealed partial class PreflightViewModel : ObservableObject
             }
 
             QueuedCount = result.Queued;
+            _calibrationTargets = result.CalibrationTargets;
         }
 #pragma warning disable CA1031 // A probe fault (DXGI, file system, database) must not leave old "passed" rows enabling Start: fail closed instead.
         catch (Exception ex)
@@ -365,6 +382,47 @@ public sealed partial class PreflightViewModel : ObservableObject
             case PreflightFix.Recheck:
                 _ = RecheckAsync();
                 break;
+            case PreflightFix.Recalibrate:
+                _ = RecalibrateAsync();
+                break;
+        }
+    }
+
+    /// <summary>
+    /// Calibrates the families the GPU check flagged (uncalibrated, or calibrated on low free video memory), then checks again. The
+    /// calibration itself frees this app's preview GPU memory first and is refused only while a run is active.
+    /// </summary>
+    /// <returns>A task that completes when the calibrations and the new check ended.</returns>
+    public async Task RecalibrateAsync()
+    {
+        if (_calibrate is null || IsCalibrating || _calibrationTargets.Count == 0)
+        {
+            return;
+        }
+
+        IsCalibrating = true;
+        var gpu = this[PreflightCheckKind.Gpu];
+        var notes = new List<string>();
+        try
+        {
+            foreach (var family in _calibrationTargets)
+            {
+                gpu.Set(ChecklistState.Pending, $"Calibrating {family}… (about a minute; keep games and GPU-heavy apps closed)");
+                if (await _calibrate(family).ConfigureAwait(true) is { } note)
+                {
+                    notes.Add(note);
+                }
+            }
+        }
+        finally
+        {
+            IsCalibrating = false;
+        }
+
+        await RecheckAsync().ConfigureAwait(true);
+        if (notes.Count > 0 && gpu.State != ChecklistState.Passed)
+        {
+            gpu.Set(gpu.State, $"{gpu.Detail} {string.Join(" ", notes)}", gpu.Fix);
         }
     }
 
@@ -434,6 +492,7 @@ public sealed partial class PreflightViewModel : ObservableObject
 
         // GPU: optional. Without a profile the run uses the default tile size and has no time estimate to start from.
         var families = required.Select(GpuProfiler.GetModelFamily).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        IReadOnlyList<string> calibrationTargets = [];
         if (families.Count == 0)
         {
             rows.Add((PreflightCheckKind.Gpu, ChecklistState.Passed, "No model runs on the GPU.", PreflightFix.None));
@@ -443,14 +502,20 @@ public sealed partial class PreflightViewModel : ObservableObject
             try
             {
                 var gpu = await _probe.GetCalibrationAsync(families, CancellationToken.None).ConfigureAwait(false);
+                var concerns = gpu.Concerns ?? [];
+                var calibrateFix = _calibrate is null ? PreflightFix.OpenSettings : PreflightFix.Recalibrate;
                 rows.Add(gpu switch
                 {
                     { AdapterName: null } => (PreflightCheckKind.Gpu, ChecklistState.Warning, "No DirectX 12 GPU was found; the run may fail or be slow.", PreflightFix.OpenSettings),
-                    { Uncalibrated.Count: 0 } => (PreflightCheckKind.Gpu, ChecklistState.Passed, $"Calibrated on {gpu.AdapterName}.", PreflightFix.None),
-                    _ => (PreflightCheckKind.Gpu, ChecklistState.Warning,
+                    { Uncalibrated.Count: > 0 } => (PreflightCheckKind.Gpu, ChecklistState.Warning,
                         $"Not calibrated on {gpu.AdapterName}: {string.Join(", ", gpu.Uncalibrated)}. The run uses safe defaults and starts without a time estimate.",
-                        PreflightFix.OpenSettings),
+                        calibrateFix),
+                    _ when concerns.Count > 0 => (PreflightCheckKind.Gpu, ChecklistState.Warning,
+                        $"{string.Join(" ", concerns.Select(concern => $"The {concern.Family} profile {concern.Reason}."))} The run will be slower than it should be: recalibrate with games and GPU-heavy apps closed.",
+                        calibrateFix),
+                    _ => (PreflightCheckKind.Gpu, ChecklistState.Passed, $"Calibrated on {gpu.AdapterName}.", PreflightFix.None),
                 });
+                calibrationTargets = gpu.AdapterName is null ? [] : [.. gpu.Uncalibrated, .. concerns.Select(concern => concern.Family)];
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
             {
@@ -473,7 +538,7 @@ public sealed partial class PreflightViewModel : ObservableObject
             { } bytes => (PreflightCheckKind.Disk, ChecklistState.Passed, $"About {FormatBytes(needed)} needed, {FormatBytes(bytes)} free.", PreflightFix.None),
         });
 
-        return new Evaluation(rows, queued.Count);
+        return new Evaluation(rows, queued.Count, calibrationTargets);
     }
 
     [LoggerMessage(EventId = 480, Level = LogLevel.Warning, Message = "Pre-flight could not read the project's jobs")]
@@ -488,5 +553,8 @@ public sealed partial class PreflightViewModel : ObservableObject
     [LoggerMessage(EventId = 483, Level = LogLevel.Error, Message = "The pre-flight check failed")]
     private static partial void LogCheckFailed(ILogger logger, Exception exception);
 
-    private sealed record Evaluation(IReadOnlyList<(PreflightCheckKind Kind, ChecklistState State, string? Detail, PreflightFix Fix)> Rows, int Queued);
+    private sealed record Evaluation(IReadOnlyList<(PreflightCheckKind Kind, ChecklistState State, string? Detail, PreflightFix Fix)> Rows, int Queued, IReadOnlyList<string>? Targets = null)
+    {
+        public IReadOnlyList<string> CalibrationTargets => Targets ?? [];
+    }
 }

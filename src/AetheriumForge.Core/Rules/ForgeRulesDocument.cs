@@ -18,6 +18,10 @@ internal sealed class ForgeRulesDocument
 
     public List<string>? Exclude { get; set; } = [.. ForgeRules.DefaultExcludedFolders];
 
+    /// <summary>Gets or sets the skip reasons forged anyway; omitted (or empty) when none, so older files and readers are unaffected.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public List<SkipReason>? IncludeSkipped { get; set; }
+
     /// <summary>Creates the document for writing <paramref name="rules"/>.</summary>
     public static ForgeRulesDocument From(ForgeRules rules) => new()
     {
@@ -25,6 +29,7 @@ internal sealed class ForgeRulesDocument
         Groups = [.. rules.Groups.Select(GroupRuleDocument.From)],
         MinSource = rules.MinSource,
         Exclude = [.. rules.Exclude],
+        IncludeSkipped = rules.IncludeSkipped.Count == 0 ? null : [.. rules.IncludeSkipped.Distinct().Order()],
     };
 
     /// <summary>Maps to <see cref="ForgeRules"/> and validates the result.</summary>
@@ -37,6 +42,7 @@ internal sealed class ForgeRulesDocument
             Groups = Groups?.Select(g => g?.ToRule()).ToArray()!,
             MinSource = MinSource,
             Exclude = Exclude?.ToArray()!,
+            IncludeSkipped = IncludeSkipped is null ? [] : [.. IncludeSkipped.Distinct().Order()],
         };
         rules.Validate();
         return rules;

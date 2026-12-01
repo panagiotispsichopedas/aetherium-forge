@@ -4,6 +4,7 @@
              xmlns:rules="using:AetheriumForge.App.Pages.Rules"
              xmlns:compare="using:AetheriumForge.App.Pages.Compare"
              xmlns:c="using:AetheriumForge.App.Controls"
+             xmlns:viewport="using:AetheriumForge.Rendering.Viewport"
              x:Class="AetheriumForge.App.Pages.Style.StyleWorkspaceView"
              x:DataType="style:StyleWorkspaceViewModel">
   <!-- Ctrl+S (Apply) is routed here by the main window (IPageShortcuts), wherever the focus is. -->
@@ -53,6 +54,36 @@
     <Style Selector="Border.viewport:focus-visible">
       <Setter Property="BorderBrush" Value="{DynamicResource AfAccentBrush}" />
     </Style>
+    <Style Selector="TextBlock.estimate">
+      <Setter Property="FontSize" Value="{DynamicResource AfFontSizeSubtitle}" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+      <Setter Property="FontFeatures" Value="tnum" />
+    </Style>
+    <Style Selector="Button.icon">
+      <Setter Property="FontFamily" Value="Segoe Fluent Icons,Segoe MDL2 Assets" />
+      <Setter Property="FontSize" Value="14" />
+      <Setter Property="Width" Value="34" />
+      <Setter Property="Height" Value="30" />
+      <Setter Property="Padding" Value="0" />
+      <Setter Property="HorizontalContentAlignment" Value="Center" />
+      <Setter Property="VerticalContentAlignment" Value="Center" />
+    </Style>
+    <Style Selector="ToggleButton.expand">
+      <Setter Property="FontFamily" Value="Segoe Fluent Icons,Segoe MDL2 Assets" />
+      <Setter Property="FontSize" Value="10" />
+      <Setter Property="Content" Value="&#xE76C;" />
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="Padding" Value="4,2" />
+      <Setter Property="Margin" Value="0,0,4,0" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+    <Style Selector="ToggleButton.expand:checked">
+      <Setter Property="Content" Value="&#xE70D;" />
+    </Style>
+    <Style Selector="ToggleButton.expand:checked /template/ ContentPresenter">
+      <Setter Property="Background" Value="Transparent" />
+    </Style>
     <Style Selector="TextBlock.dragHandle">
       <Setter Property="Cursor" Value="SizeNorthSouth" />
       <Setter Property="Foreground" Value="{DynamicResource AfTextMutedBrush}" />
@@ -73,27 +104,30 @@
       </c:PageHeader>
       <c:StatusBanner Kind="Danger" Message="{Binding Rules.ValidationError}" IsVisible="{Binding Rules.ValidationError, Converter={x:Static ObjectConverters.IsNotNull}}" />
       <c:StatusBanner Kind="Danger" Message="{Binding Compare.ErrorMessage}" IsVisible="{Binding Compare.HasError}" DismissCommand="{Binding Compare.DismissErrorCommand}" />
-      <c:StatusBanner Kind="Info" Message="{Binding Rules.StatusMessage}" IsVisible="{Binding Rules.StatusMessage, Converter={x:Static ObjectConverters.IsNotNull}}" />
     </StackPanel>
 
-    <!-- One action bar: unsaved indicator, Revert, Apply (primary, bottom-right). The forging lock banner is shown by the shell. -->
+    <!-- One action bar: unsaved indicator, results (dismissible, hide themselves), Revert, Apply. The forging lock notice is the shell's. -->
     <c:ActionBar DockPanel.Dock="Bottom" Margin="0,12,0,0">
       <c:ActionBar.Leading>
         <StackPanel Spacing="2">
           <TextBlock Text="{Binding UnsavedText}" Classes="warning" IsVisible="{Binding HasUnsavedChanges}" />
-          <!-- Blocked Apply: why, and the fix -->
+          <!-- Blocked Apply (not by a run: that is the shell's notice and the button's tooltip): why, and the fix -->
           <c:StatusBanner Kind="Warning" Message="{Binding ApplyBlockedReason, StringFormat='Apply is unavailable: {0}'}"
-                          IsVisible="{Binding ApplyBlockedReason, Converter={x:Static ObjectConverters.IsNotNull}}">
+                          IsVisible="{Binding ShowApplyBlockedBanner}">
             <Button Content="{Binding ApplyFixLabel}" Command="{Binding FixApplyBlockedCommand}" IsVisible="{Binding HasApplyFix}" />
           </c:StatusBanner>
-          <TextBlock Text="{Binding StatusMessage}" Classes="muted" TextWrapping="Wrap"
-                     IsVisible="{Binding StatusMessage, Converter={x:Static ObjectConverters.IsNotNull}}" />
+          <DockPanel IsVisible="{Binding HasStatusMessage}">
+            <Button DockPanel.Dock="Right" Content="✕" Command="{Binding DismissStatusCommand}" Padding="6,0" Margin="6,0,0,0" Background="Transparent"
+                    VerticalAlignment="Center" AutomationProperties.Name="Dismiss the message" ToolTip.Tip="Dismiss" />
+            <TextBlock Text="{Binding StatusMessage}" Classes="muted" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
+                       ToolTip.Tip="{Binding StatusMessage}" />
+          </DockPanel>
         </StackPanel>
       </c:ActionBar.Leading>
       <StackPanel Orientation="Horizontal" Spacing="8">
         <Button Content="Revert" Command="{Binding RevertCommand}" ToolTip.Tip="Discard every unsaved group and look edit" />
         <Button Content="Apply" Command="{Binding ApplyCommand}" Classes="accent"
-                ToolTip.Tip="Save the groups and looks to the project (Ctrl+S). You are asked before finished textures change." />
+                ToolTip.Tip="{Binding ApplyToolTip}" ToolTip.ShowOnDisabled="True" />
       </StackPanel>
     </c:ActionBar>
 
@@ -101,34 +135,71 @@
       <!-- Left: groups (drag the handle to reorder) and the live estimate -->
       <DockPanel Grid.Column="0">
         <TextBlock DockPanel.Dock="Top" Text="Groups (first match wins)" Classes="subtitle" Margin="0,0,0,6" />
-        <Border DockPanel.Dock="Bottom" Classes="card" Margin="0,8,0,0" Padding="12">
-          <StackPanel Spacing="2">
+        <!-- Live estimate: four numbers, the footnote only when it says something -->
+        <Border DockPanel.Dock="Bottom" Classes="card" Margin="0,8,0,0" Padding="12,10">
+          <StackPanel Spacing="6">
             <TextBlock Text="LIVE ESTIMATE" Classes="caption" />
-            <TextBlock Text="{Binding Rules.UpscaledText}" TextWrapping="Wrap" />
-            <TextBlock Text="{Binding Rules.SkippedText}" Classes="muted" TextWrapping="Wrap" />
-            <TextBlock Text="{Binding Rules.SizeText}" Classes="muted" TextWrapping="Wrap" />
-            <TextBlock Text="{Binding Rules.TimeText}" Classes="muted" TextWrapping="Wrap" />
+            <Grid ColumnDefinitions="*,*" RowDefinitions="Auto,Auto" ColumnSpacing="8" RowSpacing="6">
+              <StackPanel Grid.Row="0" Grid.Column="0" ToolTip.Tip="{Binding Rules.UpscaledText}">
+                <TextBlock Text="Upscaled" Classes="caption" />
+                <TextBlock Text="{Binding Rules.EstimateUpscaled}" Classes="estimate" />
+              </StackPanel>
+              <StackPanel Grid.Row="0" Grid.Column="1" ToolTip.Tip="{Binding Rules.SkippedText}">
+                <TextBlock Text="Skipped" Classes="caption" />
+                <TextBlock Text="{Binding Rules.EstimateSkipped}" Classes="estimate" />
+              </StackPanel>
+              <StackPanel Grid.Row="1" Grid.Column="0" ToolTip.Tip="{Binding Rules.SizeText}">
+                <TextBlock Text="Output" Classes="caption" />
+                <TextBlock Text="{Binding Rules.EstimateSize}" Classes="estimate" />
+              </StackPanel>
+              <StackPanel Grid.Row="1" Grid.Column="1" ToolTip.Tip="{Binding Rules.TimeText}">
+                <TextBlock Text="Time" Classes="caption" />
+                <TextBlock Text="{Binding Rules.EstimateTime}" Classes="estimate" />
+              </StackPanel>
+            </Grid>
+            <TextBlock Text="{Binding Rules.EstimateNote}" Classes="caption" TextWrapping="Wrap"
+                       IsVisible="{Binding Rules.EstimateNote, Converter={x:Static ObjectConverters.IsNotNull}}" />
           </StackPanel>
         </Border>
-        <WrapPanel DockPanel.Dock="Bottom" Margin="0,6,0,0">
-          <Button Content="Add" Command="{Binding Rules.AddGroupCommand}" Margin="0,0,4,4" />
-          <Button Content="Duplicate" Command="{Binding Rules.DuplicateGroupCommand}" Margin="0,0,4,4" />
-          <Button Content="Delete" Command="{Binding Rules.DeleteGroupCommand}" Classes="danger" Margin="0,0,4,4" />
-          <Button Content="▲" Command="{Binding Rules.MoveUpCommand}" Margin="0,0,4,4" ToolTip.Tip="Move up" AutomationProperties.Name="Move group up" />
-          <Button Content="▼" Command="{Binding Rules.MoveDownCommand}" Margin="0,0,4,4" ToolTip.Tip="Move down" AutomationProperties.Name="Move group down" />
-        </WrapPanel>
+        <!-- Group actions: icon buttons on one line, named by their tooltips -->
+        <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" Spacing="4" Margin="0,6,0,0">
+          <Button Classes="icon" Content="&#xE710;" Command="{Binding Rules.AddGroupCommand}" ToolTip.Tip="Add a group below the selected one" AutomationProperties.Name="Add group" />
+          <Button Classes="icon" Content="&#xE8C8;" Command="{Binding Rules.DuplicateGroupCommand}" ToolTip.Tip="Duplicate the selected group" AutomationProperties.Name="Duplicate group" />
+          <Button Classes="icon danger" Content="&#xE74D;" Command="{Binding Rules.DeleteGroupCommand}" ToolTip.Tip="Delete the selected group" AutomationProperties.Name="Delete group" />
+          <Button Classes="icon" Content="&#xE70E;" Command="{Binding Rules.MoveUpCommand}" ToolTip.Tip="Move up (first match wins)" AutomationProperties.Name="Move group up" />
+          <Button Classes="icon" Content="&#xE70D;" Command="{Binding Rules.MoveDownCommand}" ToolTip.Tip="Move down" AutomationProperties.Name="Move group down" />
+        </StackPanel>
         <ListBox x:Name="GroupsList" ItemsSource="{Binding Rules.Groups}" SelectedItem="{Binding Rules.SelectedGroup}"
                  AutomationProperties.Name="Groups">
           <ListBox.ItemTemplate>
             <DataTemplate x:DataType="rules:RuleGroupViewModel">
-              <DockPanel>
-                <TextBlock DockPanel.Dock="Left" Classes="dragHandle" Text="⠿" ToolTip.Tip="Drag to reorder" PointerPressed="OnDragHandlePressed"
-                           AutomationProperties.Name="Drag to reorder (or use the move up and down buttons)" />
-                <TextBlock DockPanel.Dock="Right" Text="{Binding CountText}" Classes="muted" Margin="8,0,0,0" VerticalAlignment="Center" />
-                <TextBlock DockPanel.Dock="Left" Text="⚠ " Classes="danger" IsVisible="{Binding HasError}" ToolTip.Tip="{Binding Error}" VerticalAlignment="Center"
-                           AutomationProperties.Name="Has a problem" />
-                <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-              </DockPanel>
+              <StackPanel>
+                <DockPanel>
+                  <TextBlock DockPanel.Dock="Left" Classes="dragHandle" Text="⠿" ToolTip.Tip="Drag to reorder" PointerPressed="OnDragHandlePressed"
+                             AutomationProperties.Name="Drag to reorder (or use the move up and down buttons)" />
+                  <ToggleButton DockPanel.Dock="Left" Classes="expand" IsChecked="{Binding Textures.IsExpanded, FallbackValue=False}"
+                                ToolTip.Tip="Show the group's textures; click one to preview it" AutomationProperties.Name="Show textures" />
+                  <TextBlock DockPanel.Dock="Right" Text="{Binding CountText}" Classes="muted" Margin="8,0,0,0" VerticalAlignment="Center" />
+                  <TextBlock DockPanel.Dock="Left" Text="⚠ " Classes="danger" IsVisible="{Binding HasError}" ToolTip.Tip="{Binding Error}" VerticalAlignment="Center"
+                             AutomationProperties.Name="Has a problem" />
+                  <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                </DockPanel>
+                <StackPanel Spacing="4" Margin="20,4,0,2" IsVisible="{Binding IsExpanded, FallbackValue=False}" DataContext="{Binding Textures}"
+                            x:DataType="rules:GroupTextureList">
+                  <TextBlock Text="{Binding Summary}" Classes="caption" TextWrapping="Wrap" />
+                  <ListBox ItemsSource="{Binding Items}" SelectedItem="{Binding SelectedItem}" MaxHeight="220" AutomationProperties.Name="Group textures">
+                    <ListBox.ItemTemplate>
+                      <DataTemplate x:DataType="rules:GroupTextureItem">
+                        <DockPanel ToolTip.Tip="{Binding ToolTip}">
+                          <TextBlock DockPanel.Dock="Right" Text="{Binding PairMarker}" Classes="caption" Margin="6,0,0,0" />
+                          <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                        </DockPanel>
+                      </DataTemplate>
+                    </ListBox.ItemTemplate>
+                  </ListBox>
+                  <Button Content="{Binding LoadMoreText}" Command="{Binding LoadMoreCommand}" IsVisible="{Binding HasMore}" HorizontalAlignment="Left" />
+                </StackPanel>
+              </StackPanel>
             </DataTemplate>
           </ListBox.ItemTemplate>
         </ListBox>
@@ -136,12 +207,37 @@
 
       <!-- Centre: before/after preview and the sample strip -->
       <DockPanel Grid.Column="2">
-        <Grid DockPanel.Dock="Top" ColumnDefinitions="Auto,Auto,Auto,Auto,Auto,*,Auto" Margin="0,0,0,6">
-          <ComboBox ItemsSource="{Binding Compare.ChannelModes}" SelectedItem="{Binding Compare.Channel}" MinWidth="96" ToolTip.Tip="Channel view"
-                    AutomationProperties.Name="Channel view" />
+        <DockPanel DockPanel.Dock="Top" Margin="0,0,0,6" Height="32">
+        <!-- Preview mode: 2D texture or 3D mesh (both keep the before/after split). Same-height toolbars, so switching never moves the layout. -->
+        <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" Spacing="2" Margin="0,0,10,0" IsVisible="{Binding HasMeshPreview}">
+          <Button Content="2D texture" Height="32" VerticalContentAlignment="Center" Command="{Binding ShowTextureModeCommand}" Classes.accent="{Binding IsTextureMode}"
+                  ToolTip.Tip="The texture itself: channel views and Lit 2D, zoom and pan" AutomationProperties.Name="2D texture view" />
+          <Button Content="3D mesh" Height="32" VerticalContentAlignment="Center" Command="{Binding ShowMeshModeCommand}" Classes.accent="{Binding IsMeshMode}"
+                  ToolTip.Tip="The texture on the meshes that use it, lit: drag to turn the object" AutomationProperties.Name="3D mesh view" />
+        </StackPanel>
+        <Panel>
+        <Grid ColumnDefinitions="Auto,Auto,Auto,Auto,Auto,*,Auto" IsVisible="{Binding IsTextureMode}">
+          <Grid.Styles>
+            <!-- One row height for every toolbar control, so the channel box lines up with the buttons. -->
+
+            <Style Selector="Grid > Button">
+              <Setter Property="Height" Value="32" />
+              <Setter Property="VerticalAlignment" Value="Center" />
+              <Setter Property="VerticalContentAlignment" Value="Center" />
+            </Style>
+          </Grid.Styles>
+          <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+            <ComboBox ItemsSource="{Binding Compare.ChannelModes}" SelectedItem="{Binding Compare.Channel}" MinWidth="96" Height="32" VerticalContentAlignment="Center"
+                      ToolTip.Tip="Channel view. Lit shows the colour texture lit by its normal map (_n): roughly what the game shows."
+                      AutomationProperties.Name="Channel view" />
+            <Button Content="Normal map" Command="{Binding Compare.ShowPairedNormalCommand}" Height="32" VerticalContentAlignment="Center"
+                    IsVisible="{Binding Compare.SelectedSample.HasPairedNormal, FallbackValue=False}"
+                    ToolTip.Tip="{Binding Compare.SelectedSample.PairedNormalName, StringFormat='Show the paired normal map ({0}) on its own', FallbackValue=''}" />
+          </StackPanel>
           <Button Grid.Column="1" Content="−" Command="{Binding Compare.ZoomOutCommand}" AutomationProperties.Name="Zoom out" Margin="8,0,0,0" ToolTip.Tip="Zoom out (mouse wheel, or - in the preview)" />
           <Button Grid.Column="2" Content="+" Command="{Binding Compare.ZoomInCommand}" AutomationProperties.Name="Zoom in" Margin="4,0,0,0" ToolTip.Tip="Zoom in (mouse wheel, or + in the preview)" />
-          <Button Grid.Column="3" Content="Fit" Command="{Binding Compare.FitToViewCommand}" AutomationProperties.Name="Fit to view" Margin="4,0,0,0" />
+          <Button Grid.Column="3" Content="Fit" Command="{Binding Compare.FitToViewCommand}" AutomationProperties.Name="Fit to view" Margin="4,0,0,0"
+                  ToolTip.Tip="Fit the image to the preview. Drag to pan, drag the line to compare, wheel zooms; arrows pan, + and - zoom, [ and ] move the split." />
           <TextBlock Grid.Column="4" Text="{Binding Compare.ZoomText}" Classes="muted" VerticalAlignment="Center" Margin="8,0" MinWidth="72" />
           <Slider Grid.Column="5" Minimum="0" Maximum="1" Value="{Binding Compare.Split}" Margin="8,0" VerticalAlignment="Center"
                   AutomationProperties.Name="Split" ToolTip.Tip="Split between before (left) and after (right); you can also drag the line, or press [ and ] in the preview" />
@@ -156,6 +252,34 @@
           </StackPanel>
         </Grid>
 
+        <!-- 3D toolbar: drag mode, frame, reset, split, and the on-demand upscale (progress and Cancel in the same fixed-width slot). -->
+        <Grid ColumnDefinitions="Auto,Auto,Auto,*,Auto" IsVisible="{Binding IsMeshMode}">
+          <ComboBox ItemsSource="{Binding Mesh.DragModes, FallbackValue={x:Null}}" SelectedIndex="{Binding Mesh.DragModeIndex, FallbackValue=0}" Height="32" MinWidth="128" VerticalContentAlignment="Center"
+                    ToolTip.Tip="Left drag: turn the object (the light stays put, so it moves across the surface) or orbit the camera. Ctrl+drag does the other one; Shift or middle drag pans; the wheel zooms; Alt+drag moves the key light; double-click frames."
+                    AutomationProperties.Name="Drag mode" />
+          <Button Grid.Column="1" Classes="icon" Content="&#xE740;" Click="OnFrameMeshClick" Height="32" Margin="6,0,0,0"
+                  ToolTip.Tip="Frame: fit the object to the view (F, or double-click)" AutomationProperties.Name="Frame the object" />
+          <Button Grid.Column="2" Classes="icon" Content="&#xE72C;" Click="OnResetMeshViewClick" Height="32" Margin="4,0,0,0"
+                  ToolTip.Tip="Reset the view and undo any turn (R)" AutomationProperties.Name="Reset the view" />
+          <Slider Grid.Column="3" Minimum="0" Maximum="1" Value="{Binding Compare.Split}" Margin="8,0" VerticalAlignment="Center"
+                  AutomationProperties.Name="Split" ToolTip.Tip="Split between before (left) and after (right); you can also drag the line in the view" />
+          <Panel Grid.Column="4" Width="230" IsVisible="{Binding Mesh.HasUpscaler, FallbackValue=False}">
+            <Button Content="Upscale mesh textures" Command="{Binding Mesh.UpscaleCommand, FallbackValue={x:Null}}" Height="32" HorizontalAlignment="Right" VerticalContentAlignment="Center"
+                    IsVisible="{Binding Mesh.UpscaleText, Converter={x:Static ObjectConverters.IsNull}, FallbackValue=True}"
+                    ToolTip.Tip="{Binding Mesh.UpscaleToolTip, FallbackValue=''}" ToolTip.ShowOnDisabled="True" />
+            <DockPanel IsVisible="{Binding Mesh.UpscaleText, Converter={x:Static ObjectConverters.IsNotNull}, FallbackValue=False}">
+              <Button DockPanel.Dock="Right" Content="Cancel" Command="{Binding Mesh.UpscaleCancelCommand, FallbackValue={x:Null}}" Height="32" Margin="6,0,0,0" VerticalContentAlignment="Center"
+                      ToolTip.Tip="Stop the upscale; textures already done stay in the preview" />
+              <StackPanel VerticalAlignment="Center" Spacing="2">
+                <TextBlock Text="{Binding Mesh.UpscaleText, FallbackValue=''}" Classes="caption" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Mesh.UpscaleText, FallbackValue=''}" />
+                <ProgressBar Minimum="0" Maximum="1" Value="{Binding Mesh.UpscaleProgress, FallbackValue=0}" Height="4" MinHeight="4" />
+              </StackPanel>
+            </DockPanel>
+          </Panel>
+        </Grid>
+        </Panel>
+        </DockPanel>
+
         <!-- Sample strip and how to fill it -->
         <StackPanel DockPanel.Dock="Bottom" Spacing="6" Margin="0,8,0,0">
           <Grid ColumnDefinitions="Auto,Auto,16,Auto,Auto,*,Auto,Auto">
@@ -168,13 +292,21 @@
             <Button Grid.Column="6" Content="Use for group" Command="{Binding UsePreviewModelCommand}" IsEnabled="{Binding CanUsePreviewModel}" Margin="6,0,0,0"
                     ToolTip.Tip="Make the previewed model the group's model (Output tab); saved with Apply" />
             <StackPanel Grid.Column="7" Orientation="Horizontal" Spacing="6" Margin="12,0,0,0">
-              <TextBox Text="{Binding Compare.SearchText}" PlaceholderText="Find a finished texture" Width="200" AutomationProperties.Name="Find a finished texture" />
-              <Button Content="Find" Command="{Binding Compare.SearchCommand}" />
-              <ComboBox ItemsSource="{Binding Compare.SearchResults}" SelectedItem="{Binding Compare.SelectedSearchResult}" MinWidth="160" MaxWidth="260"
+              <TextBox Text="{Binding SearchText}" PlaceholderText="{Binding SearchPlaceholder}" Width="200" AutomationProperties.Name="{Binding SearchPlaceholder}"
+                       ToolTip.Tip="Part of a finished texture's path, or of a mesh's name (for example barrel or coffin); Enter searches">
+                <TextBox.KeyBindings>
+                  <KeyBinding Gesture="Enter" Command="{Binding SearchCommand}" />
+                </TextBox.KeyBindings>
+              </TextBox>
+              <Button Content="Find" Command="{Binding SearchCommand}" />
+              <ComboBox ItemsSource="{Binding SearchResults}" SelectedItem="{Binding SelectedSearchResult}" MinWidth="160" MaxWidth="260"
                         PlaceholderText="Results" AutomationProperties.Name="Search results">
                 <ComboBox.ItemTemplate>
-                  <DataTemplate x:DataType="compare:CompareSampleViewModel">
-                    <TextBlock Text="{Binding Name}" ToolTip.Tip="{Binding FullPath}" TextTrimming="CharacterEllipsis" />
+                  <DataTemplate x:DataType="style:StyleSearchResult">
+                    <StackPanel Orientation="Horizontal" Spacing="6" ToolTip.Tip="{Binding FullPath}">
+                      <TextBlock Text="{Binding KindText}" Classes="caption" VerticalAlignment="Center" />
+                      <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                    </StackPanel>
                   </DataTemplate>
                 </ComboBox.ItemTemplate>
               </ComboBox>
@@ -204,13 +336,18 @@
           </ListBox>
         </StackPanel>
 
-        <TextBlock DockPanel.Dock="Bottom" Text="{Binding Compare.Status}" Classes="muted" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Compare.Status}" Margin="0,6,0,0" />
+        <Panel DockPanel.Dock="Bottom" Margin="0,6,0,0">
+          <TextBlock Text="{Binding Compare.Status}" Classes="muted" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Compare.Status}" IsVisible="{Binding IsTextureMode}" />
+          <TextBlock Text="{Binding Mesh.Status, FallbackValue=''}" Classes="muted" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Mesh.Status, FallbackValue=''}"
+                     IsVisible="{Binding IsMeshMode}" />
+        </Panel>
         <ProgressBar DockPanel.Dock="Bottom" Minimum="0" Maximum="1" Value="{Binding Compare.LoadProgress}" IsVisible="{Binding Compare.IsLoading}" Height="4" Margin="0,4,0,0" />
         <c:StatusBanner DockPanel.Dock="Top" Kind="Info" Message="{Binding PreviewNote}" IsVisible="{Binding PreviewNote, Converter={x:Static ObjectConverters.IsNotNull}}" Margin="0,0,0,6" />
 
-        <Border x:Name="Viewport" Classes="viewport" ClipToBounds="True" CornerRadius="{DynamicResource AfCornerRadius}" Background="{DynamicResource AfViewportBrush}" Cursor="SizeAll"
-                Focusable="True" IsTabStop="True" AutomationProperties.Name="Before and after preview"
-                ToolTip.Tip="Drag to pan or move the split line; mouse wheel zooms. Keys: arrows pan, + and - zoom, [ and ] move the split.">
+        <Panel>
+        <!-- No tooltip here: it covered the image. The gestures are listed on the Fit button's tooltip. -->
+        <Border x:Name="Viewport" Classes="viewport" ClipToBounds="True" IsVisible="{Binding IsTextureMode}" CornerRadius="{DynamicResource AfCornerRadius}" Background="{DynamicResource AfViewportBrush}" Cursor="SizeAll"
+                Focusable="True" IsTabStop="True" AutomationProperties.Name="Before and after preview">
           <Panel>
             <Panel x:Name="Stage" Width="{Binding Compare.DisplayWidth}" Height="{Binding Compare.DisplayHeight}" HorizontalAlignment="Center" VerticalAlignment="Center">
               <Panel.RenderTransform>
@@ -221,21 +358,86 @@
                 <Image Source="{Binding Compare.BeforeImage, Converter={StaticResource Bitmap}}" Stretch="Fill" HorizontalAlignment="Left"
                        Width="{Binding Compare.DisplayWidth}" Height="{Binding Compare.DisplayHeight}" RenderOptions.BitmapInterpolationMode="None" />
               </Border>
-              <Canvas>
-                <Rectangle Canvas.Left="{Binding Compare.SplitOffset}" Width="2" Height="{Binding Compare.DisplayHeight}" Fill="{DynamicResource AfSplitLineBrush}" Cursor="SizeWestEast" Margin="-1,0,0,0" />
+              <!-- The split line: a 2 px line in a wide grab area, with a visible grip in the middle. -->
+              <Canvas IsVisible="{Binding Compare.AfterImage, Converter={x:Static ObjectConverters.IsNotNull}}">
+                <Panel Canvas.Left="{Binding Compare.SplitOffset}" Margin="-14,0,0,0" Width="28" Height="{Binding Compare.DisplayHeight}" Background="Transparent" Cursor="SizeWestEast">
+                  <Rectangle Width="2" HorizontalAlignment="Center" Fill="{DynamicResource AfSplitLineBrush}" />
+                  <Border Width="22" Height="40" CornerRadius="11" HorizontalAlignment="Center" VerticalAlignment="Center"
+                          Background="{DynamicResource AfSplitLineBrush}" BorderBrush="{DynamicResource AfViewportBrush}" BorderThickness="1">
+                    <TextBlock Text="&#xE76B;&#xE76C;" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" FontSize="8" HorizontalAlignment="Center" VerticalAlignment="Center"
+                               Foreground="{DynamicResource AfViewportBrush}" />
+                  </Border>
+                </Panel>
               </Canvas>
             </Panel>
-            <TextBlock Text="Before" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="10,8" Foreground="{DynamicResource AfSplitLineBrush}" Opacity="0.75" />
-            <TextBlock Text="After" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="10,8" Foreground="{DynamicResource AfSplitLineBrush}" Opacity="0.75" />
+            <TextBlock Text="Before" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="10,8" Foreground="{DynamicResource AfSplitLineBrush}" Opacity="0.75"
+                       IsVisible="{Binding Compare.AfterImage, Converter={x:Static ObjectConverters.IsNotNull}}" />
+            <TextBlock Text="After" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="10,8" Foreground="{DynamicResource AfSplitLineBrush}" Opacity="0.75"
+                       IsVisible="{Binding Compare.AfterImage, Converter={x:Static ObjectConverters.IsNotNull}}" />
+            <!-- Empty state: what to do next instead of a black box -->
+            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="10" MaxWidth="360"
+                        IsVisible="{Binding Compare.EmptyPreviewText, Converter={x:Static ObjectConverters.IsNotNull}}">
+              <TextBlock Text="{Binding Compare.EmptyPreviewText}" Foreground="{DynamicResource AfSplitLineBrush}" Opacity="0.85" TextWrapping="Wrap" TextAlignment="Center" />
+              <Button Content="Preview random" Command="{Binding Compare.PreviewRandomCommand}" HorizontalAlignment="Center" Classes="accent"
+                      IsVisible="{Binding Compare.SelectedGroup, Converter={x:Static ObjectConverters.IsNotNull}}" />
+            </StackPanel>
           </Panel>
         </Border>
+
+        <!-- 3D mesh view (M9d): the GL viewport with its split, one notice at most (bottom right, over the view: no layout shift), and the
+             mesh list, lighting and Advanced settings in a fixed-width column beside it. -->
+        <Grid ColumnDefinitions="*,12,320" IsVisible="{Binding IsMeshMode}">
+          <Border Classes="viewport" ClipToBounds="True" CornerRadius="{DynamicResource AfCornerRadius}" Background="{DynamicResource AfViewportBrush}">
+            <Panel>
+              <viewport:MeshPreviewPanel x:Name="MeshPanel" AutomationProperties.Name="3D before and after preview" />
+              <ProgressBar IsIndeterminate="True" Height="3" MinHeight="3" VerticalAlignment="Top" IsVisible="{Binding Mesh.IsLoading, FallbackValue=False}" IsHitTestVisible="False" />
+              <TextBlock Text="{Binding Mesh.EmptyText, FallbackValue=''}" HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="380" TextWrapping="Wrap" TextAlignment="Center"
+                         Foreground="{DynamicResource AfSplitLineBrush}" Opacity="0.85" IsHitTestVisible="False"
+                         IsVisible="{Binding !Mesh.HasMesh, FallbackValue=False}" />
+              <Border HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="10" Padding="10,8" MaxWidth="420"
+                      CornerRadius="{DynamicResource AfCornerRadiusSmall}" Background="{DynamicResource AfCardBrush}"
+                      IsVisible="{Binding Mesh.HasNotice, FallbackValue=False}">
+                <StackPanel Spacing="6">
+                  <TextBlock Text="{Binding Mesh.Notice, FallbackValue=''}" TextWrapping="Wrap" />
+                  <Button Content="{Binding Mesh.NoticeActionLabel, FallbackValue=''}" Command="{Binding Mesh.RunNoticeActionCommand, FallbackValue={x:Null}}" Classes="accent" HorizontalAlignment="Left"
+                          IsVisible="{Binding Mesh.HasNoticeAction, FallbackValue=False}" />
+                </StackPanel>
+              </Border>
+            </Panel>
+          </Border>
+          <DockPanel Grid.Column="2">
+            <TextBlock DockPanel.Dock="Top" Text="{Binding Mesh.ListHeader, FallbackValue=''}" Classes="subtitle" TextTrimming="CharacterEllipsis"
+                       ToolTip.Tip="{Binding Mesh.TexturePath, FallbackValue=''}" Margin="0,0,0,4" />
+            <ListBox DockPanel.Dock="Top" ItemsSource="{Binding Mesh.Meshes, FallbackValue={x:Null}}" SelectedItem="{Binding Mesh.SelectedMesh, FallbackValue={x:Null}}" Height="150"
+                     AutomationProperties.Name="Meshes that use the texture" ToolTip.Tip="Every mesh that uses the texture, vanilla (★) first. Pick one to show it.">
+              <ListBox.ItemTemplate>
+                <DataTemplate x:DataType="style:MeshListItem">
+                  <TextBlock Text="{Binding Display}" ToolTip.Tip="{Binding ToolTip}" TextTrimming="CharacterEllipsis" />
+                </DataTemplate>
+              </ListBox.ItemTemplate>
+            </ListBox>
+            <!-- Advanced: the convention toggles, collapsed; they only matter for odd meshes. -->
+            <Expander DockPanel.Dock="Bottom" Header="Advanced" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Margin="0,6,0,0">
+              <StackPanel Spacing="2">
+                <CheckBox Content="Normal maps green up (Skyrim: down)" IsChecked="{Binding Mesh.NormalGreenUp, FallbackValue=False}" />
+                <CheckBox Content="NIF tangent arrays swapped (Skyrim)" IsChecked="{Binding Mesh.NifTangentsSwapped, FallbackValue=True}" />
+                <CheckBox Content="_msn order X=R Y=B Z=G (Skyrim)" IsChecked="{Binding Mesh.ModelSpaceSkyrimOrder, FallbackValue=True}" />
+                <CheckBox Content="Cull back faces" IsChecked="{Binding Mesh.CullBackFaces, FallbackValue=True}" />
+                <CheckBox Content="Light-direction indicator" IsChecked="{Binding Mesh.ShowLightIndicator, FallbackValue=True}" />
+              </StackPanel>
+            </Expander>
+            <ContentControl x:Name="LightingHost" Margin="0,8,0,0" />
+          </DockPanel>
+        </Grid>
+        </Panel>
       </DockPanel>
 
       <!-- Right: Matching / Output / Look -->
       <TabControl Grid.Column="4" SelectedIndex="{Binding SelectedTabIndex}" Padding="0,8,0,0">
         <TabItem Header="Matching">
+          <!-- The right margin keeps a gutter for the scroll bar, so it never covers the fields or the ↺ buttons. -->
           <ScrollViewer>
-            <StackPanel Spacing="10">
+            <StackPanel Spacing="10" Margin="0,0,18,0">
               <TextBlock Text="Select a group to edit it." Classes="muted" IsVisible="{Binding Rules.SelectedGroup, Converter={x:Static ObjectConverters.IsNull}}" />
               <ContentControl Content="{Binding Rules.SelectedGroup}">
                 <ContentControl.ContentTemplate>
@@ -279,11 +481,33 @@
                   </DataTemplate>
                 </ContentControl.ContentTemplate>
               </ContentControl>
-              <Expander Header="All groups: minimum size and excluded folders" HorizontalAlignment="Stretch">
+              <Expander HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
+                <Expander.Header>
+                  <StackPanel>
+                    <TextBlock Text="All groups" FontWeight="SemiBold" />
+                    <TextBlock Text="Minimum size, skipped textures, excluded folders" Classes="caption" TextWrapping="Wrap" />
+                  </StackPanel>
+                </Expander.Header>
                 <StackPanel Spacing="10">
                   <StackPanel Spacing="4">
                     <TextBlock Text="Minimum source size (px); smaller textures are skipped" TextWrapping="Wrap" />
                     <TextBox Text="{Binding Rules.MinSourceText}" AutomationProperties.Name="Minimum source size" />
+                  </StackPanel>
+                  <!-- Skipped textures are the user's decision: each reason can be included; Apply queues them (counts and estimate follow). -->
+                  <StackPanel Spacing="4">
+                    <TextBlock Text="Skipped textures: forge anyway" TextWrapping="Wrap" />
+                    <ItemsControl ItemsSource="{Binding Rules.SkipOptions}">
+                      <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="rules:SkipReasonOption">
+                          <DockPanel ToolTip.Tip="{Binding ToolTip}" ToolTip.ShowOnDisabled="True">
+                            <TextBlock DockPanel.Dock="Right" Text="{Binding CountText}" Classes="muted" VerticalAlignment="Center" Margin="8,0,0,0" />
+                            <CheckBox Content="{Binding Label}" IsChecked="{Binding IsIncluded}" IsEnabled="{Binding IsSupported}"
+                                      AutomationProperties.Name="{Binding Label, StringFormat='Forge anyway: {0}'}" />
+                          </DockPanel>
+                        </DataTemplate>
+                      </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                    <TextBlock Text="Checked reasons are queued after Apply. Textures at the largest size are forged at their own size." Classes="caption" TextWrapping="Wrap" />
                   </StackPanel>
                   <StackPanel Spacing="4">
                     <TextBlock Text="Excluded folders (one per line)" />
@@ -297,7 +521,7 @@
 
         <TabItem Header="Output">
           <ScrollViewer>
-            <StackPanel Spacing="10">
+            <StackPanel Spacing="10" Margin="0,0,18,0">
               <TextBlock Text="Select a group to edit it." Classes="muted" IsVisible="{Binding Rules.SelectedGroup, Converter={x:Static ObjectConverters.IsNull}}" />
               <ContentControl Content="{Binding Rules.SelectedGroup}">
                 <ContentControl.ContentTemplate>
@@ -333,7 +557,7 @@
 
         <TabItem Header="Look">
           <ScrollViewer>
-            <StackPanel Spacing="2" DataContext="{Binding Compare.Look}" x:DataType="compare:LookPanelViewModel">
+            <StackPanel Spacing="2" Margin="0,0,18,0" DataContext="{Binding Compare.Look}" x:DataType="compare:LookPanelViewModel">
               <TextBlock Classes="section" Text="Scope" Margin="0,0,0,4" />
               <ComboBox ItemsSource="{Binding Scopes}" SelectedItem="{Binding Scope}" HorizontalAlignment="Stretch" AutomationProperties.Name="Look scope"
                         ToolTip.Tip="All: every group. Group: the selected group. Texture: only the texture in the preview. Each level stores only the controls it sets." />

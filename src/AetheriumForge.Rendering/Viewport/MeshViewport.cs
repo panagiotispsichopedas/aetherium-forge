@@ -9,6 +9,7 @@ using AetheriumForge.Rendering.Textures;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
+using Avalonia.Rendering;
 using Avalonia.OpenGL;
 using Avalonia.OpenGL.Controls;
 using Avalonia.Threading;
@@ -23,10 +24,12 @@ namespace AetheriumForge.Rendering.Viewport;
 /// only on change (or continuously while auto-orbit or <see cref="ContinuousRendering"/> is on).
 /// </summary>
 /// <remarks>
-/// Input: left drag orbits, middle drag or Shift+left drag pans, the wheel zooms, Alt+left drag moves the key light, double-click
-/// frames the mesh, F frames and R resets the camera.
+/// Input: left drag orbits (or turns the object, <see cref="DragRotatesObject"/>), middle drag or Shift+left drag pans, the wheel zooms,
+/// Alt+left drag moves the key light, double-click frames the mesh, F frames and R resets the camera. The whole control is hit-testable
+/// (<see cref="ICustomHitTest"/>): the GL surface draws nothing Avalonia's hit tester can see, so without it the pointer would go to
+/// whatever lies behind the viewport.
 /// </remarks>
-public sealed class MeshViewport : OpenGlControlBase
+public sealed class MeshViewport : OpenGlControlBase, ICustomHitTest
 {
     /// <summary>Defines the <see cref="Mesh"/> property.</summary>
     public static readonly StyledProperty<PreviewMesh?> MeshProperty = AvaloniaProperty.Register<MeshViewport, PreviewMesh?>(nameof(Mesh));
@@ -67,6 +70,9 @@ public sealed class MeshViewport : OpenGlControlBase
     /// <summary>Defines the <see cref="ContinuousRendering"/> property.</summary>
     public static readonly StyledProperty<bool> ContinuousRenderingProperty = AvaloniaProperty.Register<MeshViewport, bool>(nameof(ContinuousRendering));
 
+    /// <summary>Defines the <see cref="DragRotatesObject"/> property.</summary>
+    public static readonly StyledProperty<bool> DragRotatesObjectProperty = AvaloniaProperty.Register<MeshViewport, bool>(nameof(DragRotatesObject));
+
     private static readonly TimeSpan StatsInterval = TimeSpan.FromMilliseconds(500);
 
     private static readonly string[] UniformNames =
@@ -74,7 +80,7 @@ public sealed class MeshViewport : OpenGlControlBase
         "uViewProjection", "uDiffuseBefore", "uNormalBefore", "uGlowBefore", "uDiffuseAfter", "uNormalAfter", "uGlowAfter", "uSplitX",
         "uCameraPosition", "uKeyDirection", "uKeyRadiance", "uSkyColor", "uGroundColor", "uTorchPosition", "uTorchRadiance", "uTorchRadius",
         "uExposure", "uSpecularColor", "uSpecularStrength", "uGlossiness", "uEmissive", "uHasGlow", "uAlpha", "uAlphaTest",
-        "uModelSpaceNormals", "uMsnSkyrimOrder", "uGreenUp", "uNormalStrength", "uDebugView",
+        "uModelSpaceNormals", "uMsnSkyrimOrder", "uGreenUp", "uNormalStrength", "uDebugView", "uModel",
     ];
 
     private readonly Dictionary<string, int> _uniforms = new(StringComparer.Ordinal);
@@ -106,6 +112,7 @@ public sealed class MeshViewport : OpenGlControlBase
     private TaskCompletionSource<TextureImage>? _capture;
     private Point _lastPointer;
     private DragMode _drag;
+    private Quaternion _modelRotation = Quaternion.Identity;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="MeshViewport"/> class.
@@ -129,6 +136,7 @@ public sealed class MeshViewport : OpenGlControlBase
     {
         None,
         Orbit,
+        TurnObject,
         Pan,
         Light,
     }
@@ -233,6 +241,19 @@ public sealed class MeshViewport : OpenGlControlBase
         set => SetValue(ContinuousRenderingProperty, value);
     }
 
+    /// <summary>
+    /// Gets or sets a value indicating whether a left drag turns the object about its centre (the lights stay where they are relative to
+    /// the view, so the light moves across the surface) instead of orbiting the camera. Ctrl+left drag does the other one.
+    /// </summary>
+    public bool DragRotatesObject
+    {
+        get => GetValue(DragRotatesObjectProperty);
+        set => SetValue(DragRotatesObjectProperty, value);
+    }
+
+    /// <summary>Gets the rotation of the object about its centre ("turn the object" drags); the identity until the object is turned.</summary>
+    public Quaternion ModelRotation => _modelRotation;
+
     /// <summary>Gets the camera. Call <see cref="Invalidate"/> after changing it directly.</summary>
     public OrbitCamera Camera { get; } = new();
 
@@ -250,9 +271,10 @@ public sealed class MeshViewport : OpenGlControlBase
         Invalidate();
     }
 
-    /// <summary>Resets the camera to the default view of the mesh.</summary>
+    /// <summary>Resets the camera to the default view of the mesh and undoes any object turn.</summary>
     public void ResetCamera()
     {
+        _modelRotation = Quaternion.Identity;
         FrameMesh();
         Camera.Reset(Aspect);
         Invalidate();
@@ -267,6 +289,11 @@ public sealed class MeshViewport : OpenGlControlBase
         Invalidate();
         return capture.Task;
     }
+
+    /// <summary>Gets whether a point is on the viewport: anywhere inside its bounds.</summary>
+    /// <param name="point">The point in the viewport's coordinates.</param>
+    /// <returns><see langword="true"/> inside the bounds.</returns>
+    public bool HitTest(Point point) => point.X >= 0 && point.Y >= 0 && point.X <= Bounds.Width && point.Y <= Bounds.Height;
 
     /// <summary>Requests a new frame.</summary>
     public void Invalidate()
@@ -286,6 +313,7 @@ public sealed class MeshViewport : OpenGlControlBase
         if (change.Property == MeshProperty)
         {
             _meshDirty = true;
+            _modelRotation = Quaternion.Identity;
             FrameMesh();
         }
         else if (change.Property == NifTangentsSwappedProperty)
@@ -483,7 +511,8 @@ public sealed class MeshViewport : OpenGlControlBase
             { IsMiddleButtonPressed: true } => DragMode.Pan,
             { IsLeftButtonPressed: true } when e.KeyModifiers.HasFlag(KeyModifiers.Alt) => DragMode.Light,
             { IsLeftButtonPressed: true } when e.KeyModifiers.HasFlag(KeyModifiers.Shift) => DragMode.Pan,
-            { IsLeftButtonPressed: true } => DragMode.Orbit,
+            { IsLeftButtonPressed: true } when e.KeyModifiers.HasFlag(KeyModifiers.Control) => DragRotatesObject ? DragMode.Orbit : DragMode.TurnObject,
+            { IsLeftButtonPressed: true } => DragRotatesObject ? DragMode.TurnObject : DragMode.Orbit,
             _ => DragMode.None,
         };
 
@@ -515,6 +544,9 @@ public sealed class MeshViewport : OpenGlControlBase
         {
             case DragMode.Orbit:
                 Camera.Orbit(dx, dy);
+                break;
+            case DragMode.TurnObject:
+                TurnObject(dx, dy);
                 break;
             case DragMode.Pan:
                 Camera.Pan(dx, dy, (float)Bounds.Height);
@@ -597,6 +629,7 @@ public sealed class MeshViewport : OpenGlControlBase
         var aspect = (float)width / height;
         var viewProjection = Camera.GetViewMatrix() * Camera.GetProjectionMatrix(aspect);
         var center = (mesh.BoundsMin + mesh.BoundsMax) / 2f;
+        var model = Matrix4x4.CreateTranslation(-center) * Matrix4x4.CreateFromQuaternion(_modelRotation) * Matrix4x4.CreateTranslation(center);
         var radius = MathF.Max(Vector3.Distance(mesh.BoundsMin, mesh.BoundsMax) / 2f, 1e-3f);
 
         // Fair comparison: the lighting is resolved once from one rig snapshot and set once for the whole frame. The before and after
@@ -605,6 +638,7 @@ public sealed class MeshViewport : OpenGlControlBase
 
         gl.UseProgram(_program);
         SetMatrix(gl, "uViewProjection", viewProjection);
+        SetMatrix(gl, "uModel", model);
         SetInt(gl, "uDiffuseBefore", 0);
         SetInt(gl, "uNormalBefore", 1);
         SetInt(gl, "uGlowBefore", 2);
@@ -741,6 +775,14 @@ public sealed class MeshViewport : OpenGlControlBase
         {
             Dispatcher.UIThread.Post(Apply);
         }
+    }
+
+    /// <summary>Turns the object about its centre: a horizontal drag about the view's up axis, a vertical drag about its right axis.</summary>
+    private void TurnObject(float dx, float dy)
+    {
+        var yaw = Quaternion.CreateFromAxisAngle(Vector3.Normalize(Camera.Up), dx * OrbitCamera.OrbitDegreesPerPixel * (MathF.PI / 180f));
+        var pitch = Quaternion.CreateFromAxisAngle(Camera.Right, dy * OrbitCamera.OrbitDegreesPerPixel * (MathF.PI / 180f));
+        _modelRotation = Quaternion.Normalize(Quaternion.Concatenate(Quaternion.Concatenate(_modelRotation, yaw), pitch));
     }
 
     private void PublishViewState(LightRig rig)

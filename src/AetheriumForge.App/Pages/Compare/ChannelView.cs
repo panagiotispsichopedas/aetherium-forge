@@ -15,6 +15,9 @@ public enum ChannelMode
 
     /// <summary>Normal-map XY as colour: X in red, Y in green, no blue, so the relief direction stands out.</summary>
     Normal,
+
+    /// <summary>The diffuse shaded by its paired normal map under one light (<see cref="LitShading"/>): roughly what the game shows.</summary>
+    Lit,
 }
 
 /// <summary>

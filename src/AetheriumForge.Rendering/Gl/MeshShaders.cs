@@ -31,6 +31,7 @@ internal static class MeshShaders
         layout(location = 4) in vec4 aColor;
 
         uniform mat4 uViewProjection;
+        uniform mat4 uModel;
 
         out vec3 vPosition;
         out vec3 vNormal;
@@ -40,13 +41,16 @@ internal static class MeshShaders
 
         void main()
         {
-            // Meshes arrive flattened to model space; model space is world space here.
-            vPosition = aPosition;
-            vNormal = aNormal;
-            vTangent = aTangent;
+            // Meshes arrive flattened to model space; uModel turns the object about its centre ("turn the object" drags, M9d) and is
+            // the identity otherwise. Lighting happens in world space, so a turned object moves under lights that stay put.
+            vec4 world = uModel * vec4(aPosition, 1.0);
+            mat3 rotation = mat3(uModel);
+            vPosition = world.xyz;
+            vNormal = rotation * aNormal;
+            vTangent = vec4(rotation * aTangent.xyz, aTangent.w);
             vTexCoord = aTexCoord;
             vColor = aColor;
-            gl_Position = uViewProjection * vec4(aPosition, 1.0);
+            gl_Position = uViewProjection * world;
         }
         """;
 
@@ -118,6 +122,7 @@ internal static class MeshShaders
         uniform int uHasGlow;
         uniform float uAlpha;
         uniform float uAlphaTest;
+        uniform mat4 uModel;
         uniform int uModelSpaceNormals;
         uniform int uMsnSkyrimOrder;
         uniform int uGreenUp;
@@ -167,7 +172,7 @@ internal static class MeshShaders
             if (uModelSpaceNormals != 0)
             {
                 // Skyrim _msn maps store X in red, Y in blue and Z in green (measured on vanilla bodies, M9c).
-                vec3 modelNormal = normalize(uMsnSkyrimOrder != 0 ? mapNormal.rbg : mapNormal);
+                vec3 modelNormal = normalize(mat3(uModel) * (uMsnSkyrimOrder != 0 ? mapNormal.rbg : mapNormal));
                 modelNormal = gl_FrontFacing ? modelNormal : -modelNormal;
                 n = normalize(mix(geometricNormal, modelNormal, uNormalStrength));
             }

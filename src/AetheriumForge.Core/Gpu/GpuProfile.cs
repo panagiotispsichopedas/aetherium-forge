@@ -41,6 +41,19 @@ public sealed record GpuProfile(
     public int DeviceId { get; init; }
 
     /// <summary>
+    /// Gets the free (available) video memory in MiB when the calibration started, or <see langword="null"/> when it was not measured
+    /// (profiles saved before this was recorded, or a driver that does not report it). A low value means another process (a game, a
+    /// browser) held video memory and the tile is probably too small.
+    /// </summary>
+    public long? FreeVideoMemoryMiB { get; init; }
+
+    /// <summary>
+    /// Gets the tile size of the profile this one replaced, or <see langword="null"/> for a first calibration (or an older file).
+    /// A tile far below it hints at a calibration disturbed by other GPU work.
+    /// </summary>
+    public int? PreviousTileSize { get; init; }
+
+    /// <summary>
     /// Gets a value indicating whether the profile came from an error fallback (the FP16 variant failed to load and FP32 was kept).
     /// <see cref="GpuProfileStore"/> refuses to persist provisional profiles, so the next start calibrates again.
     /// </summary>

@@ -38,9 +38,9 @@ internal static class ModelFormatting
         ? "—"
         : string.Concat(tier[..1].ToUpperInvariant(), tier[1..].ToLowerInvariant());
 
-    /// <summary>Formats a number with invariant culture and the given format.</summary>
+    /// <summary>Formats a number with the current culture and the given format (<see cref="Services.DisplayFormat.Number"/>).</summary>
     /// <param name="value">The value.</param>
     /// <param name="format">The format.</param>
     /// <returns>The text.</returns>
-    public static string Number(double value, string format) => value.ToString(format, CultureInfo.InvariantCulture);
+    public static string Number(double value, string format) => Services.DisplayFormat.Number(value, format);
 }

@@ -24,6 +24,7 @@ public sealed partial class ScanViewModel : ObservableObject
     private static readonly ScanPhase[] Phases = Enum.GetValues<ScanPhase>();
 
     private readonly IScanEnvironment _environment;
+    private readonly IMeshIndexBuilder? _meshIndex;
     private readonly IScanProjectSession _session;
     private readonly INavigationService _navigation;
     private readonly IFolderPicker _folderPicker;
@@ -49,6 +50,7 @@ public sealed partial class ScanViewModel : ObservableObject
     /// <param name="postToUi">Runs an action on the UI thread; <see langword="null"/> uses <see cref="Dispatcher.UIThread"/>. Tests pass an inline runner.</param>
     /// <param name="unsaved">Asks before scanning, rescanning or opening a project drops unsaved Style edits; <see langword="null"/> never asks.</param>
     /// <param name="prototypeImport">"Import from prototype…" (M7); <see langword="null"/> hides it.</param>
+    /// <param name="meshIndex">Builds the project's mesh index in the background after a scan (M9d); <see langword="null"/> builds none.</param>
     public ScanViewModel(
         IScanEnvironment environment,
         IScanProjectSession session,
@@ -58,7 +60,8 @@ public sealed partial class ScanViewModel : ObservableObject
         ILogger<ScanViewModel>? logger = null,
         Action<Action>? postToUi = null,
         IUnsavedChangesGuard? unsaved = null,
-        PrototypeImportViewModel? prototypeImport = null)
+        PrototypeImportViewModel? prototypeImport = null,
+        IMeshIndexBuilder? meshIndex = null)
     {
         ArgumentNullException.ThrowIfNull(environment);
         ArgumentNullException.ThrowIfNull(session);
@@ -73,6 +76,7 @@ public sealed partial class ScanViewModel : ObservableObject
         _logger = logger ?? NullLogger<ScanViewModel>.Instance;
         _postToUi = postToUi ?? (action => Dispatcher.UIThread.Post(action));
         _unsaved = unsaved;
+        _meshIndex = meshIndex;
         PrototypeImport = prototypeImport;
         if (prototypeImport is not null)
         {
@@ -163,6 +167,7 @@ public sealed partial class ScanViewModel : ObservableObject
     /// <summary>Gets or sets the project folder the scan imports into.</summary>
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(ScanCommand))]
+    [NotifyPropertyChangedFor(nameof(ShowRescan))]
     private string? _projectFolder;
 
     /// <summary>Gets or sets why that folder was chosen (existing project, best drive, chosen folder, open project).</summary>
@@ -171,10 +176,11 @@ public sealed partial class ScanViewModel : ObservableObject
 
     /// <summary>Gets or sets the open project's folder, or <see langword="null"/>.</summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(HasProject))]
+    [NotifyPropertyChangedFor(nameof(HasProject), nameof(ShowRescan))]
     [NotifyCanExecuteChangedFor(nameof(RescanCommand))]
     [NotifyCanExecuteChangedFor(nameof(GoToQueueCommand))]
     [NotifyCanExecuteChangedFor(nameof(GoToStyleCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ChooseSkippedCommand))]
     private string? _openProjectRoot;
 
     /// <summary>Gets or sets a value indicating whether a scan runs.</summary>
@@ -219,6 +225,15 @@ public sealed partial class ScanViewModel : ObservableObject
 
     /// <summary>Gets a value indicating whether a project is open.</summary>
     public bool HasProject => OpenProjectRoot is not null;
+
+    /// <summary>
+    /// Gets a value indicating whether "Rescan project" is offered: only when Scan would go somewhere else (another game or folder). When Scan
+    /// targets the open project, the two are the same and only Scan shows.
+    /// </summary>
+    public bool ShowRescan => HasProject && !string.Equals(
+        Path.TrimEndingDirectorySeparator(ProjectFolder ?? string.Empty),
+        Path.TrimEndingDirectorySeparator(OpenProjectRoot ?? string.Empty),
+        StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Gets a value indicating whether the open project's game could not be resolved.</summary>
     public bool HasUnresolvedGame => UnresolvedGameFolder is not null;
@@ -363,6 +378,25 @@ public sealed partial class ScanViewModel : ObservableObject
         }
     }
 
+    /// <summary>Removes a folder from the recent list (the folder itself is not touched).</summary>
+    /// <param name="folder">The project folder.</param>
+    /// <returns>A task that completes when the list is saved.</returns>
+    [RelayCommand]
+    private async Task RemoveRecentAsync(string? folder)
+    {
+        if (string.IsNullOrWhiteSpace(folder))
+        {
+            return;
+        }
+
+        RecentProjects.Remove(folder);
+        await RunGuardedAsync("Removing the recent project failed", () => _session.RemoveRecentAsync(folder));
+    }
+
+    /// <summary>Opens Style, where All groups decides which skipped textures are forged anyway.</summary>
+    [RelayCommand(CanExecute = nameof(HasProject))]
+    private void ChooseSkipped() => _navigation.NavigateTo(AppPage.Style);
+
     /// <summary>Asks before an action that reloads the project's rules would drop unsaved Style edits.</summary>
     /// <param name="action">The action, as a verb phrase.</param>
     /// <returns><see langword="true"/> when the action may go ahead.</returns>
@@ -502,14 +536,22 @@ public sealed partial class ScanViewModel : ObservableObject
             var imported = await Task.Run(() => _session.ApplyScanAsync(request, ct), ct);
             _session.NotifyJobsChanged();
 
+            // The 3D preview needs to know which meshes use which textures: update the mesh index in the background (incremental,
+            // cancellable from the status bar).
+            _meshIndex?.StartBuild();
+
             Summary = ScanSummary.FromScan(result, $"Scan of {game.GameFolder}, {DateTime.Now.ToString("g", CultureInfo.CurrentCulture)}");
             ProgressValue = 100;
             ProgressText = "Scan complete.";
-            var importText = string.Create(
-                CultureInfo.CurrentCulture,
-                $"Imported {imported.Upserted:N0} rows into {imported.DatabasePath}; {imported.NowProvidedByMod:N0} job(s) now provided by a mod.");
-            InfoMessage = imported.MissingArchives.FormatNotInstalled() is { } note ? $"{importText} {note}" : importText;
+            InfoMessage = FormatScanResult(result.Textures.Count, queuedTargets.Count, imported.NowProvidedByMod);
             WarningMessage = imported.MissingArchives.FormatWarning();
+
+            // Details for the log only: the row count and database, and INI archives that SE simply does not ship (Skyrim - Patch.bsa).
+            LogScanImported(_logger, imported.Upserted, imported.DatabasePath, imported.NowProvidedByMod);
+            if (imported.MissingArchives.FormatNotInstalled() is { } notInstalled)
+            {
+                LogArchivesNotInstalled(_logger, notInstalled);
+            }
 
             LogScanFinished(_logger, result.Textures.Count, queuedTargets.Count, projectFolder);
         }
@@ -756,10 +798,14 @@ public sealed partial class ScanViewModel : ObservableObject
     private void ShowProjectState()
     {
         OpenProjectRoot = _session.Current?.Root;
+        // Folders that are gone (deleted, an old temp folder) are not offered; × removes the others from the list.
         RecentProjects.Clear();
         foreach (var folder in _session.RecentProjects)
         {
-            RecentProjects.Add(folder);
+            if (_environment.FileExists(ProjectLayout.For(folder).DatabasePath))
+            {
+                RecentProjects.Add(folder);
+            }
         }
 
         if (IsInitialized && !IsScanning)
@@ -825,11 +871,30 @@ public sealed partial class ScanViewModel : ObservableObject
         _ => phase.ToString(),
     };
 
+    /// <summary>Formats the short result line shown after a scan.</summary>
+    /// <param name="vanilla">The vanilla textures the scan found (gaps).</param>
+    /// <param name="queued">How many of them the rules queue.</param>
+    /// <param name="nowProvidedByMod">Earlier jobs whose texture a mod now provides.</param>
+    /// <returns>The line, for example <c>Scan complete: 5,402 vanilla textures found, 4,178 to forge.</c></returns>
+    internal static string FormatScanResult(int vanilla, int queued, int nowProvidedByMod)
+    {
+        var line = string.Create(CultureInfo.CurrentCulture, $"Scan complete: {vanilla:N0} vanilla textures found, {queued:N0} to forge.");
+        return nowProvidedByMod > 0
+            ? string.Create(CultureInfo.CurrentCulture, $"{line} {nowProvidedByMod:N0} earlier {(nowProvidedByMod == 1 ? "texture is" : "textures are")} now provided by a mod and skipped.")
+            : line;
+    }
+
     private static string FormatLoadOrder(int plugins, int iniArchives, int pluginArchives) =>
         string.Create(CultureInfo.CurrentCulture, $"{plugins:N0} plugins, {iniArchives:N0} INI archives, {pluginArchives:N0} plugin archives");
 
     [LoggerMessage(EventId = 1, Level = LogLevel.Information, Message = "Scan finished: {Gaps} gaps, {Queued} queued, into {Project}")]
     private static partial void LogScanFinished(ILogger logger, int gaps, int queued, string project);
+
+    [LoggerMessage(EventId = 4, Level = LogLevel.Information, Message = "Scan imported {Rows} rows into {Database}; {NowProvidedByMod} job(s) now provided by a mod")]
+    private static partial void LogScanImported(ILogger logger, int rows, string database, int nowProvidedByMod);
+
+    [LoggerMessage(EventId = 5, Level = LogLevel.Information, Message = "Scan note: {Note}")]
+    private static partial void LogArchivesNotInstalled(ILogger logger, string note);
 
     [LoggerMessage(EventId = 2, Level = LogLevel.Information, Message = "Scan cancelled by the user")]
     private static partial void LogScanCancelled(ILogger logger);

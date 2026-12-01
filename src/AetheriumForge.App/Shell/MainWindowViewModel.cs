@@ -25,8 +25,15 @@ public sealed partial class MainWindowViewModel : ObservableObject
     /// <param name="pages">The view model of each page.</param>
     /// <param name="status">The shell status (project card, run, GPU).</param>
     /// <param name="walkthrough">The first-run walkthrough banner, or <see langword="null"/> for none; it is loaded here.</param>
-    public MainWindowViewModel(INavigationService navigation, IReadOnlyDictionary<AppPage, object> pages, ShellStatusViewModel status, WalkthroughViewModel? walkthrough = null)
+    /// <param name="meshIndex">The project's mesh index, for its build progress in the status bar; <see langword="null"/> shows none.</param>
+    public MainWindowViewModel(
+        INavigationService navigation,
+        IReadOnlyDictionary<AppPage, object> pages,
+        ShellStatusViewModel status,
+        WalkthroughViewModel? walkthrough = null,
+        Services.IProjectMeshes? meshIndex = null)
     {
+        MeshIndex = meshIndex;
         ArgumentNullException.ThrowIfNull(navigation);
         ArgumentNullException.ThrowIfNull(pages);
         ArgumentNullException.ThrowIfNull(status);
@@ -73,6 +80,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     /// <summary>Gets the first-run walkthrough banner, or <see langword="null"/>.</summary>
     public WalkthroughViewModel? Walkthrough { get; }
+
+    /// <summary>Gets the project's mesh index (its build progress shows in the status bar), or <see langword="null"/>.</summary>
+    public Services.IProjectMeshes? MeshIndex { get; }
 
     /// <summary>Gets the numbered workflow steps.</summary>
     public IReadOnlyList<StepViewModel> Steps { get; }

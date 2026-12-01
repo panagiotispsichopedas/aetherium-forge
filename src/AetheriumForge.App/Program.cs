@@ -16,7 +16,8 @@ internal static class Program
     private static int Main(string[] args)
     {
         // The M9 3D preview dev window runs beside the normal app, so it skips the single-instance guard.
-        if (args.Contains(Dev.DevViewportWindow.Flag, StringComparer.OrdinalIgnoreCase))
+        // So does the Style check run (--capture-style), which closes itself when done.
+        if (args.Contains(Dev.DevViewportWindow.Flag, StringComparer.OrdinalIgnoreCase) || args.Contains(Dev.StyleCaptureScript.Flag, StringComparer.OrdinalIgnoreCase))
         {
             return BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
         }

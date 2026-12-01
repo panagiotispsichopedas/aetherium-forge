@@ -3,6 +3,7 @@ using AetheriumForge.App.Services;
 using AetheriumForge.Core.Jobs;
 using AetheriumForge.Core.Projects;
 using AetheriumForge.Core.Rules;
+using AetheriumForge.Core.Tests.App.Style;
 
 namespace AetheriumForge.Core.Tests.App.Scan;
 
@@ -192,6 +193,35 @@ public sealed class ScanViewModelTests
         await viewModel.ScanCommand.ExecuteAsync(null);
 
         Assert.Equal((100d, false), (viewModel.ProgressValue, viewModel.IsScanning));
+    }
+
+    [Fact]
+    public async Task Scan_Completes_StartsTheMeshIndexBuild()
+    {
+        var meshIndex = new CountingMeshIndexBuilder();
+        var viewModel = new ScanViewModel(_environment, _session, _navigation, _picker, _runner, postToUi: action => action(), meshIndex: meshIndex);
+        await viewModel.InitializeAsync();
+        await viewModel.ProfileLoad;
+        await viewModel.ProjectFolderLoad;
+
+        await viewModel.ScanCommand.ExecuteAsync(null);
+
+        Assert.Equal(1, meshIndex.Starts);
+    }
+
+    [Fact]
+    public async Task Scan_ScannerThrows_DoesNotStartTheMeshIndexBuild()
+    {
+        _environment.ScanError = new InvalidDataException("bad archive");
+        var meshIndex = new CountingMeshIndexBuilder();
+        var viewModel = new ScanViewModel(_environment, _session, _navigation, _picker, _runner, postToUi: action => action(), meshIndex: meshIndex);
+        await viewModel.InitializeAsync();
+        await viewModel.ProfileLoad;
+        await viewModel.ProjectFolderLoad;
+
+        await viewModel.ScanCommand.ExecuteAsync(null);
+
+        Assert.Equal(0, meshIndex.Starts);
     }
 
     [Fact]
@@ -475,7 +505,7 @@ public sealed class ScanViewModelTests
     }
 
     [Fact]
-    public async Task Scan_ArchiveSimplyNotInstalled_MentionsItInInfo()
+    public async Task Scan_ArchiveSimplyNotInstalled_KeepsItOutOfTheBanner()
     {
         _environment.Result = ScanTestData.Sample() with { MissingArchives = ["Skyrim - Patch.bsa"] };
         _session.NotInstalledArchives.Add("Skyrim - Patch.bsa");
@@ -483,7 +513,8 @@ public sealed class ScanViewModelTests
 
         await viewModel.ScanCommand.ExecuteAsync(null);
 
-        Assert.Contains("Skyrim - Patch.bsa is listed in the INI files but not installed", viewModel.InfoMessage, StringComparison.Ordinal);
+        // Normal for SE: the note goes to the log, the banner stays a short scan result.
+        Assert.Equal((false, true), (viewModel.InfoMessage!.Contains("Patch.bsa", StringComparison.Ordinal), viewModel.InfoMessage.StartsWith("Scan complete:", StringComparison.Ordinal)));
     }
 
     private static JobRecord Job(string path, JobState state, string? error, int target) =>

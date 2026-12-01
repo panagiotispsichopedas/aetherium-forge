@@ -102,6 +102,15 @@ public sealed record PreviewMesh(string SourcePath, IReadOnlyList<MeshPart> Part
 public sealed record MeshUsage(string MeshPath, string Origin, bool IsVanilla, TextureSlot Slot);
 
 /// <summary>
+/// One indexed mesh, from a mesh-name search (<see cref="TextureMeshIndex.SearchMeshesAsync"/>).
+/// </summary>
+/// <param name="MeshPath">Canonical mesh path.</param>
+/// <param name="Origin">The archive or loose-file origin that wins for this mesh in the load order.</param>
+/// <param name="IsVanilla">Whether the winning copy comes from a vanilla archive.</param>
+/// <param name="IsLegacy">Whether it is a Skyrim LE mesh, which the preview cannot draw.</param>
+public sealed record MeshEntry(string MeshPath, string Origin, bool IsVanilla, bool IsLegacy);
+
+/// <summary>
 /// Reads a Skyrim SE NIF into a <see cref="PreviewMesh"/>.
 /// </summary>
 public interface INifReader

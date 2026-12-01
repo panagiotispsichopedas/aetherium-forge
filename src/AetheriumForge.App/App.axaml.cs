@@ -46,6 +46,11 @@ public sealed partial class App : Application
                 ? new Dev.DevViewportWindow(_host.Services, Dev.DevViewportOptions.Parse(desktop.Args))
                 : _host.Services.GetRequiredService<MainWindow>();
             desktop.ShutdownRequested += (_, _) => _host.Dispose();
+            if (desktop.MainWindow is MainWindow main && desktop.Args is { } args)
+            {
+                // M9d check: --capture-style shows meshes in the Style page's 3D view, saves frames and a report, then closes.
+                Dev.StyleCaptureScript.TryStart(args, _host.Services, main);
+            }
 
             if (_singleInstance is { } singleInstance)
             {

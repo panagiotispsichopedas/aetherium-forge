@@ -159,6 +159,30 @@ public sealed partial class ForgeWorkspaceViewModel : ObservableObject, IPageSho
         : Preflight.IsChecking ? "Checking…"
         : Preflight.BlockedReason;
 
+    /// <summary>
+    /// Gets a value indicating whether the blocked-Start banner shows: only for a failed pre-flight check or a package build. An active run is
+    /// already said by "State: Running"; the disabled Start explains itself in its tooltip (<see cref="StartToolTip"/>).
+    /// </summary>
+    public bool ShowStartBlockedBanner =>
+        StartBlockedReason is not null && Run.State == PipelineState.Idle && !Run.IsStarting && !Preflight.IsChecking;
+
+    /// <summary>Gets the Start button's tooltip: what it does, or why it is disabled.</summary>
+    public string StartToolTip => StartBlockedReason is { } reason
+        ? $"Start is unavailable: {reason}"
+        : "Start forging the queued textures (Ctrl+Enter)";
+
+    /// <summary>Gets the Retry button's tooltip (why it is locked during a run).</summary>
+    public string RetryToolTip => ActionsLocked ? QueueViewModel.RunLockReason : "Failed → Queued";
+
+    /// <summary>Gets the Skip button's tooltip.</summary>
+    public string SkipToolTip => ActionsLocked ? QueueViewModel.RunLockReason : "Queued or Failed → Skipped";
+
+    /// <summary>Gets the Re-queue button's tooltip.</summary>
+    public string RequeueToolTip => ActionsLocked ? QueueViewModel.RunLockReason : "Done → Queued; deletes the output file";
+
+    /// <summary>Gets the Change model button's tooltip.</summary>
+    public string ChangeModelToolTip => ActionsLocked ? QueueViewModel.RunLockReason : "Use another installed model for the selected jobs";
+
     /// <summary>Gets the first required check that keeps Start disabled and offers a fix (the fix button of the blocked-Start banner), or <see langword="null"/>.</summary>
     public PreflightCheckViewModel? BlockingCheck =>
         Run.State == PipelineState.Idle && !Run.IsStarting && !Preflight.IsChecking && !IsPackageBuilding
@@ -306,6 +330,8 @@ public sealed partial class ForgeWorkspaceViewModel : ObservableObject, IPageSho
     {
         OnPropertyChanged(nameof(CanStart));
         OnPropertyChanged(nameof(StartBlockedReason));
+        OnPropertyChanged(nameof(ShowStartBlockedBanner));
+        OnPropertyChanged(nameof(StartToolTip));
         OnPropertyChanged(nameof(BlockingCheck));
         StartCommand.NotifyCanExecuteChanged();
         TogglePauseCommand.NotifyCanExecuteChanged();
@@ -318,9 +344,21 @@ public sealed partial class ForgeWorkspaceViewModel : ObservableObject, IPageSho
             var states = StatesOf(item.Tab);
             item.Title = states.Count == 0
                 ? TitleOf(item.Tab)
-                : string.Create(CultureInfo.CurrentCulture, $"{TitleOf(item.Tab)} ({Queue.StateFilters.Where(o => states.Contains(o.State)).Sum(o => o.Count):N0})");
+                : string.Create(CultureInfo.CurrentCulture, $"{TitleOf(item.Tab)} ({TabCount(item.Tab, Queue.StateFilters.Where(o => states.Contains(o.State)).Sum(o => o.Count), Run.State, Run.InFlight):N0})");
         }
     }
+
+    /// <summary>
+    /// Gets the count a tab shows. During a run the In progress tab counts the jobs in flight in the pipeline's stages (what the lanes
+    /// show), since the database's Running rows lag behind the run's progress.
+    /// </summary>
+    /// <param name="tab">The tab.</param>
+    /// <param name="stored">The count of the tab's states in the database.</param>
+    /// <param name="state">The run state.</param>
+    /// <param name="inFlight">The jobs in flight across the stages.</param>
+    /// <returns>The count.</returns>
+    internal static int TabCount(ForgeTab tab, int stored, PipelineState state, int inFlight) =>
+        tab == ForgeTab.InProgress && state != PipelineState.Idle ? Math.Max(stored, inFlight) : stored;
 
     private void Recheck()
     {
@@ -343,6 +381,9 @@ public sealed partial class ForgeWorkspaceViewModel : ObservableObject, IPageSho
                 // The model override decides which models must be installed.
                 Recheck();
                 break;
+            case nameof(RunViewModel.InFlight):
+                UpdateTabTitles();
+                break;
         }
     }
 
@@ -351,6 +392,10 @@ public sealed partial class ForgeWorkspaceViewModel : ObservableObject, IPageSho
         if (e.PropertyName is nameof(QueueViewModel.IsLocked) or nameof(QueueViewModel.IsRunActive))
         {
             OnPropertyChanged(nameof(ActionsLocked));
+            OnPropertyChanged(nameof(RetryToolTip));
+            OnPropertyChanged(nameof(SkipToolTip));
+            OnPropertyChanged(nameof(RequeueToolTip));
+            OnPropertyChanged(nameof(ChangeModelToolTip));
         }
     }
 

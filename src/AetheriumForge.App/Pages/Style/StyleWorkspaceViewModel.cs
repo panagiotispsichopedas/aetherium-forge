@@ -1,4 +1,6 @@
+using System.Collections.ObjectModel;
 using System.ComponentModel;
+using System.Globalization;
 using AetheriumForge.App.Pages.Compare;
 using AetheriumForge.App.Pages.Rules;
 using AetheriumForge.App.Services;
@@ -19,6 +21,16 @@ public enum StyleTab
 
     /// <summary>How a group looks: the §8 sliders, scopes and presets.</summary>
     Look,
+}
+
+/// <summary>What the Style preview shows (M9d).</summary>
+public enum StylePreviewMode
+{
+    /// <summary>The 2D texture view: channel views, Lit 2D, zoom and pan.</summary>
+    Texture,
+
+    /// <summary>The 3D mesh view: the texture on the meshes that use it, with lighting.</summary>
+    Mesh,
 }
 
 /// <summary>The fix the blocked-Apply banner offers.</summary>
@@ -69,13 +81,30 @@ public sealed partial class StyleWorkspaceViewModel : ObservableObject, IUnsaved
     /// <param name="selection">The group shown in the preview, shared with <paramref name="compare"/>; <see langword="null"/> drives it directly.</param>
     /// <param name="dialogs">Asks before a group switch drops unsaved Group-scope look edits; <see langword="null"/> never asks.</param>
     /// <param name="navigation">Opens the pages the blocked-Apply fixes point to; <see langword="null"/> hides those fixes.</param>
-    public StyleWorkspaceViewModel(RulesViewModel rules, CompareViewModel compare, IStyleSelection? selection = null, ICompareDialogs? dialogs = null, INavigationService? navigation = null)
+    /// <param name="previewGpu">The preview's GPU sessions, released when the user leaves Style; <see langword="null"/> releases nothing.</param>
+    /// <param name="mesh">The 3D mesh preview (M9d); <see langword="null"/> offers only the 2D texture view.</param>
+    public StyleWorkspaceViewModel(
+        RulesViewModel rules,
+        CompareViewModel compare,
+        IStyleSelection? selection = null,
+        ICompareDialogs? dialogs = null,
+        INavigationService? navigation = null,
+        IGpuSessionOwner? previewGpu = null,
+        MeshPreviewViewModel? mesh = null)
     {
         ArgumentNullException.ThrowIfNull(rules);
         ArgumentNullException.ThrowIfNull(compare);
 
         Rules = rules;
         Compare = compare;
+        Mesh = mesh;
+        if (mesh is not null)
+        {
+            mesh.ShowTextureRequested = () => PreviewMode = StylePreviewMode.Texture;
+            mesh.TexturePath = compare.SelectedSample?.Job.Path;
+            mesh.IsRunActive = compare.IsRunActive;
+        }
+
         _selection = selection;
         _dialogs = dialogs;
         _navigation = navigation;
@@ -86,15 +115,93 @@ public sealed partial class StyleWorkspaceViewModel : ObservableObject, IUnsaved
         compare.PropertyChanged += OnCompareChanged;
         compare.SearchGroupSwitchHandler = OnSearchResultInOtherGroup;
         compare.Groups.CollectionChanged += (_, _) => SyncPreviewGroup();
+        rules.Groups.CollectionChanged += (_, _) => AttachTextureLists();
+        rules.PropertyChanged += (_, e) =>
+        {
+            // Rules messages (import, export, reset, apply) show in the action bar's status line, not as a banner above the page.
+            if (e.PropertyName == nameof(RulesViewModel.StatusMessage) && !IsApplying && rules.StatusMessage is { } message)
+            {
+                StatusMessage = message;
+            }
+        };
+        AttachTextureLists();
         WatchSelectedGroup();
         SyncPreviewGroup();
+
+        if (navigation is not null && previewGpu is not null)
+        {
+            // Leaving Style frees the preview's video memory at once; the idle timeout covers staying on the page.
+            navigation.Navigated += (_, page) =>
+            {
+                if (AppSteps.WorkspaceOf(page) != AppPage.Style && previewGpu.HoldsGpuSessions)
+                {
+                    _ = previewGpu.ReleaseGpuSessionsAsync(CancellationToken.None);
+                }
+            };
+        }
+
+        if (navigation is not null)
+        {
+            // Opening Style with a project shows a sample at once instead of an empty preview.
+            navigation.Navigated += (_, page) =>
+            {
+                if (AppSteps.WorkspaceOf(page) == AppPage.Style)
+                {
+                    _ = compare.EnsureSampleAsync();
+                }
+            };
+        }
     }
+
+    /// <summary>Gets or sets how long a status message stays in the action bar before it hides itself.</summary>
+    public TimeSpan StatusAutoHide { get; set; } = TimeSpan.FromSeconds(12);
+
+    /// <summary>Gets or sets the clock of <see cref="StatusAutoHide"/> (tests use a fake one).</summary>
+    internal TimeProvider Clock { get; set; } = TimeProvider.System;
 
     /// <summary>Gets the group editor (left list, Matching and Output tabs).</summary>
     public RulesViewModel Rules { get; }
 
     /// <summary>Gets the preview and the Look panel.</summary>
     public CompareViewModel Compare { get; }
+
+    /// <summary>Gets the 3D mesh preview, or <see langword="null"/> when only the 2D view is offered.</summary>
+    public MeshPreviewViewModel? Mesh { get; }
+
+    /// <summary>Gets a value indicating whether the 3D mesh view is offered.</summary>
+    public bool HasMeshPreview => Mesh is not null;
+
+    /// <summary>Gets or sets what the preview shows: the 2D texture view or the 3D mesh view. Both keep the before/after split.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsMeshMode), nameof(IsTextureMode), nameof(PreviewModeIndex))]
+    public partial StylePreviewMode PreviewMode { get; set; } = StylePreviewMode.Texture;
+
+    /// <summary>Gets a value indicating whether the 3D mesh view is shown.</summary>
+    public bool IsMeshMode => PreviewMode == StylePreviewMode.Mesh && Mesh is not null;
+
+    /// <summary>Gets a value indicating whether the 2D texture view is shown.</summary>
+    public bool IsTextureMode => !IsMeshMode;
+
+    /// <summary>Gets or sets the preview mode as an index (0 = 2D texture, 1 = 3D mesh) for the mode switch.</summary>
+    public int PreviewModeIndex
+    {
+        get => IsMeshMode ? 1 : 0;
+        set => PreviewMode = value == 1 && Mesh is not null ? StylePreviewMode.Mesh : StylePreviewMode.Texture;
+    }
+
+    /// <summary>Gets or sets the text of the one search box (finished texture paths and mesh names).</summary>
+    [ObservableProperty]
+    public partial string SearchText { get; set; } = string.Empty;
+
+    /// <summary>Gets the search box's placeholder.</summary>
+    public string SearchPlaceholder => Mesh is null ? "Find a finished texture" : "Find a texture or a mesh";
+
+    /// <summary>Gets the results of the last search: finished textures and meshes (meshes first in the 3D view).</summary>
+    public ObservableCollection<StyleSearchResult> SearchResults { get; } = [];
+
+    /// <summary>Gets or sets the picked search result: a texture shows in the preview, a mesh switches to the 3D view and shows it.</summary>
+    [ObservableProperty]
+    public partial StyleSearchResult? SelectedSearchResult { get; set; }
 
     /// <summary>Gets the right panel's tabs.</summary>
     public IReadOnlyList<StyleTab> Tabs { get; } = Enum.GetValues<StyleTab>();
@@ -116,9 +223,20 @@ public sealed partial class StyleWorkspaceViewModel : ObservableObject, IUnsaved
     [NotifyCanExecuteChangedFor(nameof(ApplyCommand), nameof(RevertCommand))]
     public partial bool IsApplying { get; private set; }
 
-    /// <summary>Gets the result of the last Apply or Revert, or <see langword="null"/>.</summary>
+    /// <summary>
+    /// Gets the result of the last Apply, Revert or rules action, or <see langword="null"/>. It shows in the action bar (no layout shift),
+    /// can be dismissed and hides itself after <see cref="StatusAutoHide"/>.
+    /// </summary>
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasStatusMessage))]
     public partial string? StatusMessage { get; private set; }
+
+    /// <summary>Gets a value indicating whether <see cref="StatusMessage"/> is shown.</summary>
+    public bool HasStatusMessage => StatusMessage is not null;
+
+    /// <summary>Hides the status message.</summary>
+    [RelayCommand]
+    public void DismissStatus() => StatusMessage = null;
 
     /// <summary>Gets a value indicating whether the group edits differ from the project.</summary>
     public bool HasGroupChanges => Rules.IsDirty;
@@ -153,6 +271,17 @@ public sealed partial class StyleWorkspaceViewModel : ObservableObject, IUnsaved
         : HasGroupChanges && Rules.ValidationError is { } error ? error
         : HasGroupChanges && !Rules.HasProject ? "Open or scan a project first."
         : null;
+
+    /// <summary>
+    /// Gets a value indicating whether the blocked-Apply banner shows. A run lock does not get a banner: the shell's forging notice is the
+    /// page's one run-state notice, and the disabled Apply explains itself in its tooltip (<see cref="ApplyToolTip"/>).
+    /// </summary>
+    public bool ShowApplyBlockedBanner => ApplyBlockedReason is not null && !Rules.IsRunActive;
+
+    /// <summary>Gets the Apply button's tooltip: what it does, or why it is disabled.</summary>
+    public string ApplyToolTip => ApplyBlockedReason is { } reason
+        ? $"Apply is unavailable: {reason}"
+        : "Save the groups and looks to the project (Ctrl+S). You are asked before finished textures change.";
 
     /// <summary>Gets the fix the blocked-Apply banner offers.</summary>
     public ApplyBlockedFix ApplyFix =>
@@ -233,6 +362,12 @@ public sealed partial class StyleWorkspaceViewModel : ObservableObject, IUnsaved
             }
 
             StatusMessage = string.Join(" ", messages);
+            InvalidateTextureLists();
+            if (looksApplied || rulesApplied)
+            {
+                // Applied looks or models change what a preview upscale looks like: the 3D view upscales again on request.
+                Mesh?.InvalidatePreviews();
+            }
         }
         finally
         {
@@ -301,12 +436,139 @@ public sealed partial class StyleWorkspaceViewModel : ObservableObject, IUnsaved
         }
     }
 
+    /// <summary>Shows the 2D texture view.</summary>
+    [RelayCommand]
+    public void ShowTextureMode() => PreviewMode = StylePreviewMode.Texture;
+
+    /// <summary>Shows the 3D mesh view.</summary>
+    [RelayCommand]
+    public void ShowMeshMode() => PreviewMode = Mesh is null ? StylePreviewMode.Texture : StylePreviewMode.Mesh;
+
+    /// <summary>Searches finished textures by path and, when the 3D view is offered, meshes by name, in one list.</summary>
+    /// <returns>A task that completes when the results are shown.</returns>
+    [RelayCommand]
+    public async Task SearchAsync()
+    {
+        var text = SearchText.Trim();
+        Compare.SearchText = text;
+        await Compare.SearchAsync();
+        var textures = Compare.SearchResults.Select(StyleSearchResult.ForTexture).ToList();
+        var meshes = Mesh is null || text.Length == 0
+            ? []
+            : (await Mesh.SearchMeshesAsync(text, CancellationToken.None)).Select(StyleSearchResult.ForMesh).ToList();
+
+        SelectedSearchResult = null;
+        SearchResults.Clear();
+        foreach (var result in IsMeshMode ? meshes.Concat(textures) : textures.Concat(meshes))
+        {
+            SearchResults.Add(result);
+        }
+
+        if (Mesh is not null && Compare.ErrorMessage is null)
+        {
+            Compare.Status = textures.Count + meshes.Count == 0
+                ? "No finished texture or mesh matches."
+                : string.Create(CultureInfo.CurrentCulture, $"{textures.Count} finished texture(s) and {meshes.Count} mesh(es) match.");
+        }
+    }
+
     /// <summary>Moves a group (drag to reorder).</summary>
     /// <param name="from">The group's index.</param>
     /// <param name="to">The new index.</param>
     public void MoveGroup(int from, int to) => Rules.MoveGroup(from, to);
 
     private bool CanApply() => !IsApplying && HasUnsavedChanges && ApplyBlockedReason is null;
+
+    partial void OnPreviewModeChanged(StylePreviewMode value)
+    {
+        if (Mesh is not null)
+        {
+            Mesh.IsActive = value == StylePreviewMode.Mesh;
+        }
+    }
+
+    partial void OnSelectedSearchResultChanged(StyleSearchResult? value)
+    {
+        if (value?.Texture is { } texture)
+        {
+            Compare.SelectedSearchResult = texture;
+        }
+        else if (value?.Mesh is { } mesh && Mesh is not null)
+        {
+            PreviewMode = StylePreviewMode.Mesh;
+            _ = Mesh.ShowMeshAsync(mesh);
+        }
+    }
+
+    private CancellationTokenSource? _statusHide;
+
+    partial void OnStatusMessageChanged(string? value)
+    {
+        _statusHide?.Cancel();
+        _statusHide?.Dispose();
+        _statusHide = null;
+        if (value is null || StatusAutoHide <= TimeSpan.Zero)
+        {
+            return;
+        }
+
+        var hide = new CancellationTokenSource();
+        _statusHide = hide;
+        _ = HideStatusLaterAsync(value, hide.Token);
+    }
+
+    private async Task HideStatusLaterAsync(string message, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await Task.Delay(StatusAutoHide, Clock, cancellationToken).ConfigureAwait(true);
+        }
+        catch (OperationCanceledException)
+        {
+            // A newer message (or a dismiss) replaced this one.
+            return;
+        }
+
+        if (string.Equals(StatusMessage, message, StringComparison.Ordinal))
+        {
+            StatusMessage = null;
+        }
+    }
+
+    /// <summary>Gives every group row its expandable texture list (loaded on first expand, 100 at a time).</summary>
+    private void AttachTextureLists()
+    {
+        foreach (var group in Rules.Groups)
+        {
+            if (group.Textures is not null)
+            {
+                continue;
+            }
+
+            var row = group;
+            group.Textures = new GroupTextureList(
+                async ct =>
+                {
+                    // Only applied groups have textures; an added or renamed group shows none until Apply.
+                    if (StoredGroup(row.Name.Trim()) is not { } stored)
+                    {
+                        return [];
+                    }
+
+                    var jobs = await Compare.GetGroupJobsAsync(stored, ct).ConfigureAwait(true);
+                    return TexturePairs.Pair(jobs);
+                },
+                item => Compare.ShowJob(item.Job, item.Normal));
+        }
+    }
+
+    private void InvalidateTextureLists()
+    {
+        foreach (var group in Rules.Groups)
+        {
+            group.Textures?.Invalidate();
+        }
+    }
 
     private bool CanRevert() => !IsApplying && HasUnsavedChanges;
 
@@ -367,6 +629,13 @@ public sealed partial class StyleWorkspaceViewModel : ObservableObject, IUnsaved
         {
             case nameof(CompareViewModel.SelectedModel):
                 OnPropertyChanged(nameof(CanUsePreviewModel));
+                break;
+            case nameof(CompareViewModel.SelectedSample) when Mesh is not null:
+                // The texture the preview shows (group list, Preview random, search) is the texture whose meshes the 3D view lists.
+                Mesh.TexturePath = Compare.SelectedSample?.Job.Path;
+                break;
+            case nameof(CompareViewModel.IsRunActive) when Mesh is not null:
+                Mesh.IsRunActive = Compare.IsRunActive;
                 break;
             case nameof(CompareViewModel.SelectedGroup) when !_syncing:
                 // A search result from another group switched the preview: follow it in the list.
@@ -583,6 +852,8 @@ public sealed partial class StyleWorkspaceViewModel : ObservableObject, IUnsaved
         OnPropertyChanged(nameof(UnsavedText));
         OnPropertyChanged(nameof(UnsavedChangesDescription));
         OnPropertyChanged(nameof(ApplyBlockedReason));
+        OnPropertyChanged(nameof(ShowApplyBlockedBanner));
+        OnPropertyChanged(nameof(ApplyToolTip));
         OnPropertyChanged(nameof(ApplyFix));
         OnPropertyChanged(nameof(ApplyFixLabel));
         OnPropertyChanged(nameof(HasApplyFix));

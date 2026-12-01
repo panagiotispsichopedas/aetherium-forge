@@ -279,6 +279,8 @@ Also skip cubemaps (caps2 `0x200`).
 
 **Target size:** `target = min(cap, sourceMax × maxFactor)`. Skip if `sourceMax ≥ cap` or `sourceMax < minSource`. Keep the aspect ratio.
 
+**Skipped textures are the user's decision:** `includeSkipped` (optional, omitted when empty) lists the skip reasons to forge anyway: `TooSmall` (below `minSource`), `SkippedKind` (model-space normals, environment maps, skin tints) and `AlreadyAtCap` (forged at their own size: `target = sourceMax`, AI detail without enlarging). Cube maps (`Cubemap`) are not includable: the pipeline handles 2D textures only. The choice lives in Style → Matching → All groups (one checkbox per reason with its live count), because that section already owns the rule-wide settings and Style's Apply re-evaluates the jobs, confirms changes to finished textures and updates the counts, estimate and queue. The Project summary keeps the per-reason counts and links there ("Choose…").
+
 **Automatic small/large separation:** besides path patterns, a rule can match on source size (`sourceMax <= 512`) or kind. The Rules screen shows live counts per group before any processing.
 
 ### Look (artistic direction per group)
@@ -364,6 +366,9 @@ Runs on first launch, when the GPU or driver changes, or on request (Settings �
 3. **Precision:** if the FP16 model exists, run a short benchmark of FP16 against FP32 at the same tile and keep the faster. FP16 normally wins on RTX-class GPUs; Pascal (GTX 10xx) normally keeps FP32.
 4. **Tile size:** starting from a size estimated from the budget, run one tile, measure peak memory use, and grow or halve until it stays below about 80 % of the budget. The upscaler still halves the tile when the GPU runs out of memory at run time.
 5. **Throughput:** record seconds per megapixel. This seeds the ETA (§11).
+   The profile also stores the free video memory at calibration time (`freeVideoMemoryMiB`) and the tile of the profile it replaced (`previousTileSize`); both are optional, so older `gpu-profiles.json` files still load.
+
+**The app never holds the GPU against itself.** The Style preview keeps its ONNX/DirectML sessions only while it is used: they are released after 60 s idle, when the user leaves Style, before a forge run takes the GPU lock, and before a calibration measures (`IGpuSessionOwner` / `IAppGpuReleaser`). Calibration works from Models & GPU, Settings and the Forge pre-flight (Recalibrate) and is refused only while a forge run is active. A calibration that finds less than half of the dedicated memory free and picks a tile at most half the stored one does not replace the stored profile; the pre-flight flags a profile calibrated on low free memory, one far below its previous tile, or a 64-pixel tile on a 4 GB+ GPU, and offers Recalibrate in place. Memory warnings name this app's own use (a forge run, the Style preview) instead of blaming other processes.
 6. **Default model:** low tier (integrated GPU or under 4 GB of dedicated memory) recommends a compact model (for example `realesr-general-x4v3`); otherwise `realesrgan-x4plus`. This only sets the first-run defaults for the groups; the Rules screen keeps the per-group choice.
 
 DXGI interop lives in a separate `AetheriumForge.Native` project that uses `LibraryImport` with `AllowUnsafeBlocks`, so Core stays free of unsafe code (§4.2).
@@ -557,7 +562,7 @@ Missing or out-of-range fields load as the Studio value or clamped. An unreadabl
 - Slot 2 is drawn as a glow map only when the file is named `_g` or `_glow`. Other shaders put skin tints or detail maps in that slot.
 - An image shared by several parts is uploaded once.
 
-A preview upscale of a single texture for "after" is not part of M9c. It would need the GPU work lock and the preview gate, and it belongs with 9d's Style integration.
+A preview upscale of a single texture for "after" is not part of M9c. 9d adds it to the Style page ("Upscale this mesh's textures", below).
 
 **Defaults found on vanilla assets (M9c).** `MeshConventionProbe` measures each convention. The dev window prints the measurements for any loaded mesh.
 
@@ -579,6 +584,44 @@ Known limit: the reader flattens node transforms into the vertices, so a model-s
 - finds the meshes that use a texture (vanilla first), loads the chosen one, and shows its warnings, the source of every texture slot and the convention measurements.
 
 `--capture <dir>\shot.png [--mesh <path>]...` saves frames of real meshes under several presets, with the torch, and with each convention flipped, writes a report, and exits.
+
+### The 3D view in Style (M9d)
+
+M9d puts the 3D mesh view into the main app's Style page, beside the 2D texture view, with its settings. The dev window stays as a test harness.
+
+**Preview modes.** The Style preview has a mode switch: **2D texture** (the channel views, Lit 2D, zoom and pan) and **3D mesh**. Both keep the before/after split, and both use the same split value (`CompareViewModel.Split`), so the line stays where it was when the mode changes. The two toolbars have the same height, the 3D side column has a fixed width, and the 3D notice sits over the view, so switching modes or loading a mesh never moves the layout.
+
+**Mesh list.** The texture that the preview shows is the texture whose meshes the 3D view lists. It can come from a group's texture list, Preview random, or a search result. The list shows **every mesh that uses the texture**, vanilla first (★) and Skyrim LE meshes last (`TextureMeshIndex.FindMeshesAsync`), with the file name and its folder. The first mesh is shown at once, and the user can pick another. The one search box under the preview matches finished texture paths and mesh names (`TextureMeshIndex.SearchMeshesAsync`, any part of the path). A mesh result switches to 3D and shows that mesh, so the user never needs to type a texture path to find a mesh. Work runs only while the 3D view is shown: a texture picked in 2D is listed when the user opens 3D.
+
+**Mouse.** By default a left drag **turns the object** about its centre (`MeshViewport.DragRotatesObject`): the lights stay where they are relative to the view, so the light moves across the surface. The shader applies the turn (`uModel`) to positions, normals, tangents and `_msn` normals; lighting stays in world space. "Orbit camera" in the toolbar switches the left drag back to the camera orbit, and Ctrl+drag always does the other one. The whole viewport is hit-testable (`ICustomHitTest`): the GL surface draws nothing Avalonia's hit tester sees, so without it every pointer event went to the border behind the view and only the split line responded. Shift or middle drag pans, the wheel zooms, Alt+drag moves the key light, double-click or F frames the object, and R resets the view and the turn.
+
+**Lighting.** `LightingPanel` is docked in the side column under the mesh list, with presets, the key light, ambient, the torch, auto-orbit, exposure and the background; its rig and presets are kept in `app.db` (`ILightRigStore`), and the last rig is saved when the page closes or 3D mode ends. The convention toggles (normal maps green up, NIF tangents swapped, `_msn` order, back-face culling, the light-direction indicator) are in a collapsed **Advanced** expander under it.
+
+**After, per texture.** `PreviewTextureResolution.Plan` decides, in this order:
+
+1. the finished output file (`<project>\output\textures\...`) when it exists;
+2. else an on-demand **preview** upscale made in this session (`AfterTextureSource.Preview`);
+3. else the texture as it is ("after" = "before").
+
+The after label of the split says which: "finished upscale", "preview upscale", "partly upscaled" or "not upscaled yet". When no drawn texture of the mesh has an upscaled version, the 3D view's one notice says "No upscaled version yet" with the button **Upscale this mesh's textures**.
+
+**Upscale this mesh's textures.** The action upscales only the textures the shown mesh draws: its diffuse and normal maps that have a job in the project's rules (a group, not skipped), and only those without a finished file or an earlier preview. It goes through the Style preview's own pipeline (`PreviewMeshTextureUpscaler` over `PreviewEngine`): the same GPU work lock and preview gate, the job's target size, the group's model, and the project's applied look (all, group and texture levels) rendered on top. The engine caches the upscaled samples in memory and in the project's `work\preview` folder, which is the temporary preview location; nothing is written to `output`. It shows "Upscaling 1 of 2: x.dds" with a progress bar and a **Cancel** button in a fixed-width slot of the toolbar. It is locked while a forge run is active (with the reason in its tooltip), and a GPU held by another job stops it with that reason in the notice. When it ends (done, cancelled, blocked or failed), the preview's GPU sessions are released at once, as the walkthrough fixes do when the user leaves Style. Applying looks or models drops the previews, since they no longer match.
+
+**Mesh index in the app.** `ProjectMeshService` (App) opens the index in the open project's own `forge.db`, the file the project session holds the lock for; the dev window's shadow copy was only a workaround. It loads the game profile and the texture locator once per project, in the background.
+
+- After a scan, the Scan page starts an incremental build in the background (`IMeshIndexBuilder.StartBuild`). The status bar shows the phase and a progress bar with **Cancel**; a cancelled build keeps the previous index.
+- When the index is missing, the 3D view says so and offers **Build the mesh index**. When the build finishes, the 3D view lists the meshes of the shown texture.
+- Opening another project stops a build of the old one and closes its index.
+
+On the reference load order the first build reads all 49,153 winning meshes in about a minute; later builds only read changed meshes.
+
+**Fallbacks.**
+
+- A texture that no mesh uses: the 3D view says so and offers **Show in 2D**.
+- A mesh that cannot be drawn (Skyrim LE, or data the reader cannot read): the reason shows in the notice, with **Show the next mesh** (or **Show in 2D** after the last mesh).
+- texconv missing: the mesh is drawn with neutral textures and the notice says why.
+
+**Check run.** `AetheriumForge.exe --capture-style <dir>\shot.png [--project <dir>] [--texture <path>]... [--mesh <path>]...` opens the main window at 1920×1050, opens the project, builds the index when it is missing, shows each texture's first mesh and each mesh (through the search) in the 3D view, saves the GL frame, the window layer and a report, then drives mouse input through the window's hit test and routed pointer events (drag, Ctrl+drag, Shift+drag, wheel, double-click, split-line drag) and reports what each one changed, and closes. It skips the single-instance guard, so it runs beside an open app, but it cannot open a project that app holds. Picking a texture also starts the 2D preview of that texture, which upscales it on the GPU when it is not cached; use `--mesh` alone to keep the GPU free.
 
 ---
 
@@ -616,7 +659,7 @@ The app follows the workflow, not the build order. The left rail is a **stepper*
 | Step | Replaces | Contents |
 |---|---|---|
 | **1 · Project** | Scan | Game detection, project folder, scan and rescan, a trimmed summary (four tiles: Textures to forge, Vanilla textures found, Skipped, Estimated output), "Next: Style". |
-| **2 · Style** | Rules + Compare | Groups on the left (drag to reorder; first match wins), a large before/after preview in the centre with the sample strip, and a right panel with **Matching** (patterns, size range, kinds), **Output** (model, largest size, scale) and **Look** (§8 sliders and presets) tabs. Every group setting is edited here and only here, including the model and relief (normal strength). One action bar: Apply, Revert, unsaved-changes indicator, and confirmation before finished textures change. |
+| **2 · Style** | Rules + Compare | Groups on the left (drag to reorder; first match wins), a large before/after preview in the centre (2D texture or 3D mesh, §12a M9d) with the sample strip and one search box for textures and meshes, and a right panel with **Matching** (patterns, size range, kinds), **Output** (model, largest size, scale) and **Look** (§8 sliders and presets) tabs. Every group setting is edited here and only here, including the model and relief (normal strength). One action bar: Apply, Revert, unsaved-changes indicator, and confirmation before finished textures change. |
 | **3 · Forge** | Run + Queue | **Pre-flight checklist** (project scanned, models installed, GPU calibrated, texconv found, disk space), each failed check with a fix button. Start is disabled until the required checks pass. Below it: overall progress and ETA, stage lanes, and six tabs In progress / Queued / Failed / Done / Skipped / Log (Skipped shows what the rules or the user skipped, so Change model can bring it back). Filters and bulk actions (Retry, Skip, Re-queue, Change model) live in the tabs and are locked with a visible reason while forging. When Start is unavailable, a banner says why and carries the fix button of the first failed required check. The checks re-run (debounced, about 300 ms) when Forge opens, the project or the run's model changes, and a run ends. |
 | **4 · Package** | Package | M6 (below). |
 | Models & GPU (tool) | Models + Settings | Downloads, calibration, adapter, advanced settings. Also reached from pre-flight fixes. |
@@ -644,6 +687,20 @@ The app follows the workflow, not the build order. The left rail is a **stepper*
   - "Relief" for normal strength, "Shine" for specular scale (in every UI string, including the Look rows and the look summaries).
   - "Fast preview" (not "draft"). Since phase B the preview renders only on Render, so no draft render is shown to the user.
   - Core APIs and database columns keep their names (`Cap`, `MaxFactor`, `NormalStrength`, `SpecularScale`, the gap set).
+
+### Walkthrough fixes (2026-12-01)
+
+- **One run notice per page.** A page shows at most one run-state notice (the shell's forging banner on Project and Style, "State: Running" on Forge, the Settings banner); every control a run locks explains itself in its disabled tooltip.
+- **One formatter.** Counts use the current culture (`DisplayFormat.Count`), every ETA goes through `EtaFormatter` (`DisplayFormat.Eta`).
+- **Project:** a project is a folder (`forge.db` with the scan and jobs, `work\`, `output\`; no separate project file). Scan and Prototype import share one row; "Rescan open project" shows only when Scan would target another folder; missing recent projects are hidden and each entry has a ×.
+- **Style:** the preview never opens empty (a sample is picked when Style opens; otherwise an empty state says what to do); each group expands to its textures, 100 at a time; a diffuse travels with its `_n` normal map and the **Lit** channel shades it with that normal map (before and after). Results show in the action bar, dismissible and self-hiding.
+
+### Style 3D view (M9d)
+
+- **Mode switch** at the left of the preview toolbar: **2D texture** | **3D mesh** (accent on the active one). The 3D toolbar has the same height as the 2D one: drag mode (Turn object / Orbit camera), Frame and Reset view as icon buttons, the split slider, and a fixed-width slot that holds either **Upscale mesh textures** or its progress and **Cancel**.
+- **Layout at 1080p:** the 3D view and a 320 px side column share the centre. The side column holds the mesh list (fixed height, "N meshes use x.dds"), the lighting panel (its own scroll) and the collapsed **Advanced** expander. Nothing in the column changes the outer layout.
+- **One notice at most**, over the bottom-right corner of the 3D view, with at most one button: Build the mesh index, Show in 2D, Show the next mesh, or Upscale this mesh's textures. The status line under the preview shows the 2D or the 3D status, in the same place.
+- **Status bar:** the mesh index build shows its phase, a small progress bar and **Cancel**; "Mesh index ready: N meshes" hides itself after 15 s.
 
 ### Screen contents (as built in M4/M5; the structure above regroups them)
 
@@ -694,6 +751,7 @@ The app follows the workflow, not the build order. The left rail is a **stepper*
 | M6 | Packaging: BSA/ESL/FOMOD/zip | The mod installs in Vortex, the game loads it, and xEdit opens the plugins cleanly |
 | M7 | Import from prototype (§12), rescan, settings, polish | The prototype's finished textures aren't redone: after `import`, the prototype's 5 finished textures are `Done` in the project, and a second import skips them as already done |
 | M9a | 3D preview, Core half (§12a): Skyrim SE NIF reader and texture-to-mesh index in `forge.db`, CLI `mesh-index` and `mesh-info` | The vanilla hay bale parses and binds `textures\clutter\hay\hay01.dds`; the index of the reference load order builds in minutes and lists vanilla meshes first |
+| M9d | 3D view in Style (§12a M9d, §14): 2D/3D mode switch, mesh list and search, turn-the-object drag, docked lighting, "Upscale this mesh's textures", mesh index built after a scan | A finished texture shows on its vanilla mesh in the main app with the split, its finished upscale as "after"; a texture with no upscale offers the preview upscale |
 
 ---
 

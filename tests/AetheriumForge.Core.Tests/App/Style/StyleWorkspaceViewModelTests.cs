@@ -392,6 +392,76 @@ public sealed class StyleWorkspaceViewModelTests : IAsyncLifetime
         Assert.Equal(("other", true), (_compare.GroupModel, _workspace.HasLookChanges));
     }
 
+    [Fact]
+    public void PreviewMode_Mesh_ActivatesThe3DView()
+    {
+        var mesh = new MeshPreviewViewModel(new FakeProjectMeshes());
+        var workspace = new StyleWorkspaceViewModel(_rulesEditor, _compare, _selection, _dialogs, _navigation, mesh: mesh);
+
+        workspace.ShowMeshModeCommand.Execute(null);
+
+        Assert.Equal((true, true), (workspace.IsMeshMode, mesh.IsActive));
+    }
+
+    [Fact]
+    public void PreviewMode_BackToTexture_Deactivates3D()
+    {
+        var mesh = new MeshPreviewViewModel(new FakeProjectMeshes());
+        var workspace = new StyleWorkspaceViewModel(_rulesEditor, _compare, _selection, _dialogs, _navigation, mesh: mesh);
+        workspace.ShowMeshModeCommand.Execute(null);
+
+        workspace.ShowTextureModeCommand.Execute(null);
+
+        Assert.Equal((true, false), (workspace.IsTextureMode, mesh.IsActive));
+    }
+
+    [Fact]
+    public void PreviewMode_No3DView_StaysOnTexture()
+    {
+        _workspace.ShowMeshModeCommand.Execute(null);
+
+        Assert.True(_workspace.IsTextureMode);
+    }
+
+    [Fact]
+    public void ShowJob_TexturePicked_IsTheTextureWhoseMeshesAreListed()
+    {
+        var mesh = new MeshPreviewViewModel(new FakeProjectMeshes());
+        _ = new StyleWorkspaceViewModel(_rulesEditor, _compare, _selection, _dialogs, _navigation, mesh: mesh);
+
+        _compare.ShowJob(Job(@"textures\clutter\bucket01.dds", "Clutter"));
+
+        Assert.Equal(@"textures\clutter\bucket01.dds", mesh.TexturePath);
+    }
+
+    [Fact]
+    public void ShowTextureRequested_FromThe3DNotice_SwitchesTo2D()
+    {
+        var mesh = new MeshPreviewViewModel(new FakeProjectMeshes());
+        var workspace = new StyleWorkspaceViewModel(_rulesEditor, _compare, _selection, _dialogs, _navigation, mesh: mesh);
+        workspace.ShowMeshModeCommand.Execute(null);
+
+        mesh.ShowTextureRequested!();
+
+        Assert.True(workspace.IsTextureMode);
+    }
+
+    [Fact]
+    public async Task SelectedSearchResult_Mesh_SwitchesTo3DAndShowsIt()
+    {
+        var meshes = new FakeProjectMeshes();
+        meshes.Meshes[@"meshes\clutter\barrel01.nif"] = FakeProjectMeshes.Mesh(@"meshes\clutter\barrel01.nif", @"textures\clutter\barrel01.dds");
+        var mesh = new MeshPreviewViewModel(meshes);
+        var workspace = new StyleWorkspaceViewModel(_rulesEditor, _compare, _selection, _dialogs, _navigation, mesh: mesh);
+        workspace.SearchText = "barrel";
+        await workspace.SearchCommand.ExecuteAsync(null);
+
+        workspace.SelectedSearchResult = workspace.SearchResults.Single(r => r.IsMesh);
+        await mesh.SettleAsync();
+
+        Assert.Equal((true, @"meshes\clutter\barrel01.nif"), (workspace.IsMeshMode, mesh.Mesh?.SourcePath));
+    }
+
     private static JobRecord Job(string path, string group) =>
         new(0, path, "a.bsa", 512, 512, "BC1_UNORM", "Diffuse", group, 2048, "fake", JobState.Queued, 0, null, null, null);
 

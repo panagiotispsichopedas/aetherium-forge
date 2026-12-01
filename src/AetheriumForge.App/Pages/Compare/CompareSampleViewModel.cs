@@ -24,6 +24,15 @@ public sealed partial class CompareSampleViewModel : ObservableObject
     /// <summary>Gets the job row.</summary>
     public JobRecord Job { get; }
 
+    /// <summary>Gets the normal map paired with this diffuse (<see cref="TexturePairs"/>), or <see langword="null"/>.</summary>
+    public JobRecord? PairedNormal { get; init; }
+
+    /// <summary>Gets a value indicating whether a normal map is paired with this texture.</summary>
+    public bool HasPairedNormal => PairedNormal is not null;
+
+    /// <summary>Gets the paired normal map's file name, or <see langword="null"/>.</summary>
+    public string? PairedNormalName => PairedNormal is null ? null : Path.GetFileName(PairedNormal.Path);
+
     /// <summary>Gets the texture kind.</summary>
     public TextureKind Kind { get; }
 

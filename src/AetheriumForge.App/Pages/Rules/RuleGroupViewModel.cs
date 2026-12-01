@@ -15,7 +15,7 @@ public sealed partial class RuleGroupViewModel : ObservableObject
 {
     private readonly bool _initialised;
 
-    private static readonly string[] _displayOnly = [nameof(Count), nameof(CountText), nameof(Error), nameof(HasError), nameof(LookSummary), nameof(PickedModel)];
+    private static readonly string[] _displayOnly = [nameof(Count), nameof(CountText), nameof(Error), nameof(HasError), nameof(LookSummary), nameof(PickedModel), nameof(Textures)];
 
     /// <summary>Initialises the editor from <paramref name="rule"/>.</summary>
     /// <param name="rule">The rule to edit.</param>
@@ -45,6 +45,10 @@ public sealed partial class RuleGroupViewModel : ObservableObject
 
     /// <summary>Raised after any edit of a value that ends up in the rule.</summary>
     public event EventHandler? Edited;
+
+    /// <summary>Gets or sets the group's textures for the expandable list (set by the Style workspace), or <see langword="null"/>.</summary>
+    [ObservableProperty]
+    public partial GroupTextureList? Textures { get; set; }
 
     /// <summary>Gets or sets the group name.</summary>
     [ObservableProperty]

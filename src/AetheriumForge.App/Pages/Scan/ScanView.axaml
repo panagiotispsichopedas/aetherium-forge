@@ -8,7 +8,7 @@
     <Style Selector="TextBlock.cardTitle">
       <Setter Property="FontSize" Value="{DynamicResource AfFontSizeSubtitle}" />
       <Setter Property="FontWeight" Value="SemiBold" />
-      <Setter Property="Margin" Value="0,0,0,8" />
+      <Setter Property="Margin" Value="0,0,0,6" />
     </Style>
     <Style Selector="TextBlock.label">
       <Setter Property="Opacity" Value="0.7" />
@@ -18,12 +18,40 @@
       <Setter Property="FontSize" Value="{DynamicResource AfFontSizeDisplay}" />
       <Setter Property="FontWeight" Value="SemiBold" />
     </Style>
+    <Style Selector="Border.card">
+      <Setter Property="Padding" Value="14,12" />
+    </Style>
+    <Style Selector="TextBlock.help">
+      <Setter Property="Text" Value="ⓘ" />
+      <Setter Property="Foreground" Value="{DynamicResource AfTextMutedBrush}" />
+      <Setter Property="Margin" Value="6,0,0,6" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+      <Setter Property="Cursor" Value="Help" />
+    </Style>
+    <!-- The selected install: a subtle accent bar and tint instead of the solid accent fill -->
+    <Style Selector="ListBox.installs ListBoxItem">
+      <Setter Property="Padding" Value="10,6" />
+      <Setter Property="BorderThickness" Value="3,0,0,0" />
+      <Setter Property="BorderBrush" Value="Transparent" />
+    </Style>
+    <Style Selector="ListBox.installs ListBoxItem:selected">
+      <Setter Property="BorderBrush" Value="{DynamicResource AfAccentBrush}" />
+    </Style>
+    <Style Selector="ListBox.installs ListBoxItem:selected /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource AfAccentSubtleBrush}" />
+      <Setter Property="Foreground" Value="{DynamicResource AfTextBrush}" />
+    </Style>
+    <Style Selector="ListBox.installs ListBoxItem:selected:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource AfAccentSubtleBrush}" />
+      <Setter Property="Foreground" Value="{DynamicResource AfTextBrush}" />
+    </Style>
   </UserControl.Styles>
 
   <ScrollViewer HorizontalScrollBarVisibility="Disabled">
     <StackPanel Spacing="12" Margin="0,0,12,12">
       <c:PageHeader Title="Project" Subtitle="Find the textures the game still loads from its original archives and queue them in a project.">
-        <Button Content="Open existing project…" Command="{Binding OpenExistingCommand}" />
+        <Button Content="Open existing project…" Command="{Binding OpenExistingCommand}"
+                ToolTip.Tip="Open a project folder (the folder with forge.db)" />
       </c:PageHeader>
 
       <!-- Messages (the forging lock banner is shown by the shell) -->
@@ -34,9 +62,9 @@
       <Grid ColumnDefinitions="*,12,*">
         <!-- Game -->
         <Border Grid.Column="0" Classes="card">
-          <StackPanel Spacing="8">
+          <StackPanel Spacing="6">
             <DockPanel>
-              <Button DockPanel.Dock="Right" Content="Browse…" Command="{Binding BrowseGameCommand}" />
+              <Button DockPanel.Dock="Right" Content="Browse…" Command="{Binding BrowseGameCommand}" ToolTip.Tip="Choose the game folder by hand (the one with SkyrimSE.exe)" />
               <TextBlock Classes="cardTitle" Text="Game" />
             </DockPanel>
             <TextBlock Text="Detecting installations…" IsVisible="{Binding IsDetecting}" Opacity="0.7" />
@@ -44,11 +72,11 @@
               <Run Text="⚠ The open project's game was not found:" />
               <Run Text="{Binding UnresolvedGameFolder}" />
             </TextBlock>
-            <ListBox ItemsSource="{Binding Installs}" SelectedItem="{Binding SelectedInstall}" MaxHeight="160">
+            <ListBox Classes="installs" ItemsSource="{Binding Installs}" SelectedItem="{Binding SelectedInstall}" MaxHeight="112" AutomationProperties.Name="Game installations">
               <ListBox.ItemTemplate>
                 <DataTemplate x:DataType="scan:GameInstallItem">
                   <StackPanel>
-                    <TextBlock Text="{Binding GameFolder}" TextWrapping="Wrap" />
+                    <TextBlock Text="{Binding GameFolder}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding GameFolder}" />
                     <StackPanel Orientation="Horizontal" Spacing="8" Opacity="0.7">
                       <TextBlock Text="{Binding StoreText}" />
                       <TextBlock Text="·" />
@@ -59,110 +87,135 @@
               </ListBox.ItemTemplate>
             </ListBox>
 
-            <TextBlock Classes="cardTitle" Text="Profile" Margin="0,8,0,0" />
-            <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto,Auto,Auto" >
+            <TextBlock Classes="cardTitle" Text="Profile" Margin="0,6,0,0" />
+            <!-- One line per file: the path trims with an ellipsis (full path in the tooltip), the note stays on the same line -->
+            <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto,Auto" RowSpacing="2">
               <TextBlock Grid.Row="0" Classes="label" Text="INI folder" />
-              <TextBlock Grid.Row="0" Grid.Column="1" Text="{Binding IniFolder}" TextWrapping="Wrap" />
+              <TextBlock Grid.Row="0" Grid.Column="1" Text="{Binding IniFolder}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding IniFolder}" />
               <TextBlock Grid.Row="1" Classes="label" Text="plugins.txt" />
-              <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding PluginsTxtPath}" TextWrapping="Wrap" />
-              <TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding PluginsTxtNote}" Opacity="0.7" />
-              <TextBlock Grid.Row="3" Classes="label" Text="Load order" />
-              <TextBlock Grid.Row="3" Grid.Column="1" Text="{Binding LoadOrderText}" TextWrapping="Wrap" />
+              <DockPanel Grid.Row="1" Grid.Column="1">
+                <TextBlock DockPanel.Dock="Right" Text="{Binding PluginsTxtNote, StringFormat=' · {0}'}" Opacity="0.7"
+                           IsVisible="{Binding PluginsTxtNote, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                <TextBlock Text="{Binding PluginsTxtPath}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding PluginsTxtPath}" />
+              </DockPanel>
+              <TextBlock Grid.Row="2" Classes="label" Text="Load order" />
+              <TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding LoadOrderText}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding LoadOrderText}" />
             </Grid>
           </StackPanel>
         </Border>
 
         <!-- Project -->
         <Border Grid.Column="2" Classes="card">
-          <StackPanel Spacing="8">
+          <StackPanel Spacing="6">
             <DockPanel>
-              <Button DockPanel.Dock="Right" Content="Choose folder…" Command="{Binding ChooseProjectFolderCommand}" />
-              <TextBlock Classes="cardTitle" Text="Project" />
+              <Button DockPanel.Dock="Right" Content="Choose folder…" Command="{Binding ChooseProjectFolderCommand}"
+                      ToolTip.Tip="Pick the project folder (outside the game folder). An existing project folder is reused." />
+              <StackPanel Orientation="Horizontal">
+                <TextBlock Classes="cardTitle" Text="Project" />
+                <TextBlock Classes="help"
+                           ToolTip.Tip="A project is a folder: forge.db holds the scan and every texture job; work\ holds temporary files; output\ holds the forged textures. There is no separate project file: open the folder to open the project." />
+              </StackPanel>
             </DockPanel>
-            <TextBlock Text="{Binding ProjectFolder}" TextWrapping="Wrap" FontWeight="SemiBold" />
+            <TextBlock Text="A folder with forge.db (scan and jobs), work\ and output\. No separate project file."
+                       Classes="caption" TextWrapping="Wrap" />
+            <TextBlock Text="{Binding ProjectFolder}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding ProjectFolder}" FontWeight="SemiBold" />
             <TextBlock Text="{Binding ProjectFolderReason}" Opacity="0.7" />
-            <TextBlock IsVisible="{Binding HasProject}" TextWrapping="Wrap" Opacity="0.7">
+            <TextBlock IsVisible="{Binding HasProject}" TextTrimming="CharacterEllipsis" Opacity="0.7" ToolTip.Tip="{Binding OpenProjectRoot}">
               <Run Text="Open project:" />
               <Run Text="{Binding OpenProjectRoot}" />
             </TextBlock>
 
-            <TextBlock Classes="cardTitle" Text="Drives" Margin="0,8,0,0" />
+            <TextBlock Classes="cardTitle" Text="Drives" Margin="0,6,0,0" />
             <ItemsControl ItemsSource="{Binding Drives}">
               <ItemsControl.ItemTemplate>
                 <DataTemplate x:DataType="scan:DriveItem">
                   <Grid ColumnDefinitions="48,120,*">
                     <TextBlock Text="{Binding Root}" FontWeight="SemiBold" />
                     <TextBlock Grid.Column="1" Text="{Binding FreeText}" />
-                    <TextBlock Grid.Column="2" Text="{Binding Notes}" Opacity="0.7" />
+                    <TextBlock Grid.Column="2" Text="{Binding Notes}" Opacity="0.7" TextTrimming="CharacterEllipsis" />
                   </Grid>
                 </DataTemplate>
               </ItemsControl.ItemTemplate>
             </ItemsControl>
 
-            <TextBlock Classes="cardTitle" Text="Recent projects" Margin="0,8,0,0" IsVisible="{Binding !!RecentProjects.Count}" />
-            <ItemsControl ItemsSource="{Binding RecentProjects}">
-              <ItemsControl.ItemTemplate>
-                <DataTemplate x:DataType="x:String">
-                  <Button Content="{Binding}" Padding="4,2" Background="Transparent"
-                          Command="{Binding $parent[UserControl].((scan:ScanViewModel)DataContext).OpenRecentCommand}"
-                          CommandParameter="{Binding}" />
-                </DataTemplate>
-              </ItemsControl.ItemTemplate>
-            </ItemsControl>
+            <TextBlock Classes="cardTitle" Text="Recent projects" Margin="0,6,0,0" IsVisible="{Binding !!RecentProjects.Count}" />
+            <ScrollViewer MaxHeight="96" IsVisible="{Binding !!RecentProjects.Count}">
+              <ItemsControl ItemsSource="{Binding RecentProjects}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="x:String">
+                    <DockPanel>
+                      <Button DockPanel.Dock="Right" Content="✕" Padding="6,0" Background="Transparent"
+                              Command="{Binding $parent[UserControl].((scan:ScanViewModel)DataContext).RemoveRecentCommand}" CommandParameter="{Binding}"
+                              ToolTip.Tip="Remove from the list (the folder is not deleted)" AutomationProperties.Name="Remove from recent projects" />
+                      <Button Content="{Binding}" Padding="4,2" Background="Transparent" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
+                              Command="{Binding $parent[UserControl].((scan:ScanViewModel)DataContext).OpenRecentCommand}"
+                              CommandParameter="{Binding}" ToolTip.Tip="{Binding}" />
+                    </DockPanel>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </ScrollViewer>
           </StackPanel>
         </Border>
       </Grid>
 
-      <!-- Scan controls -->
-      <Border Classes="card">
-        <StackPanel Spacing="8">
-          <StackPanel Orientation="Horizontal" Spacing="8">
-            <Button Content="Scan" Command="{Binding ScanCommand}" Classes="accent" MinWidth="96" />
-            <Button Content="Rescan project" Command="{Binding RescanCommand}" />
-            <Button Content="Cancel" Command="{Binding CancelScanCommand}" IsVisible="{Binding IsScanning}" />
-          </StackPanel>
-          <ProgressBar Minimum="0" Maximum="100" Value="{Binding ProgressValue}" IsVisible="{Binding IsScanning}" Height="6" />
-          <TextBlock Text="{Binding ProgressText}" Opacity="0.7" />
-        </StackPanel>
-      </Border>
-
-      <!-- Import from prototype (M7): pick the folder, review the dry run, confirm. -->
-      <Border Classes="card" DataContext="{Binding PrototypeImport}" x:DataType="scan:PrototypeImportViewModel"
-              IsVisible="{Binding $parent[UserControl].((scan:ScanViewModel)DataContext).HasProject, FallbackValue=False}">
-        <StackPanel Spacing="8" IsVisible="{Binding IsAvailable, FallbackValue=False}">
-          <DockPanel>
-            <Button DockPanel.Dock="Right" Content="Import from prototype…" Command="{Binding ChooseFolderCommand}"
-                    AutomationProperties.Name="Import from prototype"
-                    ToolTip.Tip="Mark the textures the TextureGapUpscale prototype already finished as done, so they are not forged again" />
-            <StackPanel>
-              <TextBlock Classes="cardTitle" Text="Prototype import" />
-              <TextBlock Text="Bring in the textures the TextureGapUpscale prototype already finished (mod\textures) and its failed.txt."
-                         TextWrapping="Wrap" Opacity="0.7" />
-            </StackPanel>
-          </DockPanel>
-
-          <c:StatusBanner Kind="{Binding ResultKind}" IsVisible="{Binding HasResult}" Message="{Binding ResultMessage}" DismissCommand="{Binding DismissResultCommand}" />
-
-          <StackPanel Spacing="8" IsVisible="{Binding HasPending}">
-            <TextBlock Text="{Binding PendingTitle}" FontWeight="SemiBold" TextWrapping="Wrap" />
-            <TextBlock Text="{Binding PendingSummary}" TextWrapping="Wrap" Opacity="0.8" />
-            <CheckBox Content="Replace textures of jobs that are already done" IsChecked="{Binding Force}" IsEnabled="{Binding !IsBusy}"
-                      AutomationProperties.Name="Replace textures of jobs that are already done" />
+      <!-- Scan and prototype import side by side, equal height -->
+      <Grid ColumnDefinitions="*,12,*">
+        <Border Grid.Column="0" Classes="card">
+          <StackPanel Spacing="8">
+            <TextBlock Classes="cardTitle" Text="Scan" />
             <StackPanel Orientation="Horizontal" Spacing="8">
-              <Button Content="Import" Classes="accent" Command="{Binding ConfirmCommand}" MinWidth="96" AutomationProperties.Name="Confirm prototype import" />
-              <Button Content="Discard" Command="{Binding DiscardCommand}" AutomationProperties.Name="Discard prototype import" />
+              <Button Content="Scan" Command="{Binding ScanCommand}" Classes="accent" MinWidth="96"
+                      ToolTip.Tip="Scan the selected game into the project folder above. Rescanning a project keeps its rules and finished textures." />
+              <Button Content="Rescan open project" Command="{Binding RescanCommand}" IsVisible="{Binding ShowRescan}"
+                      ToolTip.Tip="Scan the open project's own game again into the open project (Scan would go to the folder shown above instead)" />
+              <Button Content="Cancel" Command="{Binding CancelScanCommand}" IsVisible="{Binding IsScanning}" />
+            </StackPanel>
+            <ProgressBar Minimum="0" Maximum="100" Value="{Binding ProgressValue}" IsVisible="{Binding IsScanning}" Height="6" />
+            <TextBlock Text="{Binding ProgressText}" Opacity="0.7" TextWrapping="Wrap" />
+          </StackPanel>
+        </Border>
+
+        <!-- Import from prototype (M7): pick the folder, review the dry run, confirm. -->
+        <Border Grid.Column="2" Classes="card" DataContext="{Binding PrototypeImport}" x:DataType="scan:PrototypeImportViewModel"
+                IsVisible="{Binding $parent[UserControl].((scan:ScanViewModel)DataContext).HasProject, FallbackValue=False}">
+          <StackPanel Spacing="8" IsVisible="{Binding IsAvailable, FallbackValue=False}">
+            <DockPanel>
+              <Button DockPanel.Dock="Right" Content="Import from prototype…" Command="{Binding ChooseFolderCommand}"
+                      AutomationProperties.Name="Import from prototype"
+                      ToolTip.Tip="Pick the prototype's output folder (the one with mod\textures and failed.txt). You see what would be imported before anything changes." />
+              <StackPanel Orientation="Horizontal">
+                <TextBlock Classes="cardTitle" Text="Prototype import" />
+                <TextBlock Classes="help"
+                           ToolTip.Tip="Only for users of the earlier TextureGapUpscale prototype. Its finished textures (mod\textures) are marked as done and copied or hard-linked into output\, and its failed.txt marks those textures as failed, so nothing is forged twice. Skip this if you never used the prototype." />
+              </StackPanel>
+            </DockPanel>
+            <TextBlock Text="Used the earlier TextureGapUpscale prototype? Bring in the textures it already finished (mod\textures) and its failed.txt, so they are not forged again."
+                       TextWrapping="Wrap" Opacity="0.7" />
+
+            <c:StatusBanner Kind="{Binding ResultKind}" IsVisible="{Binding HasResult}" Message="{Binding ResultMessage}" DismissCommand="{Binding DismissResultCommand}" />
+
+            <StackPanel Spacing="8" IsVisible="{Binding HasPending}">
+              <TextBlock Text="{Binding PendingTitle}" FontWeight="SemiBold" TextWrapping="Wrap" />
+              <TextBlock Text="{Binding PendingSummary}" TextWrapping="Wrap" Opacity="0.8" />
+              <CheckBox Content="Replace textures of jobs that are already done" IsChecked="{Binding Force}" IsEnabled="{Binding !IsBusy}"
+                        AutomationProperties.Name="Replace textures of jobs that are already done" />
+              <StackPanel Orientation="Horizontal" Spacing="8">
+                <Button Content="Import" Classes="accent" Command="{Binding ConfirmCommand}" MinWidth="96" AutomationProperties.Name="Confirm prototype import" />
+                <Button Content="Discard" Command="{Binding DiscardCommand}" AutomationProperties.Name="Discard prototype import" />
+              </StackPanel>
+            </StackPanel>
+
+            <StackPanel Spacing="8" IsVisible="{Binding IsBusy}">
+              <ProgressBar Minimum="0" Maximum="100" Value="{Binding ProgressValue}" Height="6" AutomationProperties.Name="Prototype import progress" />
+              <DockPanel>
+                <Button DockPanel.Dock="Right" Content="Cancel" Command="{Binding CancelCommand}" AutomationProperties.Name="Cancel prototype import" />
+                <TextBlock Text="{Binding ProgressText}" Opacity="0.7" VerticalAlignment="Center" />
+              </DockPanel>
             </StackPanel>
           </StackPanel>
-
-          <StackPanel Spacing="8" IsVisible="{Binding IsBusy}">
-            <ProgressBar Minimum="0" Maximum="100" Value="{Binding ProgressValue}" Height="6" AutomationProperties.Name="Prototype import progress" />
-            <DockPanel>
-              <Button DockPanel.Dock="Right" Content="Cancel" Command="{Binding CancelCommand}" AutomationProperties.Name="Cancel prototype import" />
-              <TextBlock Text="{Binding ProgressText}" Opacity="0.7" VerticalAlignment="Center" />
-            </DockPanel>
-          </StackPanel>
-        </StackPanel>
-      </Border>
+        </Border>
+      </Grid>
 
       <!-- Summary -->
       <StackPanel Spacing="12" IsVisible="{Binding HasSummary}">
@@ -186,7 +239,11 @@
         <UniformGrid Columns="4">
           <Border Classes="card" Margin="0,0,6,0">
             <StackPanel>
-              <TextBlock Classes="cardTitle" Text="Skipped by reason" />
+              <DockPanel>
+                <Button DockPanel.Dock="Right" Content="Choose…" Command="{Binding ChooseSkippedCommand}" Padding="8,2"
+                        ToolTip.Tip="Skipped textures are your call: in Style → Matching → All groups, check a reason to forge those textures anyway (cube maps are not supported yet)." />
+                <TextBlock Classes="cardTitle" Text="Skipped by reason" />
+              </DockPanel>
               <ItemsControl ItemsSource="{Binding Summary.SkippedByReason, FallbackValue={x:Null}}">
                 <ItemsControl.ItemTemplate>
                   <DataTemplate x:DataType="scan:SummaryRow">
