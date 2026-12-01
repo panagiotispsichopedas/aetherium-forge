@@ -16,6 +16,7 @@ internal sealed unsafe class GlExtras
     private readonly delegate* unmanaged<int, int, void> _pixelStorei;
     private readonly delegate* unmanaged<int, int, float, void> _texParameterf;
     private readonly delegate* unmanaged<int, void> _disableVertexAttribArray;
+    private readonly delegate* unmanaged<int, int, int, void> _drawArrays;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="GlExtras"/> class.
@@ -33,6 +34,7 @@ internal sealed unsafe class GlExtras
         _pixelStorei = (delegate* unmanaged<int, int, void>)Load(gl, "glPixelStorei");
         _texParameterf = (delegate* unmanaged<int, int, float, void>)Load(gl, "glTexParameterf");
         _disableVertexAttribArray = (delegate* unmanaged<int, void>)Load(gl, "glDisableVertexAttribArray");
+        _drawArrays = (delegate* unmanaged<int, int, int, void>)Load(gl, "glDrawArrays");
     }
 
     /// <summary>glGenerateMipmap.</summary>
@@ -79,6 +81,12 @@ internal sealed unsafe class GlExtras
     /// <summary>glDisableVertexAttribArray.</summary>
     /// <param name="index">Attribute index.</param>
     public void DisableVertexAttribArray(int index) => _disableVertexAttribArray(index);
+
+    /// <summary>glDrawArrays.</summary>
+    /// <param name="mode">Primitive mode.</param>
+    /// <param name="first">First vertex.</param>
+    /// <param name="count">Vertex count.</param>
+    public void DrawArrays(int mode, int first, int count) => _drawArrays(mode, first, count);
 
     private static void* Load(GlInterface gl, string name)
     {

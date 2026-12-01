@@ -46,6 +46,10 @@ public static class AppHost
             sp.GetRequiredService<TimeProvider>(),
             sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<AppSettingsDatabase>>()));
         services.AddSingleton<IAppSettingsDatabase>(sp => sp.GetRequiredService<AppSettingsDatabase>());
+
+        // ── 3D PREVIEW (M9): NIF reader, texture-to-mesh index factory, light presets in app.db ──
+        Core.Meshes.MeshPreviewServiceCollectionExtensions.AddMeshPreview(services);
+        services.AddSingleton<Rendering.Lighting.ILightRigStore>(sp => new AppSettingsLightRigStore(sp.GetRequiredService<IAppSettingsDatabase>()));
         services.AddSingleton<IThemeService>(sp => new ThemeService(sp.GetRequiredService<IAppSettingsDatabase>(), logger: sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<ThemeService>>()));
         services.AddHostedService<AppSettingsStartup>();
         services.AddSingleton<ILeavePrompt, AvaloniaLeavePrompt>();

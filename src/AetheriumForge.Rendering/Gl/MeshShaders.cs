@@ -50,6 +50,35 @@ internal static class MeshShaders
         }
         """;
 
+    /// <summary>The background vertex shader: one full-screen triangle from gl_VertexID, no attributes.</summary>
+    public const string BackgroundVertex = """
+        #version 300 es
+        out float vHeight;
+
+        void main()
+        {
+            vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
+            vHeight = p.y;
+            gl_Position = vec4(p * 2.0 - 1.0, 1.0, 1.0);
+        }
+        """;
+
+    /// <summary>The background fragment shader: a vertical gradient between two sRGB colours.</summary>
+    public const string BackgroundFragment = """
+        #version 300 es
+        precision mediump float;
+
+        in float vHeight;
+        uniform vec3 uBottom;
+        uniform vec3 uTop;
+        out vec4 fragColor;
+
+        void main()
+        {
+            fragColor = vec4(mix(uBottom, uTop, clamp(vHeight, 0.0, 1.0)), 1.0);
+        }
+        """;
+
     /// <summary>The fragment shader.</summary>
     public const string Fragment = """
         #version 300 es
@@ -90,7 +119,9 @@ internal static class MeshShaders
         uniform float uAlpha;
         uniform float uAlphaTest;
         uniform int uModelSpaceNormals;
+        uniform int uMsnSkyrimOrder;
         uniform int uGreenUp;
+        uniform float uNormalStrength;
         uniform int uDebugView;
 
         out vec4 fragColor;
@@ -135,15 +166,22 @@ internal static class MeshShaders
             vec3 n;
             if (uModelSpaceNormals != 0)
             {
-                n = normalize(gl_FrontFacing ? mapNormal : -mapNormal);
+                // Skyrim _msn maps store X in red, Y in blue and Z in green (measured on vanilla bodies, M9c).
+                vec3 modelNormal = normalize(uMsnSkyrimOrder != 0 ? mapNormal.rbg : mapNormal);
+                modelNormal = gl_FrontFacing ? modelNormal : -modelNormal;
+                n = normalize(mix(geometricNormal, modelNormal, uNormalStrength));
             }
             else
             {
-                // The bitangent points along +V (down the image); a "green up" map stores +Y towards -V.
+                // The bitangent points along +V (down the image). Skyrim maps store +Y towards +V ("green down", DirectX); a
+                // "green up" map stores +Y towards -V.
                 if (uGreenUp != 0)
                 {
                     mapNormal.y = -mapNormal.y;
                 }
+
+                // Preview-only strength: scale the slope, not the length.
+                mapNormal.xy *= uNormalStrength;
 
                 vec3 t = vTangent.xyz - geometricNormal * dot(geometricNormal, vTangent.xyz);
                 t = dot(t, t) > 1e-10 ? normalize(t) : vec3(1.0, 0.0, 0.0);

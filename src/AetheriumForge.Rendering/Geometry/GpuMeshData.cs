@@ -38,9 +38,14 @@ public sealed record GpuMeshData(float[] Vertices, uint[] Indices, MeshMaterial 
     /// and missing vertex colours become white.
     /// </summary>
     /// <param name="part">The part.</param>
+    /// <param name="nifTangentsSwapped">
+    /// Whether the part's <see cref="MeshPart.Bitangents"/> array holds the +U tangent and <see cref="MeshPart.Tangents"/> the +V
+    /// direction, as Skyrim SE NIFs store them (measured in M9c: the stored "bitangent" follows dP/dU with a mean cosine of 0.98 on
+    /// vanilla meshes). Turn it off only to debug.
+    /// </param>
     /// <returns>The GPU data.</returns>
     /// <exception cref="ArgumentException">The part's normals do not match its positions, or an index is out of range.</exception>
-    public static GpuMeshData Build(MeshPart part)
+    public static GpuMeshData Build(MeshPart part, bool nifTangentsSwapped = true)
     {
         ArgumentNullException.ThrowIfNull(part);
 
@@ -64,7 +69,9 @@ public sealed record GpuMeshData(float[] Vertices, uint[] Indices, MeshMaterial 
 
         var uvs = part.TexCoords.Count == count ? part.TexCoords : new Vector2[count];
         var tangents = part.Tangents.Count == count
-            ? TangentGenerator.FromExisting(part.Normals, part.Tangents, part.Bitangents)
+            ? nifTangentsSwapped && part.Bitangents.Count == count
+                ? TangentGenerator.FromExisting(part.Normals, part.Bitangents, part.Tangents)
+                : TangentGenerator.FromExisting(part.Normals, part.Tangents, part.Bitangents)
             : TangentGenerator.Generate(part.Positions, part.Normals, uvs, part.Indices);
         var hasColors = part.VertexColors.Count == count;
 

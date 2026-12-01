@@ -95,7 +95,7 @@ public static class ProceduralTextures
         return (height, r, g, b, spec);
     }
 
-    /// <summary>Converts a wrapping height field to a normal map: green points up the image (towards -V, OpenGL / "Y+" convention).</summary>
+    /// <summary>Converts a wrapping height field to a normal map: green points down the image (towards +V, DirectX / "Y-"), the convention vanilla Skyrim maps use (M9c).</summary>
     private static byte[] HeightToNormal(float[] height, float[] spec, int size, float strength)
     {
         var result = new byte[size * size * 4];
@@ -108,7 +108,7 @@ public static class ProceduralTextures
                 var up = height[((((y - 1) + size) % size) * size) + x];
                 var down = height[(((y + 1) % size) * size) + x];
                 var nx = (left - right) * strength;
-                var ny = (down - up) * strength;
+                var ny = (up - down) * strength;
                 var length = MathF.Sqrt((nx * nx) + (ny * ny) + 1f);
                 var i = ((y * size) + x) * 4;
                 result[i] = ToByte(((nx / length) * 0.5f) + 0.5f);

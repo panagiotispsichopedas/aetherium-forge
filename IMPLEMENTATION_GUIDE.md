@@ -502,6 +502,84 @@ CREATE INDEX mesh_texture_mesh ON mesh_texture(mesh);
 
 Both commands are registered in `CompositionRoot` through `AddMeshPreview()` (`INifReader` and `TextureMeshIndexFactory`).
 
+### Lighting, real meshes and data conventions (M9c)
+
+The user judges an upscale on the real mesh under light they control, so lighting is a core part of the preview, not polish. M9b built the viewport (`AetheriumForge.Rendering`: `MeshViewport`, `OrbitCamera`, the before/after split). M9c adds the lighting controls, loads real meshes with their real textures, and settles the data conventions with measurements on vanilla assets.
+
+**Lighting model.** `LightRig` (immutable, `Rendering/Lighting`) has these parts:
+
+- **Key light:** a directional light with azimuth, elevation, intensity and colour temperature (1,800–10,000 K, Tanner Helland's black-body fit).
+- **Ambient:** a hemisphere ambient that blends a sky colour from above into a ground colour from below, times an intensity.
+- **Torch:** one point light. It orbits the mesh with an angle, a height and a horizontal distance, and has a falloff radius. The height, distance and radius are in multiples of the mesh's bounding radius, so one rig suits a dagger and a dragon. Its colour is RGB or Kelvin. The falloff is a smooth window that reaches exactly 0 at the radius.
+- **Exposure** in stops, and **light follows camera** (the key azimuth turns with the camera yaw).
+- **Auto-orbit:** turns the camera, the key light or the torch at a set speed. Turning a light edits the rig, so the panel and the saved rig show where the light really is.
+- **Preview-only switches:** specular on/off, a normal-strength multiplier (it scales the tangent-space slope, or blends model-space normals with the geometric normal), and the background (neutral grey, dark, or a sky gradient from the ambient colours).
+
+Shading is a simplified `BSLightingShader` in linear light:
+
+- diffuse × (ambient + key N·L + torch N·L × falloff);
+- Blinn-Phong specular, masked by the normal-map alpha;
+- emissive;
+- alpha test or alpha blend;
+- sRGB output.
+
+**Fair comparison.** `SceneLighting.Resolve` turns the rig, the camera yaw and the mesh bounds into the frame's light vectors once per frame. The viewport sets them once and draws both halves in one pass. The shader chooses the before or after texture set per pixel (`gl_FragCoord.x` against the split). The only per-half difference in the code is which textures are bound to units 0–2 (before) and 3–5 (after).
+
+**Lighting panel.** `LightingPanel` (`Rendering/Controls`) is a self-contained control. 9d docks it beside the Style preview with `panel.AttachTo(viewport)`, which shares one rig both ways and feeds the camera state to the gizmo. It contains:
+
+- presets;
+- a key-light gizmo and sliders;
+- the ambient colours (RGB with swatches);
+- the torch;
+- the view extras.
+
+The gizmo (`LightGizmo`, maths in `LightGizmoMath`) is an orthographic view of the upper hemisphere from above, turned so that its top is the camera's view direction. The centre is the zenith, the rim is the horizon, and a point at radius r has elevation acos(r). Alt+left drag in the viewport also moves the key light. `MeshPreviewPanel` draws a corner indicator: the key light and the torch in view space, filled when in front of the mesh and a ring when behind it.
+
+**Presets.** The built-in presets are Studio (the default), Exterior noon, Overcast, Dusk, Night (moon), Dungeon torch and Candle-lit interior. Users can save, rename and delete their own presets (`LightPresetLibrary`):
+
+- names are trimmed, at most 60 characters, and unique without regard to case, built-in names included;
+- built-in presets are read-only.
+
+Applying a preset takes its lighting (key, ambient, torch, exposure, follow-camera) and keeps the view settings (auto-orbit, specular, normal strength, background).
+
+`AppSettingsLightRigStore` (App) stores the presets as JSON (`LightRigJson`) in the app-level `app.db` setting table:
+
+- `preview.lightPresets` holds the user presets;
+- `preview.lastLightRig` holds the rig in use, saved 0.75 s after the last change and restored when the preview opens.
+
+Missing or out-of-range fields load as the Studio value or clamped. An unreadable value loads as "nothing stored".
+
+**Before and after textures.** Each texture slot of each part is resolved separately (`PreviewTextureResolution`, `MeshPreviewTextureLoader`, `MeshTextureSets`):
+
+- **Before** is the copy the game loads (`LoadOrderTextureLocator`). Loose files in Data win over every archive. Among archives, the last one in load order wins: base archives first, then the plugins' archives, as in `ArchiveTiers`. Reads go through `ArchiveTextureSource`, and texconv decodes the files to RGBA.
+- **After** is the finished upscaled file at `<project>\output\textures\...` when one exists. Otherwise "after" equals "before", and the preview says "no upscaled version yet".
+- A texture that neither the load order nor the output folder has shows a neutral placeholder in both halves.
+- Slot 2 is drawn as a glow map only when the file is named `_g` or `_glow`. Other shaders put skin tints or detail maps in that slot.
+- An image shared by several parts is uploaded once.
+
+A preview upscale of a single texture for "after" is not part of M9c. It would need the GPU work lock and the preview gate, and it belongs with 9d's Style integration.
+
+**Defaults found on vanilla assets (M9c).** `MeshConventionProbe` measures each convention. The dev window prints the measurements for any loaded mesh.
+
+| Question | Measurement | Default |
+|---|---|---|
+| Triangle winding | 1,480 of 1,489 parts of 408 vanilla architecture, clutter, dungeon and furniture meshes are counter-clockwise against their stored normals (0 clockwise) | Counter-clockwise front faces; back faces culled unless the material is two-sided (`CullBackFaces`) |
+| Tangent arrays | Over 1,484 parts, the stored "bitangent" array follows dP/dU (mean cosine 0.98) and the stored "tangent" array follows dP/dV (0.96) | The NIF's bitangents are the +U tangents (`NifTangentsSwapped`, `GpuMeshData.Build`) |
+| Normal-map green channel | Curl of the slope field: a real height field has none, so the wrong Y sign adds curl. 29 of 31 vanilla `_n` maps (architecture, clutter, dungeons) have less curl with +Y towards the bottom of the image (relative curl ≈0.45 against ≈0.7) | Green down, "DirectX" (`NormalGreenUp = false`); the procedural test textures follow it too |
+| `_msn` channel order | Each signed permutation of RGB, fitted against vertex normals on 62 vanilla body, hand and head parts: X = R, Y = B, Z = G wins on 53 parts (mean cosine ≈0.97). The outliers are posed load-screen meshes. | `ModelSpaceSkyrimOrder = true` (the shader reads `.rbg`) |
+
+A visual check on `meshes\architecture\whiterun\wrclutter\wrcoffin01.nif` under a grazing torch agrees: with the default the carving's upper edges catch the light, and with green up the relief reads inverted. The dev window keeps a toggle for each convention.
+
+Known limit: the reader flattens node transforms into the vertices, so a model-space map on a part under a rotated node (posed load-screen art) is shaded in the wrong frame. Skinned parts are drawn in bind pose, and the mesh warnings say so.
+
+**Dev window.** Run `AetheriumForge.exe --dev-3d [--project <dir>]`. The window:
+
+- opens the last project, or the one given;
+- reads `forge.db` read-only and copies it with SQLite's backup API to `%LOCALAPPDATA%\AetheriumForge\dev-3d\shadow-<hash>\forge.db`, which holds the mesh index, so the window works while the app holds the project lock;
+- finds the meshes that use a texture (vanilla first), loads the chosen one, and shows its warnings, the source of every texture slot and the convention measurements.
+
+`--capture <dir>\shot.png [--mesh <path>]...` saves frames of real meshes under several presets, with the torch, and with each convention flipped, writes a report, and exits.
+
 ---
 
 ## 13. Packaging (any mod manager)
