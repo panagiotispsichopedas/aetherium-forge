@@ -12,7 +12,8 @@ namespace AetheriumForge.Core.Jobs;
 /// SQLite-backed store of a project's settings, texture jobs, runs and per-texture look overrides (IMPLEMENTATION_GUIDE §8, §12).
 /// </summary>
 /// <remarks>
-/// Opening a database created by an older version upgrades it in place: the <c>look_hash</c> column and the <c>texture_look</c> table are
+/// Opening a database created by an older version upgrades it in place: the <c>look_hash</c> column, the <c>texture_look</c> table and the
+/// texture-to-mesh index tables <c>mesh_file</c> and <c>mesh_texture</c> (M9a, see <see cref="Meshes.TextureMeshIndex"/>) are
 /// added when missing, safely even when two processes open it at once.
 /// Every operation opens its own pooled connection, so the store is safe to call from several pipeline workers at once.
 /// The database runs in WAL mode; SQLite serialises writers and Microsoft.Data.Sqlite retries while the database is busy.
@@ -41,6 +42,22 @@ public sealed partial class JobStore : IAsyncDisposable
         CREATE INDEX IF NOT EXISTS job_state ON job(state);
         CREATE TABLE IF NOT EXISTS run (id INTEGER PRIMARY KEY, started TEXT, ended TEXT, done INT, failed INT);
         CREATE TABLE IF NOT EXISTS texture_look (path TEXT PRIMARY KEY, look_json TEXT NOT NULL, updated_at TEXT);
+        CREATE TABLE IF NOT EXISTS mesh_file (
+          path TEXT PRIMARY KEY,
+          origin TEXT NOT NULL,
+          is_vanilla INT NOT NULL,
+          legacy INT NOT NULL DEFAULT 0,
+          stamp TEXT NOT NULL,
+          warning_types TEXT,
+          error TEXT
+        );
+        CREATE TABLE IF NOT EXISTS mesh_texture (
+          texture TEXT NOT NULL,
+          mesh TEXT NOT NULL,
+          slot INT NOT NULL,
+          PRIMARY KEY (texture, mesh, slot)
+        ) WITHOUT ROWID;
+        CREATE INDEX IF NOT EXISTS mesh_texture_mesh ON mesh_texture(mesh);
         """;
 
     private const string JobColumns = "id, path, archive, src_w, src_h, format, kind, grp, target, model, state, attempts, error, seconds, finished_at, look_hash";

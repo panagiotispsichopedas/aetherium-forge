@@ -4,6 +4,7 @@ using AetheriumForge.Core.Archives;
 using AetheriumForge.Core.Discovery;
 using AetheriumForge.Core.Imaging;
 using AetheriumForge.Core.Jobs;
+using AetheriumForge.Core.Meshes;
 using AetheriumForge.Core.Packaging;
 using AetheriumForge.Core.Pipeline;
 using AetheriumForge.Core.Projects;
@@ -90,6 +91,10 @@ internal static class CompositionRoot
 
         // ── Prototype import (M7) ──
         services.AddPrototypeImporter();
+
+        // ── Mesh preview (M9) ──
+        // INifReader and the per-project TextureMeshIndexFactory (mesh-index, mesh-info).
+        services.AddMeshPreview();
 
         if (forge is not null)
         {

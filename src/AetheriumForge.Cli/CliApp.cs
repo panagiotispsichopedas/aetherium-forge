@@ -5,7 +5,7 @@ using AetheriumForge.Cli.Hosting;
 namespace AetheriumForge.Cli;
 
 /// <summary>
-/// The command tree of <c>aetherium-forge</c>: <c>scan</c>, <c>forge</c>, <c>status</c>, <c>models</c>, <c>package</c> and <c>import</c>, plus the global
+/// The command tree of <c>aetherium-forge</c>: <c>scan</c>, <c>forge</c>, <c>status</c>, <c>models</c>, <c>package</c>, <c>import</c>, <c>mesh-index</c> and <c>mesh-info</c>, plus the global
 /// <c>--verbose</c> and <c>--log</c> options.
 /// </summary>
 internal sealed class CliApp
@@ -20,6 +20,8 @@ internal sealed class CliApp
         Models = new ModelsCommand(Globals);
         Package = new PackageCommand(Globals);
         Import = new ImportCommand(Globals);
+        MeshIndex = new MeshIndexCommand(Globals);
+        MeshInfo = new MeshInfoCommand(Globals);
 
         Root = new RootCommand("Aetherium Forge: AI-upscale the Skyrim SE textures that no installed mod replaces.")
         {
@@ -31,6 +33,8 @@ internal sealed class CliApp
             Models.Command,
             Package.Command,
             Import.Command,
+            MeshIndex.Command,
+            MeshInfo.Command,
         };
     }
 
@@ -54,6 +58,12 @@ internal sealed class CliApp
 
     /// <summary>Gets <c>import</c>.</summary>
     public ImportCommand Import { get; }
+
+    /// <summary>Gets <c>mesh-index</c>.</summary>
+    public MeshIndexCommand MeshIndex { get; }
+
+    /// <summary>Gets <c>mesh-info</c>.</summary>
+    public MeshInfoCommand MeshInfo { get; }
 
     /// <summary>Gets the root command.</summary>
     public RootCommand Root { get; }
