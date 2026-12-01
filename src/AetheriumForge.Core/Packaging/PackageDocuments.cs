@@ -38,6 +38,18 @@ public static class PackageDocuments
     public const string ToolsReminder =
         "After installing or updating this package, re-run PGPatcher/ParallaxGen (they need to see the new textures) and TexGen/DynDOLOD (LOD is generated from textures).";
 
+    /// <summary>The Vortex note of the readme: check that the plugin is really enabled (seen in a live Vortex install, M6).</summary>
+    public const string VortexPluginGuidance =
+        "Vortex: after installing, open the Plugins tab and check that the AetheriumForge plugins are enabled. Vortex can show a plugin as enabled without writing Plugins.txt until it restarts; if the game does not load the textures, restart Vortex and enable the plugins again.";
+
+    /// <summary>The Vortex note about the mod name: Vortex ignores <c>fomod\info.xml</c> for a local zip and names the mod after the zip.</summary>
+    public const string VortexNameGuidance =
+        "Vortex ignores fomod\\info.xml when you install a local zip, so the mod is named after the zip file (for example \"Aetherium Forge Textures 1.0.0\") and shows no version.";
+
+    /// <summary>The Vortex note about the "no source assigned" warning a local zip install shows.</summary>
+    public const string VortexSourceGuidance =
+        "Vortex may warn that the mod has no source; set Source to 'Other' (the mod is generated locally, so there are no updates to check).";
+
     /// <summary>The licensing note (§13).</summary>
     public const string LicenceNote =
         "Output contains derivatives of Bethesda and mod textures and is for personal use only. Don't redistribute it.";
@@ -159,6 +171,12 @@ public static class PackageDocuments
         lines.Add("After installing");
         lines.Add("----------------");
         lines.Add(ToolsReminder);
+        lines.Add(string.Empty);
+        lines.Add("Vortex");
+        lines.Add("------");
+        lines.Add(VortexPluginGuidance);
+        lines.Add(VortexNameGuidance);
+        lines.Add(VortexSourceGuidance);
         lines.Add(string.Empty);
         lines.Add("Licence");
         lines.Add("-------");

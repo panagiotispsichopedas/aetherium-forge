@@ -159,6 +159,7 @@
           <!-- Notes -->
           <c:StatusBanner Kind="Info" Message="{Binding LoadOrderNote}" />
           <c:StatusBanner Kind="Info" Message="{Binding AfterwardsNote}" />
+          <c:StatusBanner Kind="Info" Message="{Binding VortexNote}" />
           <c:StatusBanner Kind="Warning" Message="{Binding LicensingNote}" />
         </StackPanel>
       </ScrollViewer>

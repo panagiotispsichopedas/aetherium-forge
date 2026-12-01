@@ -61,6 +61,7 @@ public sealed partial class StyleWorkspaceViewModel : ObservableObject, IUnsaved
     private bool _syncing;
     private bool _revertingSelection;
     private bool _confirmingSwitch;
+    private CompareSampleViewModel? _pendingSearchResult;
 
     /// <summary>Initializes a new instance of the <see cref="StyleWorkspaceViewModel"/> class.</summary>
     /// <param name="rules">The group editor.</param>
@@ -83,6 +84,7 @@ public sealed partial class StyleWorkspaceViewModel : ObservableObject, IUnsaved
         rules.PropertyChanged += OnRulesChanged;
         compare.Look.PropertyChanged += OnLookChanged;
         compare.PropertyChanged += OnCompareChanged;
+        compare.SearchGroupSwitchHandler = OnSearchResultInOtherGroup;
         compare.Groups.CollectionChanged += (_, _) => SyncPreviewGroup();
         WatchSelectedGroup();
         SyncPreviewGroup();
@@ -379,10 +381,57 @@ public sealed partial class StyleWorkspaceViewModel : ObservableObject, IUnsaved
         }
     }
 
-    /// <summary>Gets whether showing the selected group in the preview would reload the Group look layer over unsaved Group-scope edits.</summary>
-    private bool SwitchDropsGroupLook()
+    /// <summary>
+    /// A search result from another group was picked in the preview. When the switch would drop unsaved Group-scope look edits, the list
+    /// selects that group, which asks first (<see cref="ConfirmGroupSwitchAsync"/>); the result is shown only if the switch goes ahead.
+    /// </summary>
+    /// <param name="result">The picked search result.</param>
+    /// <returns><see langword="true"/> when the workspace took over the switch.</returns>
+    private bool OnSearchResultInOtherGroup(CompareSampleViewModel result)
     {
-        var stored = StoredGroup(Rules.SelectedGroup?.Name.Trim());
+        if (_dialogs is null
+            || result.Job.Group is not { } group
+            || Rules.Groups.FirstOrDefault(g => string.Equals(g.Name.Trim(), group, StringComparison.OrdinalIgnoreCase)) is not { } match
+            || ReferenceEquals(match, Rules.SelectedGroup)
+            || !SwitchDropsGroupLook(match))
+        {
+            return false;
+        }
+
+        _pendingSearchResult = result;
+        Rules.SelectedGroup = match;
+        return true;
+    }
+
+    /// <summary>Shows the search result that waited for the group switch prompt, or forgets it when the switch did not happen.</summary>
+    /// <param name="show">Whether the preview switched to the result's group.</param>
+    private void CompletePendingSearchResult(bool show)
+    {
+        var pending = _pendingSearchResult;
+        _pendingSearchResult = null;
+        if (pending is null)
+        {
+            return;
+        }
+
+        if (show && string.Equals(pending.Job.Group, Compare.SelectedGroup, StringComparison.OrdinalIgnoreCase))
+        {
+            Compare.SelectedSample = pending;
+        }
+        else if (ReferenceEquals(Compare.SelectedSearchResult, pending))
+        {
+            // Not shown: clear the pick so the same result can be picked again.
+            Compare.SelectedSearchResult = null;
+        }
+    }
+
+    /// <summary>Gets whether showing the selected group in the preview would reload the Group look layer over unsaved Group-scope edits.</summary>
+    private bool SwitchDropsGroupLook() => SwitchDropsGroupLook(Rules.SelectedGroup);
+
+    /// <summary>Gets whether showing <paramref name="target"/> in the preview would reload the Group look layer over unsaved Group-scope edits.</summary>
+    private bool SwitchDropsGroupLook(RuleGroupViewModel? target)
+    {
+        var stored = StoredGroup(target?.Name.Trim());
         return stored is not null
             && Compare.SelectedGroup is not null
             && !string.Equals(stored, Compare.SelectedGroup, StringComparison.Ordinal)
@@ -401,11 +450,13 @@ public sealed partial class StyleWorkspaceViewModel : ObservableObject, IUnsaved
         {
             // The edited group is gone from the list (deleted), so there is nothing to stay on; or a prompt is already open.
             SyncPreviewGroup();
+            CompletePendingSearchResult(show: true);
             return;
         }
 
         _confirmingSwitch = true;
-        bool discard;
+        var discard = false;
+        var answered = false;
         try
         {
             if (SynchronizationContext.Current is not null)
@@ -417,28 +468,39 @@ public sealed partial class StyleWorkspaceViewModel : ObservableObject, IUnsaved
             discard = await _dialogs!.ConfirmAsync(
                 "Unsaved look changes",
                 $"The look edits for the group '{from}' are not applied yet. Showing '{to}' discards them.\n\nDiscard them and show '{to}'? Choose No to stay on '{from}' and apply them first.");
+            answered = true;
         }
         catch (InvalidOperationException)
         {
             // The dialog could not be shown (for example the window is closing): keep the edits, as No does.
             discard = false;
+            answered = true;
         }
         finally
         {
             _confirmingSwitch = false;
+            if (!answered)
+            {
+                // Any other failure leaves the switch undecided: a waiting search result must not show up later.
+                CompletePendingSearchResult(show: false);
+            }
         }
 
         if (!ReferenceEquals(Rules.SelectedGroup, target))
         {
             // The selection moved on while the question was open.
+            CompletePendingSearchResult(show: false);
             return;
         }
 
         if (discard)
         {
             SyncPreviewGroup();
+            CompletePendingSearchResult(show: true);
             return;
         }
+
+        CompletePendingSearchResult(show: false);
 
         _revertingSelection = true;
         try

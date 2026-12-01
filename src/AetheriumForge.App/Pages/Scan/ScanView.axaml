@@ -126,6 +126,44 @@
         </StackPanel>
       </Border>
 
+      <!-- Import from prototype (M7): pick the folder, review the dry run, confirm. -->
+      <Border Classes="card" DataContext="{Binding PrototypeImport}" x:DataType="scan:PrototypeImportViewModel"
+              IsVisible="{Binding $parent[UserControl].((scan:ScanViewModel)DataContext).HasProject, FallbackValue=False}">
+        <StackPanel Spacing="8" IsVisible="{Binding IsAvailable, FallbackValue=False}">
+          <DockPanel>
+            <Button DockPanel.Dock="Right" Content="Import from prototype…" Command="{Binding ChooseFolderCommand}"
+                    AutomationProperties.Name="Import from prototype"
+                    ToolTip.Tip="Mark the textures the TextureGapUpscale prototype already finished as done, so they are not forged again" />
+            <StackPanel>
+              <TextBlock Classes="cardTitle" Text="Prototype import" />
+              <TextBlock Text="Bring in the textures the TextureGapUpscale prototype already finished (mod\textures) and its failed.txt."
+                         TextWrapping="Wrap" Opacity="0.7" />
+            </StackPanel>
+          </DockPanel>
+
+          <c:StatusBanner Kind="{Binding ResultKind}" IsVisible="{Binding HasResult}" Message="{Binding ResultMessage}" DismissCommand="{Binding DismissResultCommand}" />
+
+          <StackPanel Spacing="8" IsVisible="{Binding HasPending}">
+            <TextBlock Text="{Binding PendingTitle}" FontWeight="SemiBold" TextWrapping="Wrap" />
+            <TextBlock Text="{Binding PendingSummary}" TextWrapping="Wrap" Opacity="0.8" />
+            <CheckBox Content="Replace textures of jobs that are already done" IsChecked="{Binding Force}" IsEnabled="{Binding !IsBusy}"
+                      AutomationProperties.Name="Replace textures of jobs that are already done" />
+            <StackPanel Orientation="Horizontal" Spacing="8">
+              <Button Content="Import" Classes="accent" Command="{Binding ConfirmCommand}" MinWidth="96" AutomationProperties.Name="Confirm prototype import" />
+              <Button Content="Discard" Command="{Binding DiscardCommand}" AutomationProperties.Name="Discard prototype import" />
+            </StackPanel>
+          </StackPanel>
+
+          <StackPanel Spacing="8" IsVisible="{Binding IsBusy}">
+            <ProgressBar Minimum="0" Maximum="100" Value="{Binding ProgressValue}" Height="6" AutomationProperties.Name="Prototype import progress" />
+            <DockPanel>
+              <Button DockPanel.Dock="Right" Content="Cancel" Command="{Binding CancelCommand}" AutomationProperties.Name="Cancel prototype import" />
+              <TextBlock Text="{Binding ProgressText}" Opacity="0.7" VerticalAlignment="Center" />
+            </DockPanel>
+          </StackPanel>
+        </StackPanel>
+      </Border>
+
       <!-- Summary -->
       <StackPanel Spacing="12" IsVisible="{Binding HasSummary}">
         <DockPanel>

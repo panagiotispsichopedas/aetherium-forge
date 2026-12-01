@@ -160,7 +160,7 @@ public sealed class PackageBuilderTests : IAsyncLifetime
         using var reader = new StreamReader(zip.GetEntry(PackageNames.ReadmeFileName)!.Open(), Encoding.UTF8);
         var readme = await reader.ReadToEndAsync(Ct);
         Assert.All(
-            [PackageDocuments.LoadEarlyGuidance, PackageDocuments.RerunGuidance, "PGPatcher/ParallaxGen", "TexGen/DynDOLOD", "realesrgan-x4plus", "Textures:  3", "- Clutter:"],
+            [PackageDocuments.LoadEarlyGuidance, PackageDocuments.RerunGuidance, PackageDocuments.VortexPluginGuidance, PackageDocuments.VortexNameGuidance, PackageDocuments.VortexSourceGuidance, "PGPatcher/ParallaxGen", "TexGen/DynDOLOD", "realesrgan-x4plus", "Textures:  3", "- Clutter:"],
             expected => Assert.Contains(expected, readme, StringComparison.Ordinal));
     }
 
@@ -268,6 +268,27 @@ public sealed class PackageBuilderTests : IAsyncLifetime
         await Assert.ThrowsAsync<InvalidDataException>(() => Builder().BuildAsync(_root, plan, new PackageOptions(), null, Ct));
 
         Assert.Equal((false, false), (File.Exists(plan.OutputZipPath), Directory.Exists(Staging)));
+    }
+
+    [Fact]
+    public async Task BuildAsync_RealWriters_ZipHoldsReadableArchiveAndEslPlugin()
+    {
+        // End to end with the production writers (deferred in the builder PR until the archives PR merged).
+        await SeedAsync(("textures\\clutter\\a.dds", JobState.Done, 300), ("textures\\clutter\\b.dds", JobState.Done, 500), ("textures\\armor\\c.dds", JobState.Done, 700));
+        var builder = new PackageBuilder(new AetheriumForge.Core.Archives.BsaWriter(), new EslPluginWriter(), TimeProvider.System, _ => Plenty);
+        var plan = await builder.PlanAsync(_root, new PackageOptions(), Ct);
+
+        var result = await builder.BuildAsync(_root, plan, new PackageOptions(), null, Ct);
+
+        var extracted = Path.Combine(_root, "extracted");
+        await ZipFile.ExtractToDirectoryAsync(result.ZipPath, extracted, Ct);
+        using var archive = AetheriumForge.Core.Archives.BsaReader.Open(Path.Combine(extracted, PackageNames.PrimaryArchive(1)));
+        var sizes = archive.Entries.ToDictionary(e => e.Path, e => archive.ReadFile(e).Length, StringComparer.OrdinalIgnoreCase);
+        var plugin = await File.ReadAllBytesAsync(Path.Combine(extracted, PackageNames.Plugin(1)), Ct);
+        var flags = BitConverter.ToUInt32(plugin, 8);
+        Assert.Equal(
+            (3, 300, 500, 700, "TES4", 0x200u),
+            (sizes.Count, sizes[@"textures\clutter\a.dds"], sizes[@"textures\clutter\b.dds"], sizes[@"textures\armor\c.dds"], Encoding.ASCII.GetString(plugin, 0, 4), flags & 0x200u));
     }
 
     private string Staging => Path.Combine(_layout.Root, PackageNames.StagingFolderName);

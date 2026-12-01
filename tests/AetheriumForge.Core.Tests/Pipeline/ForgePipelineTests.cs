@@ -138,6 +138,63 @@ public sealed class ForgePipelineTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task RecordRunEndAtExitAsync_PausedRun_EndsRunRowAndKeepsRunningJobs()
+    {
+        // Arrange: a run paused mid-upscale, as "Pause and close" leaves it.
+        await SeedAsync(3);
+        var upscaler = new PipelineFakeUpscaler { Tiles = 40, TileDelay = TimeSpan.FromMilliseconds(10) };
+        var (pipeline, _, _, _) = Create(upscaler: upscaler);
+        using var stop = new CancellationTokenSource();
+        var run = pipeline.RunAsync(null, stop.Token);
+        await WaitUntilAsync(() => upscaler.TilesRun >= 3);
+        pipeline.Pause();
+
+        // Act
+        var recorded = await pipeline.RecordRunEndAtExitAsync(Ct);
+        var runs = await AetheriumForge.Core.Projects.ProjectDatabaseReader.ReadLatestRunsAsync(Path.Combine(_root, "project.db"), 5, Ct);
+        var runningJobs = (await AllJobsAsync()).Count(j => j.State == JobState.Running);
+        await stop.CancelAsync();
+        await run.WaitAsync(WaitTimeout, Ct);
+
+        // Assert
+        Assert.Equal((true, true, true), (recorded, Assert.Single(runs).Ended is not null, runningJobs >= 1));
+    }
+
+    [Fact]
+    public async Task RecordRunEndAtExitAsync_NoRun_ReturnsFalse()
+    {
+        // Arrange
+        var (pipeline, _, _, _) = Create();
+
+        // Act
+        var recorded = await pipeline.RecordRunEndAtExitAsync(Ct);
+
+        // Assert
+        Assert.False(recorded);
+    }
+
+    [Fact]
+    public async Task RunAsync_AfterRunEndRecordedAtExit_RequeuesOnlyRunningJobs()
+    {
+        // Arrange: the previous process exited after "Pause and close": one job Running, one Done, one Failed, one Queued.
+        await SeedAsync(4);
+        var jobs = await AllJobsAsync();
+        await _store.MarkRunningAsync(jobs[0].Id, Ct);
+        await _store.MarkDoneAsync(jobs[1].Id, 1.0, Ct);
+        await _store.MarkFailedAsync(jobs[2].Id, "boom", Ct);
+        var (pipeline, _, _, _) = Create();
+        using var stop = new CancellationTokenSource();
+        await stop.CancelAsync();
+
+        // Act: a stopped run still performs the start-up crash recovery.
+        await pipeline.RunAsync(null, stop.Token);
+
+        // Assert
+        var states = (await AllJobsAsync()).OrderBy(j => j.Id).Select(j => j.State).ToArray();
+        Assert.Equal([JobState.Queued, JobState.Done, JobState.Failed, JobState.Queued], states);
+    }
+
+    [Fact]
     public async Task RunAsync_StoppedAfterFirstCommit_ReturnsStoppedSummary()
     {
         // Arrange

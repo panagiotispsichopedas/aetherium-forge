@@ -144,6 +144,15 @@ public interface IForgePipeline
 
     /// <summary>Resumes after <see cref="Pause"/> (the UI's Resume button). Named to avoid the reserved word <c>Resume</c> (CA1716).</summary>
     void Unpause();
+
+    /// <summary>
+    /// Records the current run's history row as ended now, with the jobs done and failed so far, without stopping the run. For a process
+    /// that exits while the run is paused (the app's "Pause and close") or force-closed, where <see cref="RunAsync"/> never gets to close
+    /// the row. Job states are not changed: jobs still Running are returned to Queued by the crash recovery at the next start.
+    /// </summary>
+    /// <param name="ct">Cancels the write.</param>
+    /// <returns><see langword="true"/> when a run row was open and is now ended; <see langword="false"/> when no run is in progress.</returns>
+    Task<bool> RecordRunEndAtExitAsync(CancellationToken ct = default) => Task.FromResult(false);
 }
 
 /// <summary>

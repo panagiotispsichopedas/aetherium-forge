@@ -16,14 +16,15 @@ namespace AetheriumForge.App.Pages.Rules;
 /// <see cref="ModelCatalog"/> for models and <see cref="GpuProfileStore"/> for timings.
 /// </summary>
 /// <param name="logger">Logs failures to read the optional GPU profiles.</param>
-public sealed class AvaloniaRulesPageServices(ILogger<AvaloniaRulesPageServices> logger) : IRulesPageServices
+/// <param name="settings">The app settings (models folder), or <see langword="null"/> for the default folder.</param>
+public sealed class AvaloniaRulesPageServices(ILogger<AvaloniaRulesPageServices> logger, Services.IForgeSettingsService? settings = null) : IRulesPageServices
 {
     private static readonly FilePickerFileType[] _jsonTypes = [new("Rules JSON") { Patterns = ["*.json"] }];
 
     private static Window? MainWindow => (Application.Current?.ApplicationLifetime as IClassicDesktopStyleApplicationLifetime)?.MainWindow;
 
     /// <inheritdoc />
-    public IReadOnlyList<string> DiscoverModels() => [.. ModelCatalog.Discover(ModelCatalog.DefaultModelsFolder).Select(m => m.Name)];
+    public IReadOnlyList<string> DiscoverModels() => [.. ModelCatalog.Discover(settings?.ModelsFolder ?? ModelCatalog.DefaultModelsFolder).Select(m => m.Name)];
 
     /// <inheritdoc />
     public async Task<IReadOnlyDictionary<string, double>> LoadSecondsPerMegapixelAsync(CancellationToken cancellationToken = default)

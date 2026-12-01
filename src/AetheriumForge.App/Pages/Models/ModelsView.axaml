@@ -112,74 +112,18 @@
         </ItemsControl.ItemTemplate>
       </ItemsControl>
 
-      <!-- ── GPU ── -->
-      <TextBlock Classes="section" Text="GPU" Margin="0,12,0,0" />
-
-      <c:StatusBanner Kind="Warning" IsVisible="{Binding HasVramWarning}" Message="{Binding VramWarning}" />
-
-      <Grid ColumnDefinitions="140,*" RowDefinitions="Auto,Auto" RowSpacing="4">
-        <TextBlock Text="Selected adapter" Opacity="0.65" />
-        <TextBlock Grid.Column="1" Text="{Binding SelectedAdapterText}" FontWeight="SemiBold" />
-        <TextBlock Grid.Row="1" Text="Tier" Opacity="0.65" />
-        <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding TierText}" />
-      </Grid>
-
-      <Grid ColumnDefinitions="2*,100,100,160,*" Margin="12,0">
-        <TextBlock Grid.Column="0" Classes="header" Text="Adapter" />
-        <TextBlock Grid.Column="1" Classes="header" Text="Dedicated" />
-        <TextBlock Grid.Column="2" Classes="header" Text="Kind" />
-        <TextBlock Grid.Column="3" Classes="header" Text="Driver" />
-      </Grid>
-      <ItemsControl ItemsSource="{Binding Adapters}">
-        <ItemsControl.ItemsPanel>
-          <ItemsPanelTemplate>
-            <StackPanel Spacing="4" />
-          </ItemsPanelTemplate>
-        </ItemsControl.ItemsPanel>
-        <ItemsControl.ItemTemplate>
-          <DataTemplate x:DataType="vm:GpuAdapterRow">
-            <Border Classes="card" Padding="12,6">
-              <Grid ColumnDefinitions="2*,100,100,160,*">
-                <TextBlock Grid.Column="0" Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
-                <TextBlock Grid.Column="1" Text="{Binding MemoryText}" />
-                <TextBlock Grid.Column="2" Text="{Binding KindText}" />
-                <TextBlock Grid.Column="3" Text="{Binding DriverText}" />
-                <TextBlock Grid.Column="4" Text="{Binding SelectedText}" FontWeight="SemiBold" HorizontalAlignment="Right" />
-              </Grid>
-            </Border>
-          </DataTemplate>
-        </ItemsControl.ItemTemplate>
-      </ItemsControl>
-
-      <TextBlock Text="Calibration per installed model family" FontWeight="SemiBold" Margin="0,6,0,0" />
-      <TextBlock Text="A pipeline run is active: calibration is disabled until it ends." Opacity="0.75" IsVisible="{Binding IsRunActive}" />
-      <ItemsControl ItemsSource="{Binding Families}">
-        <ItemsControl.ItemsPanel>
-          <ItemsPanelTemplate>
-            <StackPanel Spacing="4" />
-          </ItemsPanelTemplate>
-        </ItemsControl.ItemsPanel>
-        <ItemsControl.ItemTemplate>
-          <DataTemplate x:DataType="vm:GpuFamilyRow">
-            <Border Classes="card" Padding="12,8">
-              <Grid ColumnDefinitions="2*,110,3*,Auto">
-                <TextBlock Grid.Column="0" Text="{Binding Family}" FontWeight="SemiBold" VerticalAlignment="Center" />
-                <TextBlock Grid.Column="1" Text="{Binding VariantsText}" Opacity="0.7" VerticalAlignment="Center" />
-                <TextBlock Grid.Column="2" Text="{Binding ProfileText}" VerticalAlignment="Center" TextWrapping="Wrap" />
-                <Button Grid.Column="3" Content="{Binding CalibrateLabel}" Command="{Binding CalibrateCommand}" />
-              </Grid>
-            </Border>
-          </DataTemplate>
-        </ItemsControl.ItemTemplate>
-      </ItemsControl>
-
-      <StackPanel Spacing="6" IsVisible="{Binding CalibrationStatus, Converter={x:Static ObjectConverters.IsNotNull}}">
-        <TextBlock Text="{Binding CalibrationStatus}" TextWrapping="Wrap" />
-        <DockPanel IsVisible="{Binding IsCalibrating}">
-          <Button DockPanel.Dock="Right" Content="Cancel" Command="{Binding CancelCalibrationCommand}" Margin="12,0,0,0" />
-          <ProgressBar Value="{Binding CalibrationPercent}" Minimum="0" Maximum="100" VerticalAlignment="Center" />
+      <!-- ── GPU: the adapter, the auto profile, calibration and overrides live on the Settings tab ── -->
+      <Border Classes="card" Margin="0,12,0,0">
+        <DockPanel>
+          <Button DockPanel.Dock="Right" Content="Open Settings" Command="{Binding OpenSettingsCommand}" VerticalAlignment="Center" />
+          <StackPanel Spacing="2">
+            <TextBlock Text="GPU and calibration" FontWeight="SemiBold" />
+            <TextBlock Text="{Binding SelectedAdapterText}" Classes="muted" TextWrapping="Wrap" />
+            <TextBlock Text="Pick the adapter, calibrate each model family and set overrides on the Settings tab." Classes="muted" TextWrapping="Wrap" />
+            <TextBlock Text="{Binding CalibrationStatus}" TextWrapping="Wrap" IsVisible="{Binding CalibrationStatus, Converter={x:Static ObjectConverters.IsNotNull}}" />
+          </StackPanel>
         </DockPanel>
-      </StackPanel>
+      </Border>
 
     </StackPanel>
   </ScrollViewer>

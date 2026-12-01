@@ -72,6 +72,14 @@ public interface IForgeRunner
 
     /// <summary>Requests a graceful stop (the Stop button). Named to avoid the reserved word <c>Stop</c> (CA1716).</summary>
     void RequestStop();
+
+    /// <summary>
+    /// Records the active run as ended in the project's run history when the app closes without waiting for it ("Pause and close",
+    /// "Force close"). Jobs in flight stay Running; the crash recovery at the next start requeues them.
+    /// </summary>
+    /// <param name="ct">Cancels the write.</param>
+    /// <returns><see langword="true"/> when a run row was ended.</returns>
+    Task<bool> RecordRunEndAtExitAsync(CancellationToken ct = default) => Task.FromResult(false);
 }
 
 /// <summary>
@@ -112,6 +120,9 @@ public enum AppPage
 
     /// <summary>The Forge workspace (M5b phase B): pre-flight checklist, progress, stage lanes and the job tabs; hosts Run and Queue.</summary>
     Forge,
+
+    /// <summary>Models &amp; GPU → Settings (M7): GPU adapter and overrides, processing, tools, logging and appearance.</summary>
+    Settings,
 }
 
 /// <summary>
