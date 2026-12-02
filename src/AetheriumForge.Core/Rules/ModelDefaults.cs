@@ -9,10 +9,11 @@ namespace AetheriumForge.Core.Rules;
 public static class ModelDefaults
 {
     /// <summary>
-    /// How many times slower TextureDAT2 runs than general-x4v3 on the reference GTX 1080 (46.5 against 1.4 s/MP, §9a), used to estimate
-    /// the Quality cost before TextureDAT2 is calibrated.
+    /// How many times slower TextureDAT2 runs than general-x4v3 on the reference GTX 1080 at their calibrated, TDR-safe tiles (about 141
+    /// against 0.46 s/MP: TextureDAT2 gets a 64 px tile under the 1 s per-tile limit, §9a), used to estimate the Quality cost before
+    /// TextureDAT2 is calibrated.
     /// </summary>
-    public const double QualitySlowdownEstimate = 33.0;
+    public const double QualitySlowdownEstimate = 300.0;
 
     /// <summary>Returns <see langword="true"/> when <paramref name="model"/> is the Quality model family (TextureDAT2), any precision.</summary>
     /// <param name="model">A model name.</param>

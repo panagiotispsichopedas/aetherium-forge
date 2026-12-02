@@ -277,7 +277,7 @@ Also skip cubemaps (caps2 `0x200`).
 }
 ```
 
-**Models per group (§9a):** `model` upscales every kind except tangent-space normal maps, which use `normalModel`. A group without `normalModel` (rules written before Q1) uses `model` for normal maps too. The Style **Quality** toggle switches `model` to `texturedat2` (and back to `realesr-general-x4v3`); the Live Estimate shows its time cost for the group (estimated at 33× general-x4v3 until TextureDAT2 is calibrated). A withdrawn model (`realesrgan-x4plus`) is never offered for a new group; a project whose rules still use it is offered, once, to switch to the new defaults, and finished textures re-queue only through the "Re-queue them?" confirmation of Apply.
+**Models per group (§9a):** `model` upscales every kind except tangent-space normal maps, which use `normalModel`. A group without `normalModel` (rules written before Q1) uses `model` for normal maps too. The Style **Quality** toggle switches `model` to `texturedat2` (and back to `realesr-general-x4v3`); the Live Estimate shows its time cost for the group (estimated at 300× general-x4v3 until TextureDAT2 is calibrated). A withdrawn model (`realesrgan-x4plus`) is never offered for a new group; a project whose rules still use it is offered, once, to switch to the new defaults, and finished textures re-queue only through the "Re-queue them?" confirmation of Apply.
 
 **Target size:** `target = min(cap, sourceMax × maxFactor)`. Skip if `sourceMax ≥ cap` or `sourceMax < minSource`. Keep the aspect ratio.
 
@@ -430,7 +430,7 @@ All metrics are computed on luma, `0.2126 R + 0.7152 G + 0.0722 B`, on 0–1 flo
 - New projects use `realesr-general-x4v3` for colour kinds in every group.
 - Rules gain a per-group `normalModel` (default `normal-rg0-bc1`). When it is missing, it falls back to `model`.
 - The Clutter default `normalStrength` goes from 1.4 to 1.0.
-- Style gets a per-group **Quality** toggle (diffuse model → TextureDAT2). The Live Estimate shows its time cost: on the GTX 1080 the full diffuse queue takes about 49 h, against about 1.5 h.
+- Style gets a per-group **Quality** toggle (diffuse model → TextureDAT2). The Live Estimate shows its time cost. Measured on the GTX 1080 (Q1): under the 1 s per-tile limit TextureDAT2 calibrates to a 64 px tile at about 141 s/MP (0.58 s per tile, no TDR on the reference textures), so the full diffuse queue (about 3,742 MP) takes about 147 h, against about 1.5 h for general-x4v3 (tile 1024, 0.46 s/MP). The study's 49 h used a 256 tile at about 3 s per tile, which is not TDR-safe. A smaller per-model tile overlap would roughly halve the DAT2 cost (follow-up).
 - §9 step 6: both tiers recommend general-x4v3.
 - **Projects that reference x4plus:** on open, offer once to "Switch to the new default models". On confirm, finished jobs re-queue through the "Apply to finished textures?" flow.
 - An installed x4plus is listed under Settings → Models as "withdrawn", with a Delete button. It is never offered for new groups.
