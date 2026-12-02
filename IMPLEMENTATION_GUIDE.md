@@ -743,6 +743,14 @@ The app follows the workflow, not the build order. The left rail is a **stepper*
 | Tiled inference = whole-image inference (on a small test model) within tolerance | Integration |
 | Pause/Stop/resume (no corrupt output, no duplicates) | Integration with a fake upscaler |
 
+**Performance tests.** Tests with a wall-clock budget carry `[Trait("Category", "Performance")]`. CI and the release workflow exclude them (`--filter-not-trait "Category=Performance"`) because shared runners make their timing unreliable. Run them locally on an idle machine:
+
+```
+dotnet test --solution AetheriumForge.slnx --configuration Release --filter-trait "Category=Performance"
+```
+
+Benchmarks that only print timings (for example `FrequencyMergeTests.Benchmark_MergeMethods_PrintsTimings`) are `Explicit`. Run them with `--filter-method "*Benchmark*" --explicit only`.
+
 ---
 
 ## 16. Milestones

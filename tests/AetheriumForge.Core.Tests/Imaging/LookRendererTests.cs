@@ -390,7 +390,9 @@ public sealed class LookRendererTests
         Assert.Equal(ImageOps.ToRgba(expected, null).Pixels, rendered);
     }
 
+    /// <summary>Wall-clock budget: not run in CI (shared runners make it flaky). Run with <c>--filter-trait "Category=Performance"</c>.</summary>
     [Fact]
+    [Trait("Category", "Performance")]
     public void Render_FullLookOn2048Diffuse_CompletesWithinBudget()
     {
         // Arrange: 2048² only, to keep the CPU load small; 4096² is about 4× this.
