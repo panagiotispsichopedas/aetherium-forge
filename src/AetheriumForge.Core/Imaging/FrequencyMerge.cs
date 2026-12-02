@@ -11,19 +11,23 @@ namespace AetheriumForge.Core.Imaging;
 /// controls <c>a</c> (<c>sourceAnchor</c>) and <c>s</c> (<c>aiStrength</c>, "New detail"):</para>
 /// <para><c>out = H·(a·L + (1−a)·C) + (1−H)·(s·C + (1−s)·L)</c></para>
 /// <para>Because <c>H</c> is linear, this is computed as <c>out = C + (1−s)·D + (a+s−1)·H(D)</c> with <c>D = L − C</c>, so each channel
-/// needs a single low-pass. <c>H</c> is 1 for <c>r ≤ 0.6</c> and 0 for <c>r ≥ 1</c>, where <c>r = max(|fx|/nx, |fy|/ny)</c> is the
+/// needs a single low-pass. <c>H</c> is 1 for <c>r ≤ 0.7</c> and 0 for <c>r ≥ 1.1</c>, where <c>r = max(|fx|/nx, |fy|/ny)</c> is the
 /// frequency normalised to the source Nyquist (<c>nx = sourceWidth / 2</c> cycles per image). <c>r</c> is measured in cycles per image,
 /// so the merge gives the same result at the model's output size and at any other size at or above the source size.</para>
-/// <para>The low-pass runs as an FFT (the default: exact and faster, see the benchmark in the tests) with periodic edges, which suits
-/// tiling textures. A size that is not a power of two is mirror-padded to the next power of two. The result is clamped to 0–1.</para>
+/// <para>For an image an integer multiple (at least 2×) of the source the low-pass is the separable decimate-and-interpolate pair of
+/// <see cref="PolyphaseLowPass"/> (faster, see the benchmark in the tests). Other sizes use an exact FFT with periodic edges, which suits
+/// tiling textures; a size that is not a power of two is mirror-padded to the next power of two. The result is clamped to 0–1.</para>
 /// </remarks>
 public static class FrequencyMerge
 {
     /// <summary>The normalised frequency up to which <c>H</c> is 1 (the source band is taken whole).</summary>
-    public const double PassBand = 0.6;
+    public const double PassBand = 0.7;
 
-    /// <summary>The normalised frequency (the source Nyquist) from which <c>H</c> is 0 (only the model contributes).</summary>
-    public const double StopBand = 1.0;
+    /// <summary>
+    /// The normalised frequency from which <c>H</c> is 0 (only the model contributes). Slightly above the source Nyquist: the crossover
+    /// centred on 0.9 keeps more of the source band than 0.6–1.0 did (chosen 2026-12-02 from the reference-texture sweep, §9a).
+    /// </summary>
+    public const double StopBand = 1.1;
 
     /// <summary>
     /// Gets the low-pass response <c>H(r)</c>: 1 up to <see cref="PassBand"/>, a raised cosine down to 0 at <see cref="StopBand"/>.
@@ -71,9 +75,8 @@ public static class FrequencyMerge
         Apply(model, lanczos, sourceWidth, sourceHeight, sourceAnchor, newDetail, channels, FrequencyMergeMethod.Auto);
 
     /// <summary>
-    /// Merges the model output with the source, building only the parts of the Lanczos upscale the merge needs (the texture processor's
-    /// path). The result matches <see cref="Apply(PlanarImage, PlanarImage, int, int, double, double, int?)"/> with
-    /// <c>L = Lanczos(source)</c> up to rounding and edge effects.
+    /// Merges the model output with the source (the texture processor's path): <see cref="Apply(PlanarImage, PlanarImage, int, int, double, double, int?)"/>
+    /// with <c>L = Lanczos(source)</c>, built only when the merge is not a no-op.
     /// </summary>
     /// <param name="model">The model output <c>C</c>, at least the source size.</param>
     /// <param name="source">The source RGB the model was fed.</param>
@@ -95,48 +98,13 @@ public static class FrequencyMerge
         }
 
         int merged = MergedChannels(model, channels);
-        int factorX = PolyphaseLowPass.IntegerFactor(model.Width, source.Width);
-        int factorY = PolyphaseLowPass.IntegerFactor(model.Height, source.Height);
         if (IsModelOnly(sourceAnchor, newDetail) || merged == 0)
         {
             return Copy(model);
         }
 
-        if (factorX == 0 || factorY == 0)
-        {
-            PlanarImage lanczos = ImageOps.Resize(source, model.Width, model.Height, ResizeFilter.Lanczos3);
-            return Apply(model, lanczos, source.Width, source.Height, sourceAnchor, newDetail, channels, FrequencyMergeMethod.Fft);
-        }
-
-        PlanarImage? full = newDetail < 1.0 ? ImageOps.Resize(source, model.Width, model.Height, ResizeFilter.Lanczos3) : null;
-        PolyphaseLowPass x = PolyphaseLowPass.Get(factorX);
-        PolyphaseLowPass y = PolyphaseLowPass.Get(factorY);
-        int width = model.Width;
-        int height = model.Height;
-        int plane = width * height;
-        int sourcePlane = source.Width * source.Height;
-        var result = Copy(model);
-        bool lowPass = sourceAnchor + newDetail - 1.0 != 0.0;
-        for (int c = 0; c < merged; c++)
-        {
-            if (!lowPass)
-            {
-                Combine(result, c, full, null, x, source.Width, sourceAnchor, newDetail);
-                continue;
-            }
-
-            // The low band of L − C at the source grid: the source through the Lanczos+decimation kernel, minus the decimated model.
-            float[] sourceLow = y.SourceFilterY(x.SourceFilterX(source.Data.AsSpan(c * sourcePlane, sourcePlane).ToArray(), source.Width, source.Height), source.Width, source.Height);
-            float[] modelLow = y.DecimateY(x.DecimateX(model.Data.AsSpan(c * plane, plane).ToArray(), width, height), source.Width, height);
-            for (int i = 0; i < sourcePlane; i++)
-            {
-                sourceLow[i] -= modelLow[i];
-            }
-
-            Combine(result, c, full, y.InterpolateY(sourceLow, source.Width, source.Height), x, source.Width, sourceAnchor, newDetail);
-        }
-
-        return result;
+        PlanarImage lanczos = ImageOps.Resize(source, model.Width, model.Height, ResizeFilter.Lanczos3);
+        return Apply(model, lanczos, source.Width, source.Height, sourceAnchor, newDetail, channels, FrequencyMergeMethod.Auto);
     }
 
     /// <summary>
@@ -177,9 +145,26 @@ public static class FrequencyMerge
         int plane = width * height;
         int factorX = PolyphaseLowPass.IntegerFactor(width, sourceWidth);
         int factorY = PolyphaseLowPass.IntegerFactor(height, sourceHeight);
-        bool polyphase = method != FrequencyMergeMethod.Fft && factorX > 0 && factorY > 0;
+        PolyphaseLowPass? x = method != FrequencyMergeMethod.Fft && factorX > 0 ? PolyphaseLowPass.Get(factorX) : null;
+        PolyphaseLowPass? y = method != FrequencyMergeMethod.Fft && factorY > 0 ? PolyphaseLowPass.Get(factorY) : null;
         bool lowPass = sourceAnchor + newDetail - 1.0 != 0.0;
         var result = Copy(model);
+
+        if (x is not null && y is not null)
+        {
+            // D = L − C is decimated row by row, never stored at full size.
+            int midWidth = width / x.Factor;
+            int midHeight = height / y.Factor;
+            for (int c = 0; c < merged; c++)
+            {
+                float[]? low = lowPass
+                    ? y.InterpolateY(y.DecimateY(x.DecimateX(lanczos.Data, model.Data, c * plane, width, height), midWidth, height), midWidth, midHeight)
+                    : null;
+                Combine(result, c, lanczos, low, x, midWidth, sourceAnchor, newDetail);
+            }
+
+            return result;
+        }
 
         // D = L − C for the merged channels.
         var differences = new float[merged][];
@@ -196,19 +181,6 @@ public static class FrequencyMerge
                 }
             });
             differences[c] = d;
-        }
-
-        if (polyphase)
-        {
-            PolyphaseLowPass x = PolyphaseLowPass.Get(factorX);
-            PolyphaseLowPass y = PolyphaseLowPass.Get(factorY);
-            for (int c = 0; c < merged; c++)
-            {
-                float[]? low = lowPass ? y.InterpolateY(y.DecimateY(x.DecimateX(differences[c], width, height), sourceWidth, height), sourceWidth, sourceHeight) : null;
-                Combine(result, c, lanczos, low, x, sourceWidth, sourceAnchor, newDetail);
-            }
-
-            return result;
         }
 
         float[][]? lowPassed = lowPass ? LowPassFft(differences, width, height, sourceWidth, sourceHeight) : null;
@@ -250,8 +222,8 @@ public static class FrequencyMerge
     private static PlanarImage Copy(PlanarImage image) => new(image.Channels, image.Width, image.Height, (float[])image.Data.Clone());
 
     // out = C + (1−s)·(L − C) + (a+s−1)·low, fused into the x interpolation of the source-rate low band (when there is one).
-    // result holds C on entry; lanczos is L (may be null when s = 1); lowRows is the y-interpolated low band (source width × height).
-    private static void Combine(PlanarImage result, int channel, PlanarImage? lanczos, float[]? lowRows, PolyphaseLowPass x, int sourceWidth, double sourceAnchor, double newDetail)
+    // result holds C on entry; lanczos is L; lowRows is the y-interpolated low band (intermediate width × height).
+    private static void Combine(PlanarImage result, int channel, PlanarImage? lanczos, float[]? lowRows, PolyphaseLowPass x, int midWidth, double sourceAnchor, double newDetail)
     {
         int width = result.Width;
         int offset = channel * width * result.Height;
@@ -287,7 +259,7 @@ public static class FrequencyMerge
         }
         else
         {
-            x.InterpolateX(lowRows, sourceWidth, result.Height, (y, row) => Row(y, row));
+            x.InterpolateX(lowRows, midWidth, result.Height, (y, row) => Row(y, row));
         }
     }
 
@@ -466,6 +438,6 @@ internal enum FrequencyMergeMethod
     /// <summary>Exact response, FFT on the (power-of-two padded) image.</summary>
     Fft,
 
-    /// <summary>Decimate-and-interpolate with <see cref="PolyphaseLowPass"/> (integer scales only; falls back to <see cref="Fft"/>).</summary>
+    /// <summary>Decimate-and-interpolate with <see cref="PolyphaseLowPass"/> (integer scales of at least 2; falls back to <see cref="Fft"/>).</summary>
     Polyphase,
 }

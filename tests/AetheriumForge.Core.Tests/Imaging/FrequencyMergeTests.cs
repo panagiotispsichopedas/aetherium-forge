@@ -99,9 +99,9 @@ public sealed class FrequencyMergeTests
 
     [Theory]
     [InlineData(0.0, 1.0)]
-    [InlineData(0.6, 1.0)]
-    [InlineData(0.8, 0.5)]
-    [InlineData(1.0, 0.0)]
+    [InlineData(0.7, 1.0)]
+    [InlineData(0.9, 0.5)]
+    [InlineData(1.1, 0.0)]
     [InlineData(1.5, 0.0)]
     public void Response_RaisedCosine_MatchesDefinition(double r, double expected)
     {

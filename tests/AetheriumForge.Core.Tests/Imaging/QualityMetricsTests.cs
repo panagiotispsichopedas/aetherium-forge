@@ -173,7 +173,7 @@ public sealed class QualityMetricsTests
     }
 
     [Fact]
-    public void Measure_PlainLanczosUpscale_MeetsSsimAndShiftTargets()
+    public void Measure_PlainLanczosUpscale_EqualsTheLanczosCeiling()
     {
         // Arrange
         PlanarImage vanilla = Texture(32, 32);
@@ -183,7 +183,20 @@ public sealed class QualityMetricsTests
         QualityReport report = QualityMetrics.Measure(vanilla, output);
 
         // Assert
-        Assert.True(Math.Abs(report.LumaShiftPercent) < 0.5 && report.Ssim > 0.98, report.ToString());
+        Assert.Equal((report.LanczosLocalContrast, report.LanczosSsim, true), (report.LocalContrast, report.Ssim, report.MeetsQ2Targets));
+    }
+
+    [Fact]
+    public void MeetsQ2Targets_SsimMoreThanMarginBelowCeiling_IsFalse()
+    {
+        // Arrange
+        var report = new QualityReport(0.0, 0.97, 1.0, 0.6, 0.979, 1.0, 0.05) { LanczosLocalContrast = 0.975, LanczosSsim = 0.99 };
+
+        // Act
+        bool meets = report.MeetsQ2Targets;
+
+        // Assert
+        Assert.False(meets);
     }
 
     private static PlanarImage Plane(int width, int height, Func<int, int, float> value) => ImagingTestData.Planar(1, width, height, (_, x, y) => value(x, y));

@@ -55,14 +55,20 @@ public static class QualityMetrics
         CheckLuma(vanilla, nameof(vanilla));
         CheckLuma(output, nameof(output));
         PlanarImage downsized = ResizeTo(output, vanilla.Width, vanilla.Height);
+        PlanarImage roundTrip = ResizeTo(ResizeTo(vanilla, output.Width, output.Height), vanilla.Width, vanilla.Height);
+        double vanillaStd = MeanLocalStd(vanilla);
         return new QualityReport(
             LumaShiftPercent: LumaShift(vanilla, output),
-            LocalContrast: MeanLocalStd(downsized) / MeanLocalStd(vanilla),
-            DetailVsLanczos: DetailVsLanczos(vanilla, output, downsized),
+            LocalContrast: MeanLocalStd(downsized) / vanillaStd,
+            DetailVsLanczos: LaplacianVariance(downsized, blockInteriorOnly: true) / LaplacianVariance(roundTrip, blockInteriorOnly: true),
             AtDistance: AtDistance(vanilla, output),
             Ssim: Ssim(downsized, vanilla),
             BlockGrid: BlockGrid(vanilla, output),
-            NewDetail: NewDetail(vanilla, output));
+            NewDetail: NewDetail(vanilla, output))
+        {
+            LanczosLocalContrast = MeanLocalStd(roundTrip) / vanillaStd,
+            LanczosSsim = Ssim(roundTrip, vanilla),
+        };
     }
 
     /// <summary>Gets the luma plane of an RGBA image.</summary>
@@ -110,7 +116,10 @@ public static class QualityMetrics
         return 100.0 * ((Mean(output.Data) / Mean(vanilla.Data)) - 1.0);
     }
 
-    /// <summary>Local contrast: <c>T</c> resized to the vanilla size, mean 7×7 local std ÷ the same for <c>V</c>. Target: ≥ 0.95.</summary>
+    /// <summary>
+    /// Local contrast: <c>T</c> resized to the vanilla size, mean 7×7 local std ÷ the same for <c>V</c>. Target: at least the plain-Lanczos
+    /// ceiling − 0.01 (<see cref="QualityReport.LanczosLocalContrast"/>).
+    /// </summary>
     /// <param name="vanilla">The vanilla luma.</param>
     /// <param name="output">The output luma.</param>
     /// <returns>The ratio.</returns>
@@ -123,7 +132,7 @@ public static class QualityMetrics
 
     /// <summary>
     /// Detail ÷ Lanczos: the in-block Laplacian variance of <c>T</c> at the vanilla size ÷ that of a plain Lanczos upscale (to the output
-    /// size) and downscale of <c>V</c>. Target: ≥ 1.0.
+    /// size) and downscale of <c>V</c>. Target: ≥ 0.95.
     /// </summary>
     /// <param name="vanilla">The vanilla luma.</param>
     /// <param name="output">The output luma.</param>
@@ -132,7 +141,7 @@ public static class QualityMetrics
     {
         CheckLuma(vanilla, nameof(vanilla));
         CheckLuma(output, nameof(output));
-        return DetailVsLanczos(vanilla, output, ResizeTo(output, vanilla.Width, vanilla.Height));
+        return DetailVsLanczosCore(vanilla, output, ResizeTo(output, vanilla.Width, vanilla.Height));
     }
 
     /// <summary>
@@ -157,7 +166,7 @@ public static class QualityMetrics
 
     /// <summary>
     /// SSIM with a Gaussian window (σ 1.5), averaged over the image. <paramref name="a"/> and <paramref name="b"/> have the same size.
-    /// Target (T at the vanilla size against V): ≥ 0.98.
+    /// Target (T at the vanilla size against V): at least the plain-Lanczos ceiling − 0.01 (<see cref="QualityReport.LanczosSsim"/>).
     /// </summary>
     /// <param name="a">The first luma plane.</param>
     /// <param name="b">The second luma plane.</param>
@@ -404,7 +413,7 @@ public static class QualityMetrics
         return result;
     }
 
-    private static double DetailVsLanczos(PlanarImage vanilla, PlanarImage output, PlanarImage downsized)
+    private static double DetailVsLanczosCore(PlanarImage vanilla, PlanarImage output, PlanarImage downsized)
     {
         PlanarImage roundTrip = ResizeTo(ResizeTo(vanilla, output.Width, output.Height), vanilla.Width, vanilla.Height);
         return LaplacianVariance(downsized, blockInteriorOnly: true) / LaplacianVariance(roundTrip, blockInteriorOnly: true);

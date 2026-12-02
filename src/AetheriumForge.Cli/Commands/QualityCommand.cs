@@ -74,8 +74,8 @@ internal sealed class QualityCommand
         ArgumentNullException.ThrowIfNull(rows);
         var lines = new List<string>
         {
-            string.Create(CultureInfo.InvariantCulture, $"{"Texture",-28} {"Luma %",7} {"Contrast",8} {"Det/Lz",7} {"Dist",6} {"SSIM",6} {"Block",6} {"New",6}  Q2"),
-            string.Create(CultureInfo.InvariantCulture, $"{"(target)",-28} {"+-0.5",7} {">=0.95",8} {">=1.0",7} {">=0.98",6} {">=0.98",6} {"<=1.2",6} {"",6}"),
+            string.Create(CultureInfo.InvariantCulture, $"{"Texture",-28} {"Luma %",7} {"Contrast",8} {"(Lz)",6} {"Det/Lz",7} {"SSIM",6} {"(Lz)",6} {"Dist",6} {"Block",6} {"New",6}  Q2"),
+            string.Create(CultureInfo.InvariantCulture, $"{"(target)",-28} {"+-0.5",7} {">=Lz-.01",8} {"",6} {">=0.95",7} {">=Lz-.01",6} {"",6} {"(Q3)",6} {"<=1.2",6} {"",6}"),
         };
         foreach (var (path, report, problem) in rows)
         {
@@ -88,7 +88,7 @@ internal sealed class QualityCommand
 
             lines.Add(string.Create(
                 CultureInfo.InvariantCulture,
-                $"{name,-28} {report.LumaShiftPercent,7:+0.00;-0.00} {report.LocalContrast,8:0.000} {report.DetailVsLanczos,7:0.000} {report.AtDistance,6:0.000} {report.Ssim,6:0.000} {report.BlockGrid,6:0.00} {report.NewDetail,6:0.000}  {(report.MeetsQ2Targets ? "ok" : "MISS")}"));
+                $"{name,-28} {report.LumaShiftPercent,7:+0.00;-0.00} {report.LocalContrast,8:0.000} {report.LanczosLocalContrast,6:0.000} {report.DetailVsLanczos,7:0.000} {report.Ssim,6:0.000} {report.LanczosSsim,6:0.000} {report.AtDistance,6:0.000} {report.BlockGrid,6:0.00} {report.NewDetail,6:0.000}  {(report.MeetsQ2Targets ? "ok" : "MISS")}"));
         }
 
         return lines;

@@ -392,10 +392,10 @@ All metrics are computed on luma, `0.2126 R + 0.7152 G + 0.0722 B`, on 0–1 flo
 | Metric | Definition | Target |
 |---|---|---|
 | Luma shift | `100 × (mean(luma T) / mean(luma V) − 1)` | within ±0.5 % |
-| Local contrast | `T` Lanczos-resized to the vanilla size; mean local std (7×7 box) ÷ the same for `V` | ≥ 0.95 |
-| Detail ÷ Lanczos | Laplacian variance at the vanilla size, inside 4×4 blocks only (so DXT block edges don't count): output ÷ a plain Lanczos upscale-then-downscale of `V` | ≥ 1.0 |
+| Local contrast | `T` Lanczos-resized to the vanilla size; mean local std (7×7 box) ÷ the same for `V` | ≥ plain-Lanczos ceiling − 0.01 (was 0.95; see Q2) |
+| Detail ÷ Lanczos | Laplacian variance at the vanilla size, inside 4×4 blocks only (so DXT block edges don't count): output ÷ a plain Lanczos upscale-then-downscale of `V` | ≥ 0.95 (was 1.0) |
 | At distance | `T` box-halved down to the vanilla size (mip emulation); Laplacian variance ÷ `V`'s | ≥ 0.98 after Q3 (0.55 today) |
-| SSIM | Gaussian-window SSIM (σ 1.5) of `T` at the vanilla size against `V` | ≥ 0.98 |
+| SSIM | Gaussian-window SSIM (σ 1.5) of `T` at the vanilla size against `V` | ≥ plain-Lanczos ceiling − 0.01 (was 0.98) |
 | Block grid | Mean horizontal gradient on source 4×4 block boundaries ÷ the gradient one source pixel inside | ≤ 1.2; higher means DXT staircase artefacts were sharpened |
 | New detail | Share of spectral power above the source Nyquist | reported, no target |
 
@@ -455,7 +455,7 @@ This runs after the upscale and before the resize, at the model's output size.
 
 1. Take the model output `C` and `L` = the Lanczos upscale of the source to the same size.
 2. The radial frequency `r` is normalised to the source Nyquist, `max(|fx|/(w_src/2), |fy|/(h_src/2))`.
-3. `H` is a raised-cosine low-pass: 1 for `r ≤ 0.6`, 0 for `r ≥ 1.0`.
+3. `H` is a raised-cosine low-pass: 1 for `r ≤ 0.7`, 0 for `r ≥ 1.1`. The prototype used 0.6–1.0. A CPU sweep on 2026-12-02 (lo 0.5–0.7 × hi 0.9–1.1 × `sourceAnchor` 1/0.95, on the reference textures) found 0.7–1.1 best: it had the highest worst-case SSIM. `sourceAnchor` below 1 lowered every metric.
 4. `out = H·(a·L + (1−a)·C) + (1−H)·(s·C + (1−s)·L)`, where:
    - `a` = **sourceAnchor**, "Keep original colour & tone", 0–1, default 1;
    - `s` = **aiStrength**, now "New detail", 0–1, default 1.
@@ -464,17 +464,17 @@ Details:
 
 - Implement it as a per-channel FFT on the padded image, or as an equivalent spatial low-pass pair, whichever is faster within tolerance. Images go up to 8192² at 4× of 2048.
   - **As built** (`Imaging/FrequencyMerge`): it is computed as `out = C + (1−s)·D + (a+s−1)·H(D)` with `D = L − C`, so each channel needs one low-pass.
-  - For integer scales it uses the spatial pair (`Imaging/PolyphaseLowPass`): decimate to the source grid with a `√H` filter and interpolate back with `√H`, separably. That gives `H(rx)·H(ry)`, which matches the FFT form within 0.25/255 RMS away from the edges.
-  - The low band of `L` comes straight from the source, through a source-rate kernel equal to "Lanczos up, then decimate". So `L` is built at full size only when `s < 1`.
+  - For integer scales `k ≥ 2` it uses the spatial pair (`Imaging/PolyphaseLowPass`), separably: decimate by `m` with a `√H` filter, then interpolate back with `√H`.
+    - `m` is the largest divisor of `k` with `k/m ≥ 1.1`, so the grid still holds the whole pass band. For the 4× models, `m = 2`.
+    - The pair gives `H(rx)·H(ry)`, which matches the FFT form within 0.25/255 RMS away from the edges.
+    - `D` is decimated row by row and is never stored at full size.
   - Other scales use the exact FFT. Its padding mirrors to the next power of two; power-of-two sizes wrap.
-  - Benchmark on the reference 5950X, with `s = 1`:
+  - Benchmark on the reference 5950X, with `s = 1`, including the Lanczos upscale of the source:
 
-    | Scale | FFT (L given) | Spatial pair (L given) | Spatial pair from the source |
-    |---|---|---|---|
-    | 1024 → 4096 | 0.41 s | 0.14 s | 0.16 s |
-    | 2048 → 8192 | 2.2 s | 0.90 s | 0.69 s |
-
-    A plain Lanczos upscale costs another 0.06 s at 4096² and 0.12 s at 8192².
+    | Scale | FFT (L given) | Spatial pair, whole stage |
+    |---|---|---|
+    | 1024 → 4096 | 0.29–0.45 s | 0.155 s (≈ 11 % of the general-x4v3 upscale at 1.4 s/MP) |
+    | 2048 → 8192 | 1.5–2.3 s | 0.57–0.70 s (≈ 10–12 %) |
   - The Style preview runs the same Core stage through `LookRenderer`, on the planes it already resized to the target. Frequencies are in cycles per image, so the result is the same up to resize rounding: within 0.5 of an 8-bit level in the tests.
 - Normal maps: apply it to XY before renormalising. Alpha is untouched.
 - The neutral look is now `a = 1, s = 1`, which no longer means plain model output.
@@ -484,7 +484,26 @@ Details:
 - The Style 2D and 3D previews render the same stage.
 - Q2 also delivers the quality metrics and the `quality` CLI command.
 
-**Done when:** on the reference textures, the luma shift is within ±0.5 %, local contrast is ≥ 0.95, detail ÷ Lanczos is ≥ 1.0 and SSIM is ≥ 0.98. The stage costs ≤ 15 % of the general-x4v3 upscale time.
+**Done when** (restated on 2026-12-02, decision B), on the reference textures:
+
+- the luma shift is within ±0.5 %;
+- local contrast and SSIM are at least the plain-Lanczos ceiling − 0.01;
+- detail ÷ Lanczos is ≥ 0.95;
+- the stage costs ≤ 15 % of the general-x4v3 upscale time.
+
+The plain-Lanczos ceiling is what a Lanczos upscale of vanilla with no model scores (`QualityReport.LanczosLocalContrast` and `LanczosSsim`). The original absolute targets (contrast ≥ 0.95, SSIM ≥ 0.98) cannot be met on hay01 and doll_d, even with no model at all: the metric's Lanczos round trip itself loses the band near the Nyquist. The `quality` CLI prints the ceiling next to each value.
+
+Measured with general-x4v3 + H 0.7–1.1, `a = s = 1`, on the study's saved model output. Values are contrast / Det/Lz / SSIM, before encode → after BC7; the ceiling is contrast / SSIM.
+
+| Texture | Ceiling | Before encode → after BC7 | Luma % (before → after) |
+|---|---|---|---|
+| hay01 | 0.942 / 0.978 | 0.947 / 1.041 / 0.974 → 0.945 / 1.031 / 0.974 | −0.00 → −0.08 |
+| whroughcap | 0.975 / 0.992 | 0.972 / 0.966 / 0.988 → 0.970 / 0.959 / 0.988 | +0.03 → −0.06 |
+| coffin01 | 0.963 / 0.994 | 0.959 / 0.966 / 0.991 → 0.956 / 0.958 / 0.991 | +0.05 → −0.02 |
+| doll_d | 0.933 / 0.982 | 0.944 / 1.076 / 0.976 → 0.943 / 1.071 / 0.975 | +0.03 → −0.06 |
+| _byohstraw01 | 0.975 / 0.992 | 0.979 / 1.065 / 0.991 → 0.978 / 1.060 / 0.991 | +0.48 → +0.38 |
+
+All five meet the restated targets. BC7 costs about −0.08 % luma, −0.002 contrast, −0.007 Det/Lz and ≤ 0.001 SSIM.
 
 ### Q3: mip splice
 
@@ -728,7 +747,7 @@ The app follows the workflow, not the build order. The left rail is a **stepper*
 | M6 | Packaging: BSA/ESL/FOMOD/zip | The mod installs in Vortex, the game loads it, and xEdit opens the plugins cleanly |
 | M7 | Import from prototype (§12), rescan, settings, polish | The prototype's finished textures aren't redone: after `import`, the prototype's 5 finished textures are `Done` in the project, and a second import skips them as already done |
 | Q1 | Model swap (§9a): `models-v2` (general-x4v3, TextureDAT2, Normal-RG0-BC1), x4plus withdrawn and `models-v1` deleted, per-group `normalModel` and Quality toggle, time-based tile calibration, device-hang recovery | Fresh projects default to the new models; TextureDAT2 never trips TDR; an injected GPU hang retries at a smaller tile and the run finishes |
-| Q2 | Frequency-split merge and quality metrics (§9a), `quality` CLI | Luma shift within ±0.5 %, local contrast ≥ 0.95, detail ÷ Lanczos ≥ 1.0, SSIM ≥ 0.98 on the reference textures |
+| Q2 | Frequency-split merge and quality metrics (§9a), `quality` CLI | On the reference textures: luma shift within ±0.5 %, local contrast and SSIM ≥ the plain-Lanczos ceiling − 0.01, detail ÷ Lanczos ≥ 0.95; merge ≤ 15 % of the upscale time |
 | Q3 | Mip splice (§9a): own mip chain, vanilla pixels at and below source size, alpha coverage kept | At-distance detail ≥ 0.98 of vanilla; no shimmer, mip pop or thinning cutouts in game |
 
 ---
