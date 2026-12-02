@@ -238,8 +238,8 @@ public sealed class GpuProfilerTests
         // Act
         await profiler.CalibrateAsync(SimulatedGpu.Adapter, [_fp32, _fp16], options, null, Ct);
 
-        // Assert (first 5 runs FP32, next 5 FP16, all at the same input size)
-        var benchmark = gpu.Runs.Take(10).ToList();
+        // Assert (each fresh runner first compiles at the smallest tile, input 112; then 5 runs FP32 and 5 FP16, all at the same input size)
+        var benchmark = gpu.Runs.Take(12).Where(run => run.Side != 112).ToList();
         Assert.Equal(
             (5, 5, 1),
             (benchmark.Count(run => run.Precision == "fp32"), benchmark.Count(run => run.Precision == "fp16"), benchmark.Select(run => run.Side).Distinct().Count()));
@@ -348,8 +348,8 @@ public sealed class GpuProfilerTests
         // Act
         await profiler.CalibrateAsync(SimulatedGpu.Adapter, [_fp32], Options(), null, Ct);
 
-        // Assert (runs 1-5: reference at 304; run 6: warm-up at 64 + 2 x 24; run 7: the first probe at 512 + 2 x 24)
-        Assert.Equal((112, 560), (gpu.Runs[5].Side, gpu.Runs[6].Side));
+        // Assert (run 1: compile warm-up at 112; runs 2-6: reference at 304; run 7: probe warm-up at 64 + 2 x 24; run 8: the first probe at 512 + 2 x 24)
+        Assert.Equal((112, 560), (gpu.Runs[6].Side, gpu.Runs[7].Side));
     }
 
     [Fact]

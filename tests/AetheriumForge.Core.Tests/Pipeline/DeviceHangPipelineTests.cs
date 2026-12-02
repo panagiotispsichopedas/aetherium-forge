@@ -107,4 +107,18 @@ public sealed class DeviceHangPipelineTests : IAsyncLifetime
         {
         }
     }
+
+    [Fact]
+    public async Task RunAsync_DeviceStaysLost_StopsTheRunWithGpuLost()
+    {
+        // Arrange: every session hangs; two textures fail as "GPU hang", the third stops the run and returns to Queued.
+        var (pipeline, _) = Create(hangs: int.MaxValue);
+
+        // Act
+        var exception = await Record.ExceptionAsync(() => pipeline.RunAsync(null, Ct));
+
+        // Assert
+        var failed = await FailedJobsAsync();
+        Assert.Equal((true, 2), (exception is GpuHangException { DeviceLost: true }, failed.Count));
+    }
 }

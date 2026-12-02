@@ -156,4 +156,79 @@ public sealed class HangRecoveringUpscalerTests
         public HResultException(string message, int hresult)
             : base(message) => HResult = hresult;
     }
+
+    [Fact]
+    public async Task Dispose_WhileUpscaling_DisposesSessionOnlyAfterTheCallReturns()
+    {
+        // Arrange
+        var release = new TaskCompletionSource();
+        var session = new BlockingUpscaler(release.Task);
+        var upscaler = new HangRecoveringUpscaler(384, _ => session, _noDelay);
+        var running = upscaler.UpscaleAsync(Image(), null, PauseToken.None, Ct);
+
+        // Act
+        upscaler.Dispose();
+        var disposedDuringCall = session.Disposed;
+        release.SetResult();
+        await running;
+
+        // Assert
+        Assert.Equal((false, true), (disposedDuringCall, session.Disposed));
+    }
+
+    [Fact]
+    public async Task UpscaleAsync_ThirdImageInARowHangs_ReportsDeviceLost()
+    {
+        // Arrange
+        using var upscaler = new HangRecoveringUpscaler(384, _ => new HangingUpscaler(hangs: true), _noDelay);
+        var results = new List<bool>();
+
+        // Act
+        for (var image = 0; image < 3; image++)
+        {
+            var exception = await Assert.ThrowsAsync<GpuHangException>(() => upscaler.UpscaleAsync(Image(), null, PauseToken.None, Ct));
+            results.Add(exception.DeviceLost);
+        }
+
+        // Assert
+        Assert.Equal("False,False,True", string.Join(',', results));
+    }
+
+    [Fact]
+    public async Task UpscalerFactory_RecoveryMinimumBelowTilingMinimum_IsHonoured()
+    {
+        // Arrange: the tiling minimum is the start tile (64), the recovery minimum 16; a 64 tile hangs, 32 works.
+        var tiling = new TilingOptions { TileSize = 64, Overlap = 8, MinTileSize = 64 };
+        var model = new ModelInfo("x4", @"C:\models\x4.onnx", "x4", 4, "fp32", null, []);
+        using var factory = new UpscalerFactory(
+            [model],
+            _ => new FakeModelRunner(4) { FailWhen = tile => tile.Width > 40, ThrowFactory = () => new InvalidOperationException("887A0006") },
+            tiling,
+            hangRecovery: _noDelay);
+
+        // Act
+        var output = await factory.Get("x4").UpscaleAsync(new PlanarImage(3, 64, 64), null, PauseToken.None, Ct);
+
+        // Assert
+        Assert.Equal(256, output.Width);
+    }
+
+    /// <summary>A session whose upscale waits for <paramref name="gate"/>.</summary>
+    private sealed class BlockingUpscaler(Task gate) : IUpscaler
+    {
+        public bool Disposed { get; private set; }
+
+        public string ModelName => "fake";
+
+        public int Scale => 4;
+
+        public async Task<PlanarImage> UpscaleAsync(PlanarImage rgb, IProgress<TileProgress>? progress, PauseToken pause, CancellationToken cancellationToken)
+        {
+            await gate;
+            ObjectDisposedException.ThrowIf(Disposed, this);
+            return new PlanarImage(3, rgb.Width * 4, rgb.Height * 4);
+        }
+
+        public void Dispose() => Disposed = true;
+    }
 }

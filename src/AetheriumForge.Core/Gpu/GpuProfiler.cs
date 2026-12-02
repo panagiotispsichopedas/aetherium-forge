@@ -371,12 +371,26 @@ public sealed partial class GpuProfiler
         {
             var warmups = Math.Max(0, options.WarmupRuns - warmRuns);
             var input = CreateInput(tileSize + (2 * options.Overlap));
-            secondsPerTile = Benchmark(run, runner, input, warmups, ThroughputStep);
+            secondsPerTile = Benchmark(run, runner, input, warmups, ThroughputStep, compileWarmup: warmRuns == 0);
         }
 
-        if (secondsPerTile > options.MaxTileTime.TotalSeconds)
+        // §9a: a profile over the per-tile time limit is never produced. Shrink the tile until the measured time fits, on a fresh runner each
+        // time (a runner keeps the buffers of every size it ran), or fail when even the smallest tile is too slow.
+        while (secondsPerTile > options.MaxTileTime.TotalSeconds)
         {
             LogTileOverTimeLimit(_logger, family, tileSize, secondsPerTile, options.MaxTileTime.TotalSeconds);
+            if (tileSize <= options.MinTileSize)
+            {
+                throw new TileTooSlowException(
+                    $"{family} takes {secondsPerTile:0.00} s for the smallest tile ({options.MinTileSize} px) on {adapter.Name}, over the {options.MaxTileTime.TotalSeconds:0.##} s limit.");
+            }
+
+            var side = tileSize + (2.0 * options.Overlap);
+            tileSize = Math.Max(
+                options.MinTileSize,
+                Math.Min(TimeSafeTileSize(secondsPerTile / (side * side), options), AlignDown(tileSize / 2, options.MinTileSize)));
+            using var smaller = CreateRunner(run, reference.Model);
+            secondsPerTile = Benchmark(run, smaller, CreateInput(tileSize + (2 * options.Overlap)), options.WarmupRuns, ThroughputStep, compileWarmup: true);
         }
 
         var secondsPerMegapixel = secondsPerTile / ((double)tileSize * tileSize / 1_000_000d);
@@ -497,13 +511,25 @@ public sealed partial class GpuProfiler
     {
         using (runner)
         {
-            return Benchmark(run, runner, input, run.Options.WarmupRuns, PrecisionStep);
+            return Benchmark(run, runner, input, run.Options.WarmupRuns, PrecisionStep, compileWarmup: true);
         }
     }
 
-    private double Benchmark(CalibrationRun run, IModelRunner runner, PlanarImage input, int warmups, string step)
+    /// <summary>
+    /// Returns the mean seconds of the timed runs of <paramref name="input"/>. With <paramref name="compileWarmup"/>, a fresh runner first runs
+    /// once at the smallest tile, so shader compilation never happens at the measured size (§9a: no run may take the TDR window). Every
+    /// run at the measured size is held to <see cref="CalibrationOptions.MaxTileTime"/>: the first one over it ends the benchmark at once
+    /// with its time, and the caller shrinks the tile.
+    /// </summary>
+    private double Benchmark(CalibrationRun run, IModelRunner runner, PlanarImage input, int warmups, string step, bool compileWarmup)
     {
         var options = run.Options;
+        if (compileWarmup)
+        {
+            run.CancellationToken.ThrowIfCancellationRequested();
+            runner.Run(CreateInput(options.MinTileSize + (2 * options.Overlap)));
+        }
+
         var total = warmups + options.TimedRuns;
         var done = 0;
         for (var i = 0; i < warmups; i++)
@@ -513,10 +539,7 @@ public sealed partial class GpuProfiler
             runner.Run(input);
             var warmup = _timeProvider.GetElapsedTime(warmupStarted);
             run.Report(step, ++done, total);
-
-            // §9a: stop at once when a run is far over the per-tile limit (a first run also compiles shaders, so it gets twice the
-            // limit); every further run at this size risks the watchdog. The caller sees a time over the limit and shrinks the tile.
-            if (warmup > (i == 0 ? options.MaxTileTime * 2 : options.MaxTileTime))
+            if (warmup > options.MaxTileTime)
             {
                 return warmup.TotalSeconds;
             }
@@ -535,9 +558,14 @@ public sealed partial class GpuProfiler
 
             var started = _timeProvider.GetTimestamp();
             runner.Run(input);
-            elapsed += _timeProvider.GetElapsedTime(started);
+            var sample = _timeProvider.GetElapsedTime(started);
+            elapsed += sample;
             count++;
             run.Report(step, ++done, total);
+            if (sample > options.MaxTileTime)
+            {
+                return sample.TotalSeconds;
+            }
         }
 
         return elapsed.TotalSeconds / count;
@@ -746,9 +774,15 @@ public sealed partial class GpuProfiler
         }
 
         var memory = used is null ? "video memory not reported" : "peak within the allowance";
-        var firstOverTime = duration > options.MaxTileTime;
+        // §9a: the probe runner was warmed up at the smallest tile, so this run is held to the time limit as it is; no second run.
+        if (duration > options.MaxTileTime)
+        {
+            LogProbeTrace(_logger, tile, baselineMiB, peakMiB, usedMiB, allowanceMiB, duration.TotalMilliseconds, ProbeOutcome.OverTime, "run over the per-tile time limit");
+            return new ProbeResult(ProbeOutcome.OverTime, duration, 1);
+        }
+
         var firstSlowdown = Slowdown(run, tile, duration, reference);
-        if (!firstOverTime && (firstSlowdown is not { } first || first <= options.MaxProbeSlowdown))
+        if (firstSlowdown is not { } first || first <= options.MaxProbeSlowdown)
         {
             LogProbeTrace(_logger, tile, baselineMiB, peakMiB, usedMiB, allowanceMiB, duration.TotalMilliseconds, ProbeOutcome.Fits, memory);
             return new ProbeResult(ProbeOutcome.Fits, duration, 1);
@@ -772,14 +806,12 @@ public sealed partial class GpuProfiler
         var warmDuration = _timeProvider.GetElapsedTime(warmStarted);
         if (warmDuration > options.MaxTileTime)
         {
-            LogProbeTrace(
-                _logger, tile, baselineMiB, peakMiB, usedMiB, allowanceMiB, warmDuration.TotalMilliseconds, ProbeOutcome.OverTime,
-                "warm run over the per-tile time limit");
+            LogProbeTrace(_logger, tile, baselineMiB, peakMiB, usedMiB, allowanceMiB, warmDuration.TotalMilliseconds, ProbeOutcome.OverTime, "warm run over the per-tile time limit");
             return new ProbeResult(ProbeOutcome.OverTime, warmDuration, 2);
         }
 
         var warm = Slowdown(run, tile, warmDuration, reference) ?? 0;
-        var detail = $"{memory}; first run {firstSlowdown ?? 0:0.00}× and warm run {warm:0.00}× slower per pixel than the reference (limit {options.MaxProbeSlowdown:0.00}×)";
+        var detail = $"{memory}; first run {first:0.00}× and warm run {warm:0.00}× slower per pixel than the reference (limit {options.MaxProbeSlowdown:0.00}×)";
         if (warm > options.MaxProbeSlowdown)
         {
             LogProbeTooSlow(_logger, tile, warm, options.MaxProbeSlowdown);
@@ -848,7 +880,7 @@ public sealed partial class GpuProfiler
     [LoggerMessage(EventId = 20, Level = LogLevel.Information, Message = "Tile search stops at {Tile}: {Next} is predicted to take {Seconds:F2} s per tile (limit {Limit:0.##} s)")]
     private static partial void LogTileSearchTimeLimit(ILogger logger, int tile, int next, double seconds, double limit);
 
-    [LoggerMessage(EventId = 21, Level = LogLevel.Warning, Message = "Even the smallest tile ({Tile}) runs longer than {Limit:0.##} s; using it anyway")]
+    [LoggerMessage(EventId = 21, Level = LogLevel.Warning, Message = "Even the smallest tile ({Tile}) runs longer than {Limit:0.##} s; the throughput check fails the calibration if it stays over")]
     private static partial void LogMinimumTileOverTime(ILogger logger, int tile, double limit);
 
     [LoggerMessage(EventId = 22, Level = LogLevel.Warning, Message = "{Family}: tile {Tile} takes {Seconds:F2} s, over the {Limit:0.##} s tile limit")]

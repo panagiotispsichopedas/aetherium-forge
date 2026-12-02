@@ -50,4 +50,28 @@ public sealed class ForgeRunBackendTests
         // Assert
         Assert.Empty(updated);
     }
+
+    [Fact]
+    public async Task EnqueueSave_TwoSaves_RunInOrderAndLastWins()
+    {
+        // Arrange
+        var folder = Path.Combine(Path.GetTempPath(), "aetherium-forge-tests", $"saver-{Guid.NewGuid():N}");
+        using var store = new GpuProfileStore(Path.Combine(folder, "gpu-profiles.json"));
+        var backend = new ForgeRunBackend(store, new ChildProcessTracker(), Microsoft.Extensions.Logging.Abstractions.NullLoggerFactory.Instance, modelsFolder: folder);
+        try
+        {
+            // Act
+            backend.EnqueueSave(Profile("texturedat2", 128));
+            backend.EnqueueSave(Profile("texturedat2", 64));
+            await backend.PendingSaves;
+
+            // Assert
+            var saved = Assert.Single(await store.ListAsync(TestContext.Current.CancellationToken));
+            Assert.Equal(64, saved.TileSize);
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
 }

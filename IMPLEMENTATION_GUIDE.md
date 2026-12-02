@@ -369,8 +369,10 @@ Runs on first launch, when the GPU or driver changes, or on request (Settings �
 3. **Precision:** if the FP16 model exists, run a short benchmark of FP16 against FP32 at the same tile and keep the faster. FP16 normally wins on RTX-class GPUs; Pascal (GTX 10xx) normally keeps FP32.
 4. **Tile size:** starting from a size estimated from the budget, run one tile, measure peak memory use, and grow or halve until it stays below about 80 % of the budget **and** one tile runs in at most `MaxTileTime` (1.0 s by default, a calibration option; the TDR watchdog resets the device at about 2 s).
    - The reference benchmark's time per input pixel caps the first tile, planned for 80 % of the limit.
-   - A reference run far over the limit (2× on the first run, 1× after) stops at once and the reference tile shrinks.
-   - The search never grows into a tile predicted to exceed 80 % of the limit; a probe whose warm run is over the limit counts as too big.
+   - Every fresh runner first runs once at the smallest tile (shader compilation), so no run at a measured size includes compilation; every run at a measured size is held to the limit itself.
+   - A reference run over the limit stops at once and the reference tile shrinks.
+   - The search never grows into a tile predicted to exceed 80 % of the limit; a probe over the limit counts as too big.
+   - When the throughput runs at the chosen tile are still over the limit, the tile shrinks again on a fresh runner; if even the smallest tile is over it, calibration fails (`TileTooSlowException`). A profile over the limit is never saved.
    - The profile stores `secondsPerTile` per model.
    - At run time the upscaler still halves the tile when the GPU runs out of memory, and recreates the session at half the tile after a lost device (§9a).
 5. **Throughput:** record seconds per megapixel. This seeds the ETA (§11).
@@ -447,6 +449,8 @@ All metrics are computed on luma, `0.2126 R + 0.7152 G + 0.0722 B`, on 0–1 flo
 - Dispose the session, wait about 2 s and recreate it. Halve the tile and retry the same texture.
 - Save the smaller tile to the profile and log the adapter, model, tile and texture.
 - After 3 hangs on one texture the job becomes `Failed` ("GPU hang") and the run continues.
+- When 2 textures in a row failed that way and a third hangs too, the device counts as lost: the run stops with "GPU lost: … restart the app (or the driver)", and that texture returns to `Queued`.
+- A session is disposed only after the calls using it return; profile saves after a hang go through one serialised queue.
 
 **Done when:**
 

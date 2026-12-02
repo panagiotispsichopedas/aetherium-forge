@@ -66,7 +66,9 @@ public sealed partial class UpscalerFactory : IDisposable
 
         _runnerFactory = runnerFactory;
         _tiling = tiling;
-        _hangRecovery = (hangRecovery ?? new HangRecoveryOptions()) with { MinTileSize = Math.Min(tiling.MinTileSize, tiling.TileSize) };
+        // The caller's minimum is honoured (the default follows the tiling minimum); it is only clamped so it never exceeds the start tile.
+        var recovery = hangRecovery ?? new HangRecoveryOptions { MinTileSize = tiling.MinTileSize };
+        _hangRecovery = recovery with { MinTileSize = Math.Min(recovery.MinTileSize, tiling.TileSize) };
         _timeProvider = timeProvider ?? TimeProvider.System;
         _loggerFactory = loggerFactory ?? NullLoggerFactory.Instance;
         _logger = _loggerFactory.CreateLogger<UpscalerFactory>();
@@ -148,7 +150,10 @@ public sealed partial class UpscalerFactory : IDisposable
                 LogScaleMismatch(_logger, model.Name, declared, runner.Scale);
             }
 
-            return new TiledUpscaler(runner, model.Name, _tiling with { TileSize = tileSize }, _loggerFactory.CreateLogger<TiledUpscaler>())
+            // A hang may shrink the tile below the tiling minimum when the recovery minimum is lower; the out-of-memory fallback then
+            // starts from that tile.
+            var tiling = _tiling with { TileSize = tileSize, MinTileSize = Math.Min(_tiling.MinTileSize, tileSize) };
+            return new TiledUpscaler(runner, model.Name, tiling, _loggerFactory.CreateLogger<TiledUpscaler>())
             {
                 UsesRg0Normals = model.IsRg0Normal,
             };

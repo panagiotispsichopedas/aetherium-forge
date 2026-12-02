@@ -684,6 +684,15 @@ public sealed partial class ForgePipeline : IForgePipeline
             run.Abandon(item);
             throw;
         }
+        catch (GpuHangException ex) when (ex.DeviceLost)
+        {
+            // §9a: several textures in a row hung the GPU; the device is gone. The texture is not at fault, so it returns to Queued,
+            // and the fault stops the whole run with the "GPU lost" message.
+            item.Texture?.Dispose();
+            item.Texture = null;
+            run.Abandon(item);
+            throw;
+        }
         catch (Exception ex)
         {
             await HandleFailureAsync(run, item, ex, ct).ConfigureAwait(false);

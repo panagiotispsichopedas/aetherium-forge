@@ -19,6 +19,20 @@ namespace AetheriumForge.App.Services;
 internal sealed partial class ForgeRunBackend(GpuProfileStore profiles, ChildProcessTracker processes, ILoggerFactory loggerFactory, IForgeSettingsService? settings = null, string? modelsFolder = null) : IForgeRunBackend
 {
     private readonly ILogger _logger = loggerFactory.CreateLogger<ForgeRunBackend>();
+    private readonly Lock _saveGate = new();
+    private Task _saves = Task.CompletedTask;
+
+    /// <summary>Gets the chain of pending GPU-profile saves; it completes when every queued save has finished (tests and shutdown).</summary>
+    internal Task PendingSaves
+    {
+        get
+        {
+            lock (_saveGate)
+            {
+                return _saves;
+            }
+        }
+    }
 
     private readonly string _fixedModelsFolder = Path.GetFullPath(modelsFolder ?? ModelCatalog.DefaultModelsFolder);
 
@@ -145,7 +159,19 @@ internal sealed partial class ForgeRunBackend(GpuProfileStore profiles, ChildPro
         foreach (var profile in ReducedProfiles(plan, reduction))
         {
             LogTileReducedAfterHang(_logger, reduction.Error, profile.AdapterName, profile.DirectMLDeviceId, reduction.ModelName, reduction.OldTileSize, reduction.NewTileSize);
-            _ = SaveAsync(profile);
+            EnqueueSave(profile);
+        }
+    }
+
+    /// <summary>
+    /// Queues a profile save behind the earlier ones, so saves from the upscaling thread never run concurrently and never block it; a
+    /// failed save is logged and the chain continues.
+    /// </summary>
+    internal void EnqueueSave(GpuProfile profile)
+    {
+        lock (_saveGate)
+        {
+            _saves = _saves.ContinueWith(_ => SaveAsync(profile), CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default).Unwrap();
         }
     }
 
@@ -155,8 +181,9 @@ internal sealed partial class ForgeRunBackend(GpuProfileStore profiles, ChildPro
         {
             await profiles.SaveAsync(profile, CancellationToken.None).ConfigureAwait(false);
         }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        catch (Exception exception) when (exception is not OutOfMemoryException)
         {
+            // Any failure (I/O, a held mutex, a disposed store at shutdown) only loses the smaller tile; the next hang saves it again.
             LogProfileSaveFailed(_logger, exception, profile.Model, profile.AdapterName);
         }
     }
