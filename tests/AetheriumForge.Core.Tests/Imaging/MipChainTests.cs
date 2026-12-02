@@ -156,8 +156,8 @@ public sealed class MipChainTests
         // Act
         IReadOnlyList<RgbaImage> levels = MipChain.Build(top, new MipChainOptions(TextureKind.Diffuse, PreserveCoverage: true));
 
-        // Assert: below level 0 no alpha sits within the BC7-safety margin of 128 (only 116 or 140 at the margin edges).
-        int[] near = [.. levels.Skip(1).SelectMany(l => l.Pixels.Where((_, i) => i % 4 == 3)).Select(a => (int)a).Where(a => a > 116 && a < 140)];
+        // Assert: below level 0 no alpha sits within the BC7-safety margin of 128 (only 104 or 152 at the margin edges).
+        int[] near = [.. levels.Skip(1).SelectMany(l => l.Pixels.Where((_, i) => i % 4 == 3)).Select(a => (int)a).Where(a => a > 104 && a < 152)];
         Assert.Empty(near);
     }
 

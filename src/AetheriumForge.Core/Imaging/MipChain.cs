@@ -23,7 +23,9 @@ public sealed record MipChainOptions(TextureKind Kind, bool PreserveCoverage = f
 /// generated from the last one with the same box filter; a level whose size matches no detail level is resampled (Lanczos-3) from the
 /// next larger one.</item>
 /// <item>For alpha-tested textures every level's alpha is scaled so its coverage at the threshold stays at level 0's (DirectXTex's
-/// <c>ScaleMipMapsAlphaForCoverage</c> approach). Levels already within <see cref="CoverageTolerance"/> are left untouched.</item>
+/// <c>ScaleMipMapsAlphaForCoverage</c> approach; levels already within <see cref="CoverageTolerance"/> are not scaled). Then exactly
+/// <c>round(coverage × pixels)</c> pixels are made to pass by flipping those nearest the threshold, and alphas near the threshold are pushed
+/// <see cref="ThresholdMargin"/> away from it so BC7 cannot flip them.</item>
 /// </list>
 /// </remarks>
 public static class MipChain
@@ -36,10 +38,10 @@ public static class MipChain
 
     /// <summary>
     /// On coverage-kept levels 1 and below, alpha values closer than this (in 8-bit steps) to the threshold are pushed to the threshold ± this
-    /// value, keeping their side. BC7 alpha error on small levels would otherwise flip them across the threshold (measured: ±9 % coverage on
+    /// value, keeping their side. BC7 alpha error on small levels would otherwise flip them across the threshold (measured on hay01 and doll_d: up to ±9 % coverage on
     /// 8×8 levels without it).
     /// </summary>
-    public const int ThresholdMargin = 12;
+    public const int ThresholdMargin = 24;
 
     private const int LinearLutSize = 65536;
 
@@ -117,7 +119,8 @@ public static class MipChain
             double target = Coverage(top, options.AlphaThreshold);
             for (int k = 1; k < count; k++)
             {
-                levels[k] = WithThresholdMargin(ScaleAlphaForCoverage(levels[k], target, options.AlphaThreshold), options.AlphaThreshold);
+                RgbaImage scaled = ScaleAlphaForCoverage(levels[k], target, options.AlphaThreshold);
+                levels[k] = WithThresholdMargin(MatchCoverageCount(scaled, target, options.AlphaThreshold), options.AlphaThreshold);
             }
         }
 
@@ -314,6 +317,55 @@ public static class MipChain
         }
 
         return scaled;
+    }
+
+    /// <summary>
+    /// Makes exactly <c>round(target × pixels)</c> pixels pass the alpha test. Scaling alone moves coverage in jumps when many pixels share
+    /// an alpha value (doll_d 16×16: +3 %); this flips only the pixels nearest the threshold (ties in pixel order), to the threshold itself
+    /// or one step below it.
+    /// </summary>
+    private static RgbaImage MatchCoverageCount(RgbaImage level, double target, float threshold)
+    {
+        int reference = AlphaReference(threshold);
+        int total = level.Width * level.Height;
+        int wanted = (int)Math.Round(target * total, MidpointRounding.AwayFromZero);
+        byte[] pixels = level.Pixels;
+        int covered = 0;
+        for (int i = 3; i < pixels.Length; i += 4)
+        {
+            if (pixels[i] >= reference)
+            {
+                covered++;
+            }
+        }
+
+        if (covered == wanted || reference == 0)
+        {
+            return level;
+        }
+
+        var copy = new RgbaImage(level.Width, level.Height, (byte[])pixels.Clone());
+        byte[] output = copy.Pixels;
+        if (covered < wanted)
+        {
+            // Raise the highest uncovered alphas.
+            int[] order = [.. Enumerable.Range(0, total).Where(p => output[(p * 4) + 3] < reference).OrderByDescending(p => output[(p * 4) + 3]).ThenBy(p => p)];
+            foreach (int p in order.Take(wanted - covered))
+            {
+                output[(p * 4) + 3] = (byte)reference;
+            }
+        }
+        else
+        {
+            // Lower the lowest covered alphas.
+            int[] order = [.. Enumerable.Range(0, total).Where(p => output[(p * 4) + 3] >= reference).OrderBy(p => output[(p * 4) + 3]).ThenBy(p => p)];
+            foreach (int p in order.Take(covered - wanted))
+            {
+                output[(p * 4) + 3] = (byte)(reference - 1);
+            }
+        }
+
+        return copy;
     }
 
     private static RgbaImage WithThresholdMargin(RgbaImage level, float threshold)
