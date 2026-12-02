@@ -316,7 +316,7 @@ public sealed partial class PreviewEngine : IDisposable
         var usedModel = false;
         if (request.UsesModel)
         {
-            var upscaled = await _backend.GetUpscaler(request.Model!).UpscaleAsync(rgb, progress, PauseToken.None, cancellationToken).ConfigureAwait(false);
+            var upscaled = await _backend.GetUpscaler(request.Model!).UpscaleTextureAsync(rgb, request.Kind, progress, PauseToken.None, cancellationToken).ConfigureAwait(false);
             ai = await Task.Run(() => ResizeTo(upscaled, request, ResizeFilter.Lanczos3), cancellationToken).ConfigureAwait(false);
             usedModel = true;
         }

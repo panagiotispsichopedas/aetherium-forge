@@ -197,7 +197,12 @@ public sealed partial class ModelDownloader
             model.Size,
             File.GetLastWriteTimeUtc(partialPath),
             model.Tier,
-            model.Family);
+            model.Family)
+        {
+            NormalEncoding = model.NormalEncoding?.Trim().ToLowerInvariant(),
+            QualityTier = model.QualityTier?.Trim().ToLowerInvariant(),
+            Attribution = model.Attribution,
+        };
         try
         {
             await File.WriteAllBytesAsync(sidecarTemp, JsonSerializer.SerializeToUtf8Bytes(sidecar, ModelsJsonContext.Default.InstalledModelSidecar), cancellationToken)

@@ -311,6 +311,20 @@
                                   AutomationProperties.Name="Installed models" />
                         <TextBox Text="{Binding Model}" PlaceholderText="model name" AutomationProperties.Name="Model" />
                       </StackPanel>
+                      <StackPanel Spacing="4">
+                        <ToggleSwitch IsChecked="{Binding IsQuality}" OnContent="Quality (TextureDAT2)" OffContent="Quality (TextureDAT2)"
+                                      AutomationProperties.Name="Quality model for colour textures"
+                                      ToolTip.Tip="Upscales colour textures with 4xTextureDAT2_otf: more detail, about 30 times slower. Pays off for close-range groups (armor, weapons, clutter)." />
+                        <TextBlock Text="{Binding $parent[UserControl].((style:StyleWorkspaceViewModel)DataContext).Rules.QualityCostText}" Classes="muted" TextWrapping="Wrap"
+                                   IsVisible="{Binding $parent[UserControl].((style:StyleWorkspaceViewModel)DataContext).Rules.QualityCostText, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                      </StackPanel>
+                      <StackPanel Spacing="4">
+                        <TextBlock Text="Normal-map model" />
+                        <ComboBox ItemsSource="{Binding $parent[UserControl].((style:StyleWorkspaceViewModel)DataContext).Rules.AvailableModels}"
+                                  SelectedItem="{Binding PickedNormalModel}" PlaceholderText="Pick an installed model…" HorizontalAlignment="Stretch"
+                                  AutomationProperties.Name="Installed models for normal maps" />
+                        <TextBox Text="{Binding NormalModel}" PlaceholderText="empty: same as Model" AutomationProperties.Name="Normal-map model" />
+                      </StackPanel>
                       <Grid ColumnDefinitions="*,12,*">
                         <StackPanel Grid.Column="0" Spacing="4">
                           <TextBlock Text="Largest size (px)" />

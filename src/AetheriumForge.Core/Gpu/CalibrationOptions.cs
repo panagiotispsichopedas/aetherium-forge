@@ -50,6 +50,18 @@ public sealed record CalibrationOptions
     /// </summary>
     public double MaxProbeSlowdown { get; init; } = 2.0;
 
+    /// <summary>
+    /// Gets the longest one tile may run (IMPLEMENTATION_GUIDE §9a, "tile calibration by time"). The Windows TDR watchdog resets the device
+    /// when one GPU command runs about 2 s, so a tile that runs longer than this does not fit, whatever its memory. Default 1 s.
+    /// </summary>
+    public TimeSpan MaxTileTime { get; init; } = TimeSpan.FromSeconds(1);
+
+    /// <summary>
+    /// Gets the share of <see cref="MaxTileTime"/> a tile size is planned for before it is tried, when the size is predicted from a
+    /// measured time per pixel (the prediction is approximate, and a run over the watchdog limit loses the device). Default 0.8.
+    /// </summary>
+    public double TileTimeSafety { get; init; } = 0.8;
+
     /// <summary>Gets how often video memory is sampled during a probe run to find its peak usage. Default 5 ms.</summary>
     public TimeSpan MemorySampleInterval { get; init; } = TimeSpan.FromMilliseconds(5);
 
@@ -85,6 +97,12 @@ public sealed record CalibrationOptions
         if (MaxProbeSlowdown < 1 || double.IsNaN(MaxProbeSlowdown))
         {
             throw new ArgumentOutOfRangeException(nameof(MaxProbeSlowdown), MaxProbeSlowdown, "The probe slowdown limit must be at least 1.");
+        }
+
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(MaxTileTime, TimeSpan.Zero, nameof(MaxTileTime));
+        if (TileTimeSafety is <= 0 or > 1 || double.IsNaN(TileTimeSafety))
+        {
+            throw new ArgumentOutOfRangeException(nameof(TileTimeSafety), TileTimeSafety, "The tile time safety must be in (0, 1].");
         }
 
         ArgumentOutOfRangeException.ThrowIfLessThan(EstimatedBytesPerInputPixel, 1, nameof(EstimatedBytesPerInputPixel));

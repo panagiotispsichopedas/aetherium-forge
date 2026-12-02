@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Threading.Channels;
 using AetheriumForge.Core.Common;
+using AetheriumForge.Core.Imaging;
 using AetheriumForge.Core.Jobs;
 using AetheriumForge.Core.Rules;
 using AetheriumForge.Core.Textures;
@@ -683,6 +684,15 @@ public sealed partial class ForgePipeline : IForgePipeline
             run.Abandon(item);
             throw;
         }
+        catch (GpuHangException ex) when (ex.DeviceLost)
+        {
+            // §9a: several textures in a row hung the GPU; the device is gone. The texture is not at fault, so it returns to Queued,
+            // and the fault stops the whole run with the "GPU lost" message.
+            item.Texture?.Dispose();
+            item.Texture = null;
+            run.Abandon(item);
+            throw;
+        }
         catch (Exception ex)
         {
             await HandleFailureAsync(run, item, ex, ct).ConfigureAwait(false);
@@ -710,7 +720,8 @@ public sealed partial class ForgePipeline : IForgePipeline
             return;
         }
 
-        if (item.Attempt < _options.MaxAttempts)
+        // A GPU hang already retried the texture on fresh sessions at smaller tiles (§9a); another attempt would hang the device again.
+        if (item.Attempt < _options.MaxAttempts && exception is not GpuHangException)
         {
             LogJobRetry(exception, path, item.Attempt, _options.MaxAttempts, exception.Message);
             run.LastError = $"{path}: {exception.Message}";

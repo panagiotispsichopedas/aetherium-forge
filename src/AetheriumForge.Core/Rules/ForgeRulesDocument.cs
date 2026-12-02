@@ -64,6 +64,8 @@ internal sealed class GroupRuleDocument
 
     public string? Model { get; set; }
 
+    public string? NormalModel { get; set; }
+
     /// <summary>Gets or sets the legacy group-level normal strength; <see langword="null"/> when omitted. Never written.</summary>
     public double? NormalStrength { get; set; }
 
@@ -80,6 +82,7 @@ internal sealed class GroupRuleDocument
         Cap = rule.Cap,
         MaxFactor = rule.MaxFactor,
         Model = rule.Model,
+        NormalModel = rule.NormalModel,
         Look = rule.ScopeLook is { } look ? LookOverridesDocument.From(look) : null,
     };
 
@@ -106,6 +109,7 @@ internal sealed class GroupRuleDocument
             Cap = Cap,
             MaxFactor = MaxFactor,
             Model = Model!,
+            NormalModel = string.IsNullOrWhiteSpace(NormalModel) ? null : NormalModel,
             NormalStrength = look?.NormalStrength ?? 1.0,
             Look = look,
         };

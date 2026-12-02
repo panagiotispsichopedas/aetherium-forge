@@ -90,7 +90,7 @@
                     <HyperlinkButton Content="{Binding Licence}" NavigateUri="{Binding LicenceUrl}" IsVisible="{Binding HasLicenceUrl}" Padding="0" />
                     <TextBlock Text="{Binding Licence}" IsVisible="{Binding !HasLicenceUrl}" />
                   </Panel>
-                  <TextBlock Grid.Column="5" Text="{Binding StateText}" VerticalAlignment="Center" />
+                  <TextBlock Grid.Column="5" Text="{Binding StateText}" VerticalAlignment="Center" ToolTip.Tip="{Binding WithdrawnHint}" />
                   <StackPanel Grid.Column="6" Orientation="Horizontal" Spacing="6" HorizontalAlignment="Right">
                     <Button Classes="accent" Content="{Binding DownloadLabel}" Command="{Binding DownloadCommand}" IsVisible="{Binding CanDownload}" />
                     <Button Content="Pause" Command="{Binding PauseCommand}" IsVisible="{Binding IsDownloading}" />

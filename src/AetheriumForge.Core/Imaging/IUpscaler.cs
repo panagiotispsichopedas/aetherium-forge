@@ -14,6 +14,12 @@ public interface IUpscaler : IDisposable
     int Scale { get; }
 
     /// <summary>
+    /// Gets a value indicating whether the model is a normal-map model that reads and writes only R and G (<c>rg0</c>, IMPLEMENTATION_GUIDE
+    /// §9a): the caller zeroes B before upscaling a normal map and rebuilds it from R and G afterwards.
+    /// </summary>
+    bool UsesRg0Normals => false;
+
+    /// <summary>
     /// Upscales <paramref name="rgb"/> by <see cref="Scale"/>.
     /// </summary>
     /// <param name="rgb">Three-channel planar input, values 0–1.</param>

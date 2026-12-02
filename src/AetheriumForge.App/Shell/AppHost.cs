@@ -153,7 +153,13 @@ public static class AppHost
         // IStyleSelection is shared with Compare (TryAdd, so whichever block registers it first wins and both get the same instance).
         Microsoft.Extensions.DependencyInjection.Extensions.ServiceCollectionDescriptorExtensions.TryAddSingleton<AetheriumForge.App.Pages.Rules.IStyleSelection, AetheriumForge.App.Pages.Rules.StyleSelection>(services);
         services.AddSingleton<AetheriumForge.App.Pages.Rules.IRulesPageServices, AetheriumForge.App.Pages.Rules.AvaloniaRulesPageServices>();
-        services.AddSingleton<AetheriumForge.App.Pages.Rules.RulesViewModel>();
+        // The app offers, once per project, to switch rules that still use the withdrawn realesrgan-x4plus to the new defaults (§9a).
+        services.AddSingleton(sp =>
+        {
+            var rules = ActivatorUtilities.CreateInstance<AetheriumForge.App.Pages.Rules.RulesViewModel>(sp);
+            rules.OfferModelSwitch = true;
+            return rules;
+        });
         services.AddSingleton<RulesPagePlaceholder>(sp => new RulesPagePlaceholder(sp.GetRequiredService<AetheriumForge.App.Pages.Rules.RulesViewModel>()));
 
         // ── PAGE: Compare (M5) ──

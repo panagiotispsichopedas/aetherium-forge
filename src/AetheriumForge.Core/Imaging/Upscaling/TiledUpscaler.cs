@@ -55,6 +55,9 @@ public sealed partial class TiledUpscaler : IUpscaler
     /// <inheritdoc />
     public int Scale { get; }
 
+    /// <inheritdoc />
+    public bool UsesRg0Normals { get; init; }
+
     /// <summary>
     /// Gets the tile size in use. It starts at <see cref="TilingOptions.TileSize"/> and stays reduced after an out-of-memory fallback.
     /// </summary>

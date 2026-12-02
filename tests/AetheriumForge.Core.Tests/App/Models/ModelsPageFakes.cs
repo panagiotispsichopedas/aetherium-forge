@@ -145,8 +145,8 @@ internal sealed class FakeAdapterProvider(params GpuAdapterInfo[] adapters) : IG
 /// </summary>
 internal sealed class ModelsPageFixture : IDisposable
 {
-    public const string X4Plus = GpuProfiler.StandardTierModelFamily;
-    public const string X4PlusFp16 = GpuProfiler.StandardTierModelFamily + "-fp16";
+    public const string X4Plus = "realesrgan-x4plus";
+    public const string X4PlusFp16 = X4Plus + "-fp16";
     public const string General = GpuProfiler.LowTierModelFamily;
     public const int ChunkSize = 4096;
 

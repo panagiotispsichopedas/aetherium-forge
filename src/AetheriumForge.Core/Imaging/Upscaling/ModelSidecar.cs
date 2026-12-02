@@ -22,6 +22,12 @@ internal sealed record ModelSidecar
 
     /// <summary>Gets the texture kinds the model suits.</summary>
     public IReadOnlyList<string>? RecommendedFor { get; init; }
+
+    /// <summary>Gets the normal-map channel encoding: <c>rg0</c> when the model reads and writes only R and G (§9a).</summary>
+    public string? NormalEncoding { get; init; }
+
+    /// <summary>Gets the quality tier: <c>fast</c> or <c>quality</c> (§9a).</summary>
+    public string? QualityTier { get; init; }
 }
 
 /// <summary>

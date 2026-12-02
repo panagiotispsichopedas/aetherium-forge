@@ -39,6 +39,8 @@ public sealed partial class TextureProcessor
 
     private static readonly char[] PathSeparators = ['\\', '/'];
 
+    private static readonly Func<ILogger, string, IDisposable?> _textureScope = LoggerMessage.DefineScope<string>("Texture {TexturePath}");
+
     private readonly ITextureSource _source;
     private readonly ITextureCodec _codec;
     private readonly Func<string, IUpscaler> _upscalers;
@@ -237,7 +239,12 @@ public sealed partial class TextureProcessor
 
         var clock = Stopwatch.StartNew();
         texture.SourceRgb = LookRenderer.NeedsLanczos(texture.Job.EffectiveLook) ? rgb : null;
-        texture.Rgb = await _upscalers(texture.Job.Model).UpscaleAsync(rgb, progress, pause, cancellationToken).ConfigureAwait(false);
+        // The scope names the texture in the upscaler's logs (a GPU hang logs the adapter, model and tile; §9a).
+        using (_textureScope(_logger, texture.Job.Path))
+        {
+            texture.Rgb = await _upscalers(texture.Job.Model).UpscaleTextureAsync(rgb, texture.Job.Kind, progress, pause, cancellationToken).ConfigureAwait(false);
+        }
+
         texture.UsedModel = true;
         texture.Upscale = clock.Elapsed;
     }
