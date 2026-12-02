@@ -255,6 +255,9 @@ public sealed class TextureProcessorTests : IDisposable
 
         public bool EncodedSrgb { get; private set; }
 
+        public Task EncodeBc7MipChainAsync(IReadOnlyList<RgbaImage> levels, string outputDdsPath, string workFolder, bool srgb, CancellationToken ct = default) =>
+            EncodeBc7Async(levels[0], outputDdsPath, workFolder, srgb, ct);
+
         public Task<RgbaImage> DecodeAsync(string ddsPath, string workFolder, CancellationToken ct = default) => Task.FromResult(decoded);
 
         public async Task EncodeBc7Async(RgbaImage image, string outputDdsPath, string workFolder, bool srgb, CancellationToken ct = default)

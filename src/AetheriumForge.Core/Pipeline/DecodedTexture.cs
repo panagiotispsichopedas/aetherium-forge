@@ -66,6 +66,15 @@ internal sealed class DecodedTexture : IDisposable
     /// <summary>Gets or sets the final image (after post-processing).</summary>
     public RgbaImage? Output { get; set; }
 
+    /// <summary>
+    /// Gets or sets the detail chain the output's lower mips are spliced from (§9a Q3), as the detail source returned it (the job's per-pixel
+    /// look is applied in post-processing); <see langword="null"/> when the job does not splice.
+    /// </summary>
+    public IReadOnlyList<RgbaImage>? DetailLevels { get; set; }
+
+    /// <summary>Gets or sets the full output mip chain (after post-processing); element 0 is <see cref="Output"/>.</summary>
+    public IReadOnlyList<RgbaImage>? OutputLevels { get; set; }
+
     /// <summary>Gets or sets the extract time.</summary>
     public TimeSpan Extract { get; set; }
 
@@ -96,6 +105,8 @@ internal sealed class DecodedTexture : IDisposable
         Alpha = null;
         SourceRgb = null;
         Output = null;
+        DetailLevels = null;
+        OutputLevels = null;
         if (StagingPath is { } staged)
         {
             _deletePath(staged);

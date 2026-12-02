@@ -52,6 +52,9 @@ public sealed record LookOverrides
     /// <summary>Gets the specular scale, or <see langword="null"/> to inherit.</summary>
     public double? SpecularScale { get; init; }
 
+    /// <summary>Gets whether the mip chain keeps the source's detail at distance (<see cref="LookSettings.MipSplice"/>), or <see langword="null"/> to inherit.</summary>
+    public bool? MipSplice { get; init; }
+
     /// <summary>Gets a value indicating whether no control is set.</summary>
     public bool IsEmpty => this == Empty;
 
@@ -78,6 +81,7 @@ public sealed record LookOverrides
             Temperature = settings.Temperature,
             NormalStrength = settings.NormalStrength,
             SpecularScale = settings.SpecularScale,
+            MipSplice = settings.MipSplice,
         };
     }
 
@@ -104,6 +108,7 @@ public sealed record LookOverrides
             Temperature = Temperature ?? parent.Temperature,
             NormalStrength = NormalStrength ?? parent.NormalStrength,
             SpecularScale = SpecularScale ?? parent.SpecularScale,
+            MipSplice = MipSplice ?? parent.MipSplice,
         };
     }
 
@@ -134,6 +139,7 @@ public sealed record LookOverrides
             Temperature = Temperature ?? parent.Temperature,
             NormalStrength = NormalStrength ?? parent.NormalStrength,
             SpecularScale = SpecularScale ?? parent.SpecularScale,
+            MipSplice = MipSplice ?? parent.MipSplice,
         };
     }
 

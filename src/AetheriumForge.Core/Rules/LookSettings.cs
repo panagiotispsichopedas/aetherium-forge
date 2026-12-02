@@ -124,6 +124,13 @@ public sealed record LookSettings
     /// <summary>Gets the specular intensity multiplier ("how shiny"), 0–2, for specular maps and the specular alpha of normal maps.</summary>
     public double SpecularScale { get; init; } = 1.0;
 
+    /// <summary>
+    /// Gets a value indicating whether the output mip chain keeps the source's own detail at distance ("Keep original detail at distance",
+    /// IMPLEMENTATION_GUIDE §9a Q3): mip levels at or below the source size come from the decoded source mips instead of being
+    /// downsampled from the upscale. Default <see langword="true"/>. Applies to every kind and is part of every per-kind hash.
+    /// </summary>
+    public bool MipSplice { get; init; } = true;
+
     /// <summary>Gets a value indicating whether every control is at its neutral value.</summary>
     [JsonIgnore]
     public bool IsNeutral => this == Neutral;
@@ -133,7 +140,7 @@ public sealed record LookSettings
     /// <c>-0</c> written as <c>0</c>) → SHA-256 → the first 16 lowercase hex digits.
     /// </summary>
     /// <remarks>
-    /// <see cref="Denoise"/> is left out while it is not rendered. The job store uses the per-kind <see cref="GetStableHash(TextureKind)"/>.
+    /// <see cref="Denoise"/> is left out while it is not rendered. <see cref="MipSplice"/> is always included. The job store uses the per-kind <see cref="GetStableHash(TextureKind)"/>.
     /// </remarks>
     /// <returns>A 16-character hex string; equal settings always give the same hash, across runs and machines.</returns>
     public string GetStableHash() => Hash(includeAi: true, includeColor: true, includeNormal: true, includeSpecular: true);
@@ -146,8 +153,8 @@ public sealed record LookSettings
     /// The frequency merge (<see cref="SourceAnchor"/> and <see cref="AiStrength"/>) applies to every kind except
     /// <see cref="TextureKind.Parallax"/> (which never runs the model); sharpen and colour
     /// grading to diffuse, glow and backlight; normal strength to <see cref="TextureKind.Normal"/>; specular scale to
-    /// <see cref="TextureKind.Specular"/> and <see cref="TextureKind.Normal"/> (its alpha). <see cref="Denoise"/> is not hashed while it
-    /// is not rendered.
+    /// <see cref="TextureKind.Specular"/> and <see cref="TextureKind.Normal"/> (its alpha); <see cref="MipSplice"/> to every kind.
+    /// <see cref="Denoise"/> is not hashed while it is not rendered.
     /// </remarks>
     /// <param name="kind">The texture kind of the job.</param>
     /// <returns>A 16-character hex string.</returns>
@@ -222,6 +229,8 @@ public sealed record LookSettings
             {
                 writer.WriteNumber("specularScale", Canonical(SpecularScale));
             }
+
+            writer.WriteBoolean("mipSplice", MipSplice);
 
             writer.WriteEndObject();
         }
