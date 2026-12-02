@@ -34,6 +34,13 @@ public static class MipChain
     /// <summary>Levels whose coverage differs from level 0 by at most this much (absolute fraction) keep their alpha unchanged.</summary>
     public const double CoverageTolerance = 0.005;
 
+    /// <summary>
+    /// On coverage-kept levels 1 and below, alpha values closer than this (in 8-bit steps) to the threshold are pushed to the threshold ± this
+    /// value, keeping their side. BC7 alpha error on small levels would otherwise flip them across the threshold (measured: ±9 % coverage on
+    /// 8×8 levels without it).
+    /// </summary>
+    public const int ThresholdMargin = 12;
+
     private const int LinearLutSize = 65536;
 
     private static readonly float[] SrgbToLinearLut = BuildSrgbToLinear();
@@ -69,8 +76,8 @@ public static class MipChain
     /// <param name="options">The filter options.</param>
     /// <param name="detail">
     /// The detail chain to splice (level 0 at the source size, then its mips; may be just level 0), or <see langword="null"/> to generate every
-    /// level from <paramref name="top"/>. A detail chain is used only when it is smaller than <paramref name="top"/> in both dimensions and
-    /// has the same orientation (not larger in either dimension); otherwise it is ignored.
+    /// level from <paramref name="top"/>. A detail chain is used only when it is not larger than <paramref name="top"/> in either dimension,
+    /// smaller in at least one, and has the same aspect ratio (within one pixel of rounding); otherwise it is ignored.
     /// </param>
     /// <returns>The chain; element 0 is <paramref name="top"/> itself.</returns>
     public static IReadOnlyList<RgbaImage> Build(RgbaImage top, MipChainOptions options, IReadOnlyList<RgbaImage>? detail = null)
@@ -84,7 +91,8 @@ public static class MipChain
 
         List<RgbaImage>? details = null;
         if (detail is { Count: > 0 } && detail[0].Width <= top.Width && detail[0].Height <= top.Height
-            && (detail[0].Width < top.Width || detail[0].Height < top.Height))
+            && (detail[0].Width < top.Width || detail[0].Height < top.Height)
+            && SameAspect(detail[0], top))
         {
             details = CompleteChain(detail, options.Kind);
         }
@@ -95,7 +103,7 @@ public static class MipChain
             (int width, int height) = LevelSize(top.Width, top.Height, k);
             if (details is not null && width <= details[0].Width && height <= details[0].Height)
             {
-                RgbaImage spliced = FromDetail(details, width, height);
+                RgbaImage spliced = FromDetail(details, width, height, options.Kind);
                 levels[k] = opaqueTop && !IsOpaque(spliced) ? WithOpaqueAlpha(spliced) : spliced;
             }
             else
@@ -109,7 +117,7 @@ public static class MipChain
             double target = Coverage(top, options.AlphaThreshold);
             for (int k = 1; k < count; k++)
             {
-                levels[k] = ScaleAlphaForCoverage(levels[k], target, options.AlphaThreshold);
+                levels[k] = WithThresholdMargin(ScaleAlphaForCoverage(levels[k], target, options.AlphaThreshold), options.AlphaThreshold);
             }
         }
 
@@ -153,6 +161,11 @@ public static class MipChain
         ArgumentNullException.ThrowIfNull(source);
         int stepX = source.Width > width ? 2 : 1;
         int stepY = source.Height > height ? 2 : 1;
+        if (width < 1 || height < 1 || ((width - 1) * stepX) + stepX > source.Width || ((height - 1) * stepY) + stepY > source.Height)
+        {
+            throw new ArgumentException($"{width}×{height} is not a box step down from {source.Width}×{source.Height}.", nameof(width));
+        }
+
         var target = new RgbaImage(width, height);
         bool color = LookRenderer.IsColorKind(kind);
         bool normal = kind == TextureKind.Normal;
@@ -303,6 +316,26 @@ public static class MipChain
         return scaled;
     }
 
+    private static RgbaImage WithThresholdMargin(RgbaImage level, float threshold)
+    {
+        int reference = AlphaReference(threshold);
+        int below = Math.Max(0, reference - ThresholdMargin);
+        int above = Math.Min(255, reference + ThresholdMargin);
+        RgbaImage? copy = null;
+        byte[] pixels = level.Pixels;
+        for (int i = 3; i < pixels.Length; i += 4)
+        {
+            int alpha = pixels[i];
+            if (alpha > below && alpha < above && alpha != (alpha >= reference ? above : below))
+            {
+                copy ??= new RgbaImage(level.Width, level.Height, (byte[])pixels.Clone());
+                copy.Pixels[i] = (byte)(alpha >= reference ? above : below);
+            }
+        }
+
+        return copy ?? level;
+    }
+
     private static byte ScaleAlpha(byte alpha, double scale) => (byte)Math.Clamp((int)Math.Round(alpha * scale, MidpointRounding.AwayFromZero), 0, 255);
 
     private static int AlphaReference(float threshold) => Math.Clamp((int)MathF.Round(threshold * 255f, MidpointRounding.AwayFromZero), 0, 255);
@@ -321,7 +354,10 @@ public static class MipChain
         return chain;
     }
 
-    private static RgbaImage FromDetail(List<RgbaImage> details, int width, int height)
+    private static bool SameAspect(RgbaImage detail, RgbaImage top) =>
+        Math.Abs(((long)detail.Width * top.Height) - ((long)detail.Height * top.Width)) <= Math.Max(top.Width, top.Height);
+
+    private static RgbaImage FromDetail(List<RgbaImage> details, int width, int height, TextureKind kind)
     {
         // The smallest detail level that still covers the requested size.
         RgbaImage best = details[0];
@@ -339,6 +375,12 @@ public static class MipChain
         }
 
         PlanarImage rgb = ImageOps.Resize(ImageOps.ToPlanarRgb(best), width, height, ResizeFilter.Lanczos3);
+        if (kind == TextureKind.Normal)
+        {
+            // Resampling leaves non-unit vectors (and Lanczos ringing); renormalise like every other normal level.
+            ImageOps.RenormalizeNormals(rgb, 1.0);
+        }
+
         PlanarImage? alpha = ImageOps.ExtractAlpha(best) is { } a ? ImageOps.Resize(a, width, height, ResizeFilter.Bicubic) : null;
         return ImageOps.ToRgba(rgb, alpha);
     }

@@ -39,7 +39,10 @@ public interface ITextureCodec
     /// <summary>
     /// Encodes a ready-made mip chain as one BC7 DDS, keeping every level as given, and moves the result to <paramref name="outputDdsPath"/>.
     /// </summary>
-    /// <remarks>The default encodes only level 0 through <see cref="EncodeBc7Async"/> (for test doubles).</remarks>
+    /// <remarks>
+    /// The default encodes only level 0 through <see cref="EncodeBc7Async"/> and drops the other levels; it exists for test doubles.
+    /// Every production codec must override it (<see cref="Texconv"/> does).
+    /// </remarks>
     /// <param name="levels">The chain, level 0 first.</param>
     /// <param name="outputDdsPath">Final output path; directories are created.</param>
     /// <param name="workFolder">Folder for temporary files.</param>

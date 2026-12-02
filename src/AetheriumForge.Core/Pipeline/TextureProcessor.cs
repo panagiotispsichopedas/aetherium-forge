@@ -286,7 +286,7 @@ public sealed partial class TextureProcessor
         // The codec may cross volumes into the staging file (a copy, not atomic); only the final same-volume move commits.
         var staged = Path.Combine(staging, $"{Path.GetFileName(texture.WorkFolder)}.dds");
         texture.StagingPath = staged;
-        var levels = texture.OutputLevels ?? MipChain.Build(output, MipOptions(texture.Job, texture.HadAlpha));
+        var levels = texture.OutputLevels ?? throw new InvalidOperationException("The texture has no mip chain; post-process it first.");
         await _codec.EncodeBc7MipChainAsync(levels, staged, texture.WorkFolder, Texconv.IsSrgbFormat(texture.SourceDxgiFormat), cancellationToken).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
 

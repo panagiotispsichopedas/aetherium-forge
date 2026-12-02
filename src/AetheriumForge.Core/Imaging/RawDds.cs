@@ -243,7 +243,7 @@ public static class RawDds
         }
 
         int pitch = checked(top.Width * 4);
-        byte[] data = new byte[checked(Dx10DataOffset + (int)total)];
+        byte[] data = new byte[checked(Dx10DataOffset + checked((int)total))];
         Span<byte> span = data;
 
         BinaryPrimitives.WriteUInt32LittleEndian(span, Magic);

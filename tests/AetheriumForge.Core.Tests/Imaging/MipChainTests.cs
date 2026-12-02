@@ -136,7 +136,7 @@ public sealed class MipChainTests
     public void Build_AlphaTested_KeepsCoverageWithinTwoPercentAtEveryLevel()
     {
         // Arrange: thin cut-out strands, which plain box filtering thins out at distance.
-        RgbaImage top = Strands(256, 256);
+        RgbaImage top = Foliage(256, 256);
         double reference = MipChain.Coverage(top, MipChain.DefaultAlphaThreshold);
 
         // Act
@@ -148,10 +148,24 @@ public sealed class MipChainTests
     }
 
     [Fact]
+    public void Build_AlphaTested_PushesNearThresholdAlphaAwayFromThreshold()
+    {
+        // Arrange
+        RgbaImage top = Foliage(256, 256);
+
+        // Act
+        IReadOnlyList<RgbaImage> levels = MipChain.Build(top, new MipChainOptions(TextureKind.Diffuse, PreserveCoverage: true));
+
+        // Assert: below level 0 no alpha sits within the BC7-safety margin of 128 (only 116 or 140 at the margin edges).
+        int[] near = [.. levels.Skip(1).SelectMany(l => l.Pixels.Where((_, i) => i % 4 == 3)).Select(a => (int)a).Where(a => a > 116 && a < 140)];
+        Assert.Empty(near);
+    }
+
+    [Fact]
     public void Build_AlphaTestedWithoutCoverage_LosesCoverage()
     {
         // Arrange
-        RgbaImage top = Strands(256, 256);
+        RgbaImage top = Foliage(256, 256);
         double reference = MipChain.Coverage(top, MipChain.DefaultAlphaThreshold);
 
         // Act
@@ -165,8 +179,8 @@ public sealed class MipChainTests
     public void Build_AlphaTestedSplicedLevels_KeepCoverage()
     {
         // Arrange: the vanilla mips have lost coverage (a faded vanilla chain); level 0 keeps full strands.
-        RgbaImage top = Strands(128, 128);
-        RgbaImage vanilla = Strands(32, 32);
+        RgbaImage top = Foliage(128, 128);
+        RgbaImage vanilla = Foliage(32, 32);
         double reference = MipChain.Coverage(top, MipChain.DefaultAlphaThreshold);
 
         // Act
@@ -240,7 +254,7 @@ public sealed class MipChainTests
         return chain;
     }
 
-    private static RgbaImage Strands(int width, int height)
+    private static RgbaImage Foliage(int width, int height)
     {
         var image = new RgbaImage(width, height);
         for (int y = 0; y < height; y++)
