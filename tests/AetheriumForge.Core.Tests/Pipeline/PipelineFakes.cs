@@ -45,6 +45,10 @@ internal sealed class PipelineFakeSource : ITextureSource
 /// <summary>Decodes to a solid 8×8 image and "encodes" by writing a temp file in the work folder and moving it into place.</summary>
 internal sealed class PipelineFakeCodec : ITextureCodec
 {
+    /// <summary>Encodes level 0 only (test double).</summary>
+    public Task EncodeBc7MipChainAsync(IReadOnlyList<RgbaImage> levels, string outputDdsPath, string workFolder, bool srgb, CancellationToken ct = default) =>
+        EncodeBc7Async(levels[0], outputDdsPath, workFolder, srgb, ct);
+
     public static readonly byte[] EncodedBytes = "DDS fake"u8.ToArray();
 
     public TimeSpan DecodeDelay { get; init; }

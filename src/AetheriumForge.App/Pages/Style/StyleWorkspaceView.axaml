@@ -381,6 +381,10 @@
 
               <TextBlock Classes="section" Text="Surface" />
               <ItemsControl ItemsSource="{Binding SurfaceControls}" ItemTemplate="{StaticResource LookRow}" />
+
+              <TextBlock Classes="section" Text="Distance" />
+              <CheckBox Content="Keep original detail at distance" IsChecked="{Binding MipSplice}" AutomationProperties.Name="Keep original detail at distance"
+                        ToolTip.Tip="Far-away mip levels use the original texture's own mips instead of shrinking the upscale, so surfaces keep their detail at normal viewing distance. Not shown in the preview." />
             </StackPanel>
           </ScrollViewer>
         </TabItem>

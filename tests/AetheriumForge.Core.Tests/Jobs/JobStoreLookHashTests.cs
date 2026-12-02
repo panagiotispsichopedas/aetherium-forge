@@ -171,6 +171,22 @@ public sealed class JobStoreLookHashTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task FindDoneLookChangesAsync_PreMipSpliceHash_IsReportedForConfirmAndJobStaysDone()
+    {
+        // Arrange: a job finished before Q3, so its recorded hash lacks mipSplice; the rules themselves are unchanged.
+        JobStore store = await OpenAsync();
+        long id = await InsertAsync(store, @"textures\clutter\hay.dds");
+        await store.MarkDoneAsync(id, 1, "971652fd19d635bf", Ct);
+        var rules = new ForgeRules { Groups = [new GroupRule { Name = "Clutter", Model = "m" }] };
+
+        // Act
+        IReadOnlySet<long> changed = await RulesApplier.FindDoneLookChangesAsync(store, rules, rules, Ct);
+
+        // Assert: offered to the "finished textures would change" confirm, and nothing re-queued on its own.
+        Assert.Equal((true, JobState.Done), (changed.Contains(id), (await AllJobsAsync(store)).Single().State));
+    }
+
+    [Fact]
     public async Task FindDoneWithDifferentLookAsync_NormalStrengthChanged_ReturnsOnlyNormalMaps()
     {
         // Arrange: both jobs finished with the neutral look; then the group's normal strength changes.
