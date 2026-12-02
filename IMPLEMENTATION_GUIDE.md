@@ -292,7 +292,8 @@ Each group can carry an optional `look` block that steers how the output looks. 
   "denoise": null,
   "brightness": 0.0, "contrast": 1.0, "gamma": 1.0, "saturation": 1.0, "temperature": 0.0,
   "normalStrength": 1.0,
-  "specularScale": 1.0
+  "specularScale": 1.0,
+  "mipSplice": true
 }
 ```
 
@@ -304,8 +305,9 @@ Each group can carry an optional `look` block that steers how the output looks. 
 | `brightness` (−1–1), `contrast` (0.5–2), `gamma` (0.5–2), `saturation` (0–2), `temperature` (−1–1, cool to warm) | diffuse, glow, backlight only | Colour grading in linear light after resizing. Never applied to normal, specular, mask or parallax maps, which encode data, not colour. |
 | `normalStrength` (0–4) | normal maps | "How 3D": scales the XY of tangent-space normals before renormalising (§10 step 6). Replaces the group-level `normalStrength`, which stays as an alias for compatibility: a `look` without `normalStrength` takes the group value, and when both are present `look.normalStrength` wins. Both are range-checked. |
 | `specularScale` (0–2) | specular maps and the specular alpha of normal maps | "How shiny": scales specular intensity, clamped to 0–1. |
+| `mipSplice` (true/false, default true) | all kinds | "Keep original detail at distance": mip levels at or below the source size come from the source's own mips (§9a Q3, §10 step 7). |
 
-Order in §10: upscale → AI-strength blend → resize → sharpen → colour grading (colour kinds) → normal strength (normals) → specular scale → merge alpha → encode.
+Order in §10: upscale → AI-strength blend → resize → sharpen → colour grading (colour kinds) → normal strength (normals) → specular scale → merge alpha → mip chain (§9a Q3) → encode.
 
 The look block is part of the rules JSON, so it is saved with the project and exported with the rules. Values outside these ranges are rejected when the rules are loaded. The job store records a hash of the effective look per job, covering only the controls that apply to the job's kind (and not `denoise` while it is not rendered), so editing one control does not mark unrelated kinds as changed. Changing a group's look re-queues its finished jobs only when the user confirms ("Apply to finished textures?").
 
@@ -488,7 +490,23 @@ The encode stage stops using `texconv -m 0` and builds the mip chain itself.
 - Encode with BC7 and assemble one DDS with the full chain. Prefer a single texconv call on an uncompressed DDS that already has its mips. Otherwise encode level by level and write the DDS in `RawDds`.
 - Follow texconv's layout exactly for non-square textures and for levels below 4×4.
 
-**Setting:** per-group `mipSplice`, shown as "Keep original detail at distance", default on. It is part of the output hash.
+**Setting:** `mipSplice`, shown as "Keep original detail at distance" (Style → Look → Distance), default on.
+
+- It lives in the look block (`"look": { "mipSplice": false }`). So it is set per group, and like any look control it can also be set at the All and This-texture scopes.
+- It is part of every kind's look hash. This is a deliberate one-time change: the neutral hash goes from `971652fd19d635bf` to `e208484cc3ef5d1f` (pinned in `LookSettingsTests`), because default-on really changes the output.
+  - After the upgrade, every job finished before Q3 has a stale hash. Nothing re-encodes on its own: the pipeline only processes Queued jobs.
+  - The next Rules Apply or Look Apply lists those jobs in "N finished textures would change. Re-queue them?" (Rules) or "Apply look" (Style). The user decides; "keep" leaves them Done with their old output.
+- It does not change the 2D/3D previews, which show level 0.
+
+**As built** (details in §10 steps 7–8):
+
+- `MipChain.Build` (Core `Imaging/MipChain`) builds the chain. `IMipDetailSource` (default `VanillaMipDetailSource`) is the pluggable splice source that Q6 will replace; `TextureProcessor` takes it as an optional constructor argument.
+- `ITextureCodec` gains `DecodeMipChainAsync` and `EncodeBc7MipChainAsync`. The default decode returns level 0 only; the default encode accepts only a single level and throws `NotSupportedException` for a longer chain, so a codec can never silently drop levels. `RawDds` reads and writes whole chains.
+- texconv keeps an input's stored mips when `-m` equals the input's level count. This was checked with the bundled texconv 2026.5.8.1, also with `-keepcoverage`. So the encode is a single texconv call and the layout is texconv's own.
+  - Every chain encode is verified: the output must be a DX10 BC7 DDS with the supplied size and level count, and exactly the bytes of a BC7 chain of those level sizes. Otherwise it fails with `TexconvException` and nothing is committed.
+  - Temp folders are deleted on success, failure and cancellation.
+- Memory: the decoded source chain (source size, about 1/16 of the output's pixels) is held from decode to post-process; the look is applied to it there, just before the chain is built, and both are released right after. Coverage is kept by our own alpha scaling, not by `-keepcoverage`.
+- Measuring "at distance" after Q3: read the stored mip at the vanilla size from the output DDS. Box-halving level 0 no longer emulates what the game shows.
 
 **Done when:**
 
@@ -520,8 +538,13 @@ The encode stage stops using `texconv -m 0` and builds the mip chain itself.
 5. **Resize** to the target size (Lanczos/Mitchell) and keep the aspect ratio.
 6. **Normal maps:** convert RGB to a vector `v = rgb/127.5 − 1`, multiply XY by the group's normal strength, clamp Z to at least 0.05, normalise, and convert back. Never feed alpha (specular) through the AI; upscale it with bicubic.
    - **Look** (§8): apply the group's look controls in the order given there (AI-strength blend, sharpen, colour grading, specular scale). With the neutral defaults this step changes nothing.
-7. **Merge alpha** (resized with bicubic) if it was kept.
-8. **Encode:** `texconv -nologo -y -f BC7_UNORM -m 0 -o <tmpOut> <file.png>` (BC7 is GPU-accelerated by default; `-gpu N` selects the adapter, `-nogpu` is the fallback).
+7. **Merge alpha** (resized with bicubic) if it was kept, then **build the mip chain** (§9a Q3, `Imaging/MipChain`):
+   - Full D3D chain down to 1×1: level `k` is `max(1, w>>k) × max(1, h>>k)`, so a non-square texture keeps halving its long side after the short side reaches 1.
+   - Levels larger than the source (in either dimension) are box-downsampled from the previous level: in linear light for colour kinds (diffuse, glow, backlight), as renormalised vectors for normal maps, plain values otherwise.
+   - With `look.mipSplice` on (the default), levels at or below the source size come from the `IMipDetailSource`. By default that is the source's own mips, decoded with `-m <source mip count>` so texconv neither drops nor invents mips. Missing source mips are generated from the last one with the same box filter; an output level that matches no source size is resampled (Lanczos-3) from the next larger one. The look's per-pixel controls (colour grading, normal strength, specular scale) are applied to the spliced levels so they match level 0; AI strength and sharpening are not. An opaque output forces opaque spliced levels.
+   - With `mipSplice` off, every level is box-downsampled from the output.
+   - Alpha-tested diffuse maps (diffuse with kept alpha) keep level 0's coverage at threshold 0.5 on every level: each level's alpha is scaled (the DirectXTex `ScaleMipMapsAlphaForCoverage` approach); a level already within 0.5 % is not scaled. Tied alpha values make scaling jump by several pixels on small levels (doll_d 16×16: +3 %), so exactly `round(coverage × pixels)` pixels are then made to pass by flipping the ones nearest the threshold. Finally alphas within 24 steps of the threshold are pushed to 104 or 152, keeping their side, because BC7 alpha error otherwise flips them on small levels (hay01: −8.8 % at 8×8; doll_d +3 % at 16×16 with a margin of 12).
+8. **Encode:** write the chain as one uncompressed DX10 DDS holding every level, then run `texconv -nologo -y -f BC7_UNORM -m <level count> -dx10 -o <tmpOut> <chain.dds>`. Asking for exactly the input's level count makes texconv compress the stored mips instead of regenerating them (it regenerates only when the count differs). One call gives one DDS in texconv's own layout, including the 4×4-padded BC7 blocks of the tail levels. BC7 is GPU-accelerated by default; `-gpu N` selects the adapter, `-nogpu` is the fallback. sRGB sources keep `BC7_UNORM_SRGB` with a matching intermediate tag, as before.
 9. **Commit atomically:** move the finished DDS from `tmpOut` to `output\textures\...`, then mark the job **Done** in the database. **Only this step makes an item count as finished.**
 
 ---

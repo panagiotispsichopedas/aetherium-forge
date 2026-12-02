@@ -9,7 +9,7 @@ namespace AetheriumForge.Core.Pipeline;
 
 /// <summary>
 /// Processes one texture end to end (IMPLEMENTATION_GUIDE §10): extract → decode → split alpha → upscale →
-/// resize → normal renormalisation → merge alpha → BC7 encode → atomic commit.
+/// resize → normal renormalisation → merge alpha → mip chain → BC7 encode → atomic commit.
 /// </summary>
 /// <remarks>
 /// <para>Rules that mirror the reference prototype:</para>
@@ -20,6 +20,9 @@ namespace AetheriumForge.Core.Pipeline;
 /// <item>The group's look (§8, <see cref="TextureJob.Look"/>) is applied by <see cref="LookRenderer"/> after resizing; a Lanczos upscale of the
 /// source is computed only when the look's AI strength is below 1. A neutral look gives exactly the M2 output.</item>
 /// <item>Parallax/height maps (<see cref="TextureKind.Parallax"/>) and jobs without a model skip the model and use Lanczos-3 only (§8).</item>
+/// <item>The mip chain is built here, not by texconv (§9a Q3, <see cref="MipChain"/>): levels larger than the source are box-downsampled
+/// from the output; with <see cref="LookSettings.MipSplice"/> on, levels at or below the source size come from the
+/// <see cref="IMipDetailSource"/> (by default the decoded source mips), with the look's per-pixel controls applied.</item>
 /// </list>
 /// <para>The output file appears only when it is complete: the encoder writes the finished file into the hidden staging folder
 /// <c>&lt;outputRoot&gt;\.aetherium-tmp\</c> (<see cref="StagingFolderName"/>), which is on the output's own volume, and a
@@ -41,6 +44,7 @@ public sealed partial class TextureProcessor
     private readonly Func<string, IUpscaler> _upscalers;
     private readonly string _outputRoot;
     private readonly string _workRoot;
+    private readonly IMipDetailSource _mipDetail;
     private readonly ILogger<TextureProcessor> _logger;
 
     /// <summary>
@@ -52,7 +56,8 @@ public sealed partial class TextureProcessor
     /// <param name="outputRoot">Mod output folder; textures go to <c>&lt;outputRoot&gt;\textures\...</c>.</param>
     /// <param name="workRoot">Folder for temporary files.</param>
     /// <param name="logger">Logger; <see langword="null"/> disables logging.</param>
-    public TextureProcessor(ITextureSource source, ITextureCodec codec, Func<string, IUpscaler> upscalers, string outputRoot, string workRoot, ILogger<TextureProcessor>? logger = null)
+    /// <param name="mipDetail">Supplies the chain spliced into the output's lower mips; <see langword="null"/> uses <see cref="VanillaMipDetailSource"/>.</param>
+    public TextureProcessor(ITextureSource source, ITextureCodec codec, Func<string, IUpscaler> upscalers, string outputRoot, string workRoot, ILogger<TextureProcessor>? logger = null, IMipDetailSource? mipDetail = null)
     {
         ArgumentNullException.ThrowIfNull(source);
         ArgumentNullException.ThrowIfNull(codec);
@@ -65,6 +70,7 @@ public sealed partial class TextureProcessor
         _upscalers = upscalers;
         _outputRoot = outputRoot;
         _workRoot = workRoot;
+        _mipDetail = mipDetail ?? VanillaMipDetailSource.Instance;
         _logger = logger ?? NullLogger<TextureProcessor>.Instance;
     }
 
@@ -181,7 +187,18 @@ public sealed partial class TextureProcessor
 
             // 2. Decode
             await pause.WaitWhilePausedAsync(cancellationToken).ConfigureAwait(false);
-            var decoded = await _codec.DecodeAsync(sourcePath, work, cancellationToken).ConfigureAwait(false);
+            RgbaImage decoded;
+            if (job.EffectiveLook.MipSplice)
+            {
+                var levels = await _codec.DecodeMipChainAsync(sourcePath, work, cancellationToken).ConfigureAwait(false);
+                decoded = levels[0];
+                // Kept as decoded (source size, about 1/16 of the output's pixels); the look is applied in PostProcess, just before the chain is built.
+                texture.DetailLevels = _mipDetail.GetLevels(job, levels) is { Count: > 0 } detail ? detail : null;
+            }
+            else
+            {
+                decoded = await _codec.DecodeAsync(sourcePath, work, cancellationToken).ConfigureAwait(false);
+            }
 
             // 3. Split
             texture.SourceWidth = decoded.Width;
@@ -226,9 +243,10 @@ public sealed partial class TextureProcessor
     }
 
     /// <summary>
-    /// Stages 5–7: resizes to the target size, applies the look (normal renormalisation included) and merges alpha (CPU).
+    /// Stages 5–7: resizes to the target size, applies the look (normal renormalisation included), merges alpha and builds the mip
+    /// chain (CPU).
     /// </summary>
-    /// <param name="texture">The texture; its planes are released and <see cref="DecodedTexture.Output"/> is set.</param>
+    /// <param name="texture">The texture; its planes are released and <see cref="DecodedTexture.Output"/> and <see cref="DecodedTexture.OutputLevels"/> are set.</param>
     /// <exception cref="InvalidOperationException"><paramref name="texture"/> has no RGB planes.</exception>
     internal static void PostProcess(DecodedTexture texture)
     {
@@ -237,6 +255,9 @@ public sealed partial class TextureProcessor
 
         var clock = Stopwatch.StartNew();
         texture.Output = PostProcess(texture.Job, rgb, texture.Alpha, texture.SourceRgb);
+        var detail = texture.DetailLevels is { } raw ? PrepareDetailLevels(texture.Job, raw) : null;
+        texture.DetailLevels = null;
+        texture.OutputLevels = MipChain.Build(texture.Output, MipOptions(texture.Job, texture.HadAlpha), detail);
         texture.Rgb = null;
         texture.Alpha = null;
         texture.SourceRgb = null;
@@ -267,7 +288,8 @@ public sealed partial class TextureProcessor
         // The codec may cross volumes into the staging file (a copy, not atomic); only the final same-volume move commits.
         var staged = Path.Combine(staging, $"{Path.GetFileName(texture.WorkFolder)}.dds");
         texture.StagingPath = staged;
-        await _codec.EncodeBc7Async(output, staged, texture.WorkFolder, Texconv.IsSrgbFormat(texture.SourceDxgiFormat), cancellationToken).ConfigureAwait(false);
+        var levels = texture.OutputLevels ?? throw new InvalidOperationException("The texture has no mip chain; post-process it first.");
+        await _codec.EncodeBc7MipChainAsync(levels, staged, texture.WorkFolder, Texconv.IsSrgbFormat(texture.SourceDxgiFormat), cancellationToken).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
 
         var targetFolder = Path.GetDirectoryName(texture.OutputPath);
@@ -304,6 +326,49 @@ public sealed partial class TextureProcessor
         var resizedAlpha = alpha is null ? null : ImageOps.Resize(alpha, job.TargetWidth, job.TargetHeight, ResizeFilter.Bicubic);
 
         return LookRenderer.Render(new LookInput(resized, lanczos, resizedAlpha, job.Kind), look);
+    }
+
+    /// <summary>
+    /// Gets the mip filter options for a job: alpha-tested coverage is kept for diffuse maps whose alpha was kept (normal-map alpha is
+    /// specular, and other kinds carry no cut-out).
+    /// </summary>
+    /// <param name="job">The job.</param>
+    /// <param name="hadAlpha">Whether the source alpha was kept.</param>
+    /// <returns>The options.</returns>
+    internal static MipChainOptions MipOptions(TextureJob job, bool hadAlpha) =>
+        new(job.Kind, PreserveCoverage: hadAlpha && job.Kind == TextureKind.Diffuse);
+
+    /// <summary>
+    /// Applies the per-pixel part of the job's look (colour grading, normal strength, specular scale) to each detail level, so the spliced
+    /// mips match the processed level 0. AI strength and sharpening do not apply at the source size. A level is returned unchanged when
+    /// nothing applies; normal maps are renormalised only when their strength or specular scale is not neutral.
+    /// </summary>
+    /// <param name="job">The job.</param>
+    /// <param name="levels">The detail chain.</param>
+    /// <returns>The prepared chain.</returns>
+    internal static IReadOnlyList<RgbaImage> PrepareDetailLevels(TextureJob job, IReadOnlyList<RgbaImage> levels)
+    {
+        ArgumentNullException.ThrowIfNull(job);
+        ArgumentNullException.ThrowIfNull(levels);
+
+        LookSettings look = job.EffectiveLook with { AiStrength = 1.0, Sharpen = SharpenSettings.None };
+        bool colorGrade = LookRenderer.IsColorKind(job.Kind)
+            && (look.Brightness != 0.0 || look.Contrast != 1.0 || look.Gamma != 1.0 || look.Saturation != 1.0 || look.Temperature != 0.0);
+        bool normal = job.Kind == TextureKind.Normal && (look.NormalStrength != 1.0 || look.SpecularScale != 1.0);
+        bool specular = job.Kind == TextureKind.Specular && look.SpecularScale != 1.0;
+        if (!colorGrade && !normal && !specular)
+        {
+            return levels;
+        }
+
+        var prepared = new RgbaImage[levels.Count];
+        for (int k = 0; k < levels.Count; k++)
+        {
+            var rgb = ImageOps.ToPlanarRgb(levels[k]);
+            prepared[k] = LookRenderer.Render(new LookInput(rgb, rgb, ImageOps.ExtractAlpha(levels[k]), job.Kind), look);
+        }
+
+        return prepared;
     }
 
     private static PlanarImage ResizeTo(PlanarImage image, int width, int height, ResizeFilter filter) =>

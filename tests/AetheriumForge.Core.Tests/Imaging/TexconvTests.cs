@@ -1,4 +1,5 @@
 using AetheriumForge.Core.Imaging;
+using AetheriumForge.Core.Textures;
 using Microsoft.Extensions.Logging;
 
 namespace AetheriumForge.Core.Tests.Imaging;
@@ -238,6 +239,59 @@ public sealed class TexconvTests
 
         // Assert
         Assert.True(DateTime.UtcNow - started < TimeSpan.FromSeconds(20));
+    }
+
+    [Fact]
+    public async Task EncodeBc7MipChainAsync_OutputNotTheSuppliedChain_ThrowsAndCleansTemp()
+    {
+        // Arrange: the fake copies its uncompressed input, so the output is not a BC7 chain.
+        using var folder = new TempFolder();
+        var texconv = new Texconv(new TexconvOptions { ExecutablePath = WriteScript(folder, "copy.cmd", FakeGpuFailingScript), UseGpu = false });
+        IReadOnlyList<RgbaImage> levels = MipChain.Build(ImagingTestData.Noise(8, 4), new MipChainOptions(TextureKind.Diffuse));
+        string work = Path.Combine(folder.Path, "work");
+        string output = Path.Combine(folder.Path, "o.dds");
+
+        // Act
+        await Assert.ThrowsAsync<TexconvException>(() => texconv.EncodeBc7MipChainAsync(levels, output, work, srgb: false, TestContext.Current.CancellationToken));
+
+        // Assert: nothing committed and no temp folder left.
+        Assert.Equal((false, 0), (File.Exists(output), Directory.GetFileSystemEntries(work).Length));
+    }
+
+    [Fact]
+    public async Task EncodeBc7MipChainAsync_Cancelled_KillsAndCleansTemp()
+    {
+        // Arrange
+        using var folder = new TempFolder();
+        var texconv = new Texconv(new TexconvOptions { ExecutablePath = WriteScript(folder, "slow.cmd", FakeSlowScript), UseGpu = false });
+        IReadOnlyList<RgbaImage> levels = MipChain.Build(ImagingTestData.Noise(8, 8), new MipChainOptions(TextureKind.Diffuse));
+        string work = Path.Combine(folder.Path, "work");
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        cts.CancelAfter(TimeSpan.FromMilliseconds(500));
+
+        // Act
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => texconv.EncodeBc7MipChainAsync(levels, Path.Combine(folder.Path, "o.dds"), work, srgb: false, cts.Token));
+
+        // Assert
+        Assert.Empty(Directory.GetFileSystemEntries(work));
+    }
+
+    [Fact]
+    public async Task VerifyEncodedChainAsync_MatchingBc7Chain_Passes()
+    {
+        // Arrange: a BC7 header with the exact data size of an 8×2 chain: 8×2, 4×1, 2×1, 1×1 = 2 + 1 + 1 + 1 blocks.
+        using var folder = new TempFolder();
+        IReadOnlyList<RgbaImage> levels = MipChain.Build(ImagingTestData.Noise(8, 2), new MipChainOptions(TextureKind.Diffuse));
+        byte[] dds = RawDds.Write(levels, srgb: false)[..148];
+        System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(dds.AsSpan(128), 98);
+        string path = Path.Combine(folder.Path, "bc7.dds");
+        await File.WriteAllBytesAsync(path, [.. dds, .. new byte[(2 + 1 + 1 + 1) * 16]], TestContext.Current.CancellationToken);
+
+        // Act
+        Exception? error = await Record.ExceptionAsync(() => Texconv.VerifyEncodedChainAsync(path, levels, srgb: false, TestContext.Current.CancellationToken));
+
+        // Assert
+        Assert.Null(error);
     }
 
     private static string WriteScript(TempFolder folder, string name, string content)
