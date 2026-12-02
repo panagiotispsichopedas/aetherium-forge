@@ -71,6 +71,22 @@ public sealed partial class LookPanelViewModel : ObservableObject
     /// <summary>Gets whether the denoise slider applies (never yet: it needs a denoise model).</summary>
     public bool IsDenoiseEnabled => LookControls.AppliesTo(LookControl.Denoise, Kind, UsesModel);
 
+    /// <summary>
+    /// Gets or sets "Keep original detail at distance" (<see cref="LookSettings.MipSplice"/>, §9a Q3) at the edited scope. Reads the scope's own
+    /// value, else the inherited one; setting it stores the value at the edited scope.
+    /// </summary>
+    public bool MipSplice
+    {
+        get => _working[Scope].MipSplice ?? InheritedMipSplice();
+        set
+        {
+            if (value != MipSplice || _working[Scope].MipSplice is null)
+            {
+                SetWorking(_working[Scope] with { MipSplice = value });
+            }
+        }
+    }
+
     /// <summary>Gets the denoise tooltip.</summary>
     public string DenoiseTooltip { get; } = LookControls.DenoiseTooltip;
 
@@ -132,7 +148,7 @@ public sealed partial class LookPanelViewModel : ObservableObject
     public void ApplyPreset(LookSettings look)
     {
         ArgumentNullException.ThrowIfNull(look);
-        SetWorking(LookOverrides.From(look) with { Denoise = null });
+        SetWorking(LookOverrides.From(look) with { Denoise = null, MipSplice = _working[Scope].MipSplice });
     }
 
     /// <summary>Replaces the edited scope's working overrides (Undo).</summary>
@@ -191,6 +207,13 @@ public sealed partial class LookPanelViewModel : ObservableObject
         _ => "Colour grading in linear light (colour maps only).",
     };
 
+    private bool InheritedMipSplice() => Scope switch
+    {
+        LookScope.Texture => LookLayers.Resolve(_working[LookScope.All], _working[LookScope.Group], null).MipSplice,
+        LookScope.Group => LookLayers.Resolve(_working[LookScope.All], null, null).MipSplice,
+        _ => LookSettings.Neutral.MipSplice,
+    };
+
     private void SetWorking(LookOverrides overrides)
     {
         if (overrides.Equals(_working[Scope]))
@@ -223,6 +246,7 @@ public sealed partial class LookPanelViewModel : ObservableObject
         }
 
         OnPropertyChanged(nameof(IsDenoiseEnabled));
+        OnPropertyChanged(nameof(MipSplice));
         RaiseDirty();
     }
 

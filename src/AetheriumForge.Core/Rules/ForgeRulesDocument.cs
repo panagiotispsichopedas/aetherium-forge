@@ -137,6 +137,8 @@ internal sealed class LookOverridesDocument
 
     public double? SpecularScale { get; set; }
 
+    public bool? MipSplice { get; set; }
+
     public static LookOverridesDocument From(LookOverrides look) => new()
     {
         AiStrength = look.AiStrength,
@@ -149,6 +151,7 @@ internal sealed class LookOverridesDocument
         Temperature = look.Temperature,
         NormalStrength = look.NormalStrength,
         SpecularScale = look.SpecularScale,
+        MipSplice = look.MipSplice,
     };
 
     public LookOverrides ToOverrides() => new()
@@ -164,6 +167,7 @@ internal sealed class LookOverridesDocument
         Temperature = Temperature,
         NormalStrength = NormalStrength,
         SpecularScale = SpecularScale,
+        MipSplice = MipSplice,
     };
 }
 

@@ -40,6 +40,8 @@ public static class RawDds
     private const uint PixelFormatRgb = 0x40;
 
     private const uint CapsTexture = 0x1000;
+    private const uint CapsComplex = 0x8;
+    private const uint CapsMipMap = 0x400000;
     private const uint ResourceDimensionTexture2D = 3;
 
     /// <summary>
@@ -51,7 +53,31 @@ public static class RawDds
     /// The data is not a DDS file, is truncated, or has a pixel format other than DX10 R8G8B8A8_UNORM(_SRGB) or a legacy
     /// 32-bit RGB(A) mask layout with byte-aligned masks.
     /// </exception>
-    public static RgbaImage Read(ReadOnlySpan<byte> dds)
+    public static RgbaImage Read(ReadOnlySpan<byte> dds) => ReadLevels(dds, maxLevels: 1)[0];
+
+    /// <summary>
+    /// Reads every mip level of an uncompressed 32-bit DDS image (the first image of an array or cube map).
+    /// </summary>
+    /// <param name="dds">The whole DDS file.</param>
+    /// <returns>The mip chain, level 0 first; a file without a mip count holds one level.</returns>
+    /// <exception cref="InvalidDataException">The data is not a supported uncompressed DDS image or a level is truncated.</exception>
+    public static IReadOnlyList<RgbaImage> ReadMipChain(ReadOnlySpan<byte> dds) => ReadLevels(dds, int.MaxValue);
+
+    /// <summary>
+    /// Reads every mip level of an uncompressed 32-bit DDS file.
+    /// </summary>
+    /// <param name="path">The DDS file path.</param>
+    /// <param name="ct">Cancels the read.</param>
+    /// <returns>The mip chain, level 0 first.</returns>
+    /// <exception cref="InvalidDataException">The file is not a supported uncompressed DDS image.</exception>
+    public static async Task<IReadOnlyList<RgbaImage>> ReadMipChainAsync(string path, CancellationToken ct = default)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(path);
+        byte[] data = await File.ReadAllBytesAsync(path, ct).ConfigureAwait(false);
+        return ReadMipChain(data);
+    }
+
+    private static List<RgbaImage> ReadLevels(ReadOnlySpan<byte> dds, int maxLevels)
     {
         if (dds.Length < LegacyDataOffset || BinaryPrimitives.ReadUInt32LittleEndian(dds) != Magic)
         {
@@ -65,8 +91,13 @@ public static class RawDds
             throw new InvalidDataException($"Invalid DDS dimensions {width}×{height}.");
         }
 
+        uint headerFlags = BinaryPrimitives.ReadUInt32LittleEndian(dds[8..]);
+        int mipCount = (headerFlags & FlagMipMapCount) != 0 ? Math.Max(1, BinaryPrimitives.ReadInt32LittleEndian(dds[28..])) : 1;
+        int levels = Math.Min(Math.Min(mipCount, maxLevels), MipChain.LevelCount(width, height));
+
         uint pixelFormatFlags = BinaryPrimitives.ReadUInt32LittleEndian(dds[80..]);
         uint fourCC = BinaryPrimitives.ReadUInt32LittleEndian(dds[84..]);
+        var result = new List<RgbaImage>(levels);
 
         if ((pixelFormatFlags & PixelFormatFourCC) != 0)
         {
@@ -86,8 +117,16 @@ public static class RawDds
                 throw new InvalidDataException($"Unsupported DXGI format {dxgi}; expected R8G8B8A8_UNORM (28) or R8G8B8A8_UNORM_SRGB (29).");
             }
 
-            ReadOnlySpan<byte> pixels = SlicePixels(dds, Dx10DataOffset, width, height);
-            return new RgbaImage(width, height, pixels.ToArray());
+            int offset = Dx10DataOffset;
+            for (int k = 0; k < levels; k++)
+            {
+                (int w, int h) = MipChain.LevelSize(width, height, k);
+                ReadOnlySpan<byte> pixels = SlicePixels(dds, offset, w, h);
+                result.Add(new RgbaImage(w, h, pixels.ToArray()));
+                offset += pixels.Length;
+            }
+
+            return result;
         }
 
         if ((pixelFormatFlags & PixelFormatRgb) == 0)
@@ -111,19 +150,27 @@ public static class RawDds
         int blueShift = GetByteShift(blueMask, "blue");
         int alphaShift = alphaMask == 0 ? -1 : GetByteShift(alphaMask, "alpha");
 
-        ReadOnlySpan<byte> source = SlicePixels(dds, LegacyDataOffset, width, height);
-        var image = new RgbaImage(width, height);
-        Span<byte> target = image.Pixels;
-        for (int i = 0; i < target.Length; i += 4)
+        int legacyOffset = LegacyDataOffset;
+        for (int k = 0; k < levels; k++)
         {
-            uint texel = BinaryPrimitives.ReadUInt32LittleEndian(source[i..]);
-            target[i] = (byte)(texel >> redShift);
-            target[i + 1] = (byte)(texel >> greenShift);
-            target[i + 2] = (byte)(texel >> blueShift);
-            target[i + 3] = alphaShift < 0 ? (byte)255 : (byte)(texel >> alphaShift);
+            (int w, int h) = MipChain.LevelSize(width, height, k);
+            ReadOnlySpan<byte> source = SlicePixels(dds, legacyOffset, w, h);
+            legacyOffset += source.Length;
+            var image = new RgbaImage(w, h);
+            Span<byte> target = image.Pixels;
+            for (int i = 0; i < target.Length; i += 4)
+            {
+                uint texel = BinaryPrimitives.ReadUInt32LittleEndian(source[i..]);
+                target[i] = (byte)(texel >> redShift);
+                target[i + 1] = (byte)(texel >> greenShift);
+                target[i + 2] = (byte)(texel >> blueShift);
+                target[i + 3] = alphaShift < 0 ? (byte)255 : (byte)(texel >> alphaShift);
+            }
+
+            result.Add(image);
         }
 
-        return image;
+        return result;
     }
 
     /// <summary>
@@ -159,25 +206,61 @@ public static class RawDds
     public static byte[] Write(RgbaImage image, bool srgb)
     {
         ArgumentNullException.ThrowIfNull(image);
+        return Write([image], srgb);
+    }
 
-        int pitch = checked(image.Width * 4);
-        byte[] data = new byte[Dx10DataOffset + image.Pixels.Length];
+    /// <summary>
+    /// Writes a mip chain as one DX10 DDS tagged R8G8B8A8_UNORM or R8G8B8A8_UNORM_SRGB, levels stored consecutively after the header.
+    /// </summary>
+    /// <param name="levels">The chain, level 0 first; level <c>k</c> must be <c>max(1, w &gt;&gt; k) × max(1, h &gt;&gt; k)</c>.</param>
+    /// <param name="srgb"><see langword="true"/> to tag the pixels as sRGB; see <see cref="Write(RgbaImage, bool)"/>.</param>
+    /// <returns>The complete DDS file.</returns>
+    /// <exception cref="ArgumentException">The chain is empty, too long, or a level has the wrong size.</exception>
+    public static byte[] Write(IReadOnlyList<RgbaImage> levels, bool srgb)
+    {
+        ArgumentNullException.ThrowIfNull(levels);
+        if (levels.Count == 0)
+        {
+            throw new ArgumentException("A DDS needs at least one level.", nameof(levels));
+        }
+
+        RgbaImage top = levels[0];
+        if (levels.Count > MipChain.LevelCount(top.Width, top.Height))
+        {
+            throw new ArgumentException($"{levels.Count} levels is more than a full chain for {top.Width}×{top.Height}.", nameof(levels));
+        }
+
+        long total = 0;
+        for (int k = 0; k < levels.Count; k++)
+        {
+            (int w, int h) = MipChain.LevelSize(top.Width, top.Height, k);
+            if (levels[k].Width != w || levels[k].Height != h)
+            {
+                throw new ArgumentException($"Level {k} is {levels[k].Width}×{levels[k].Height}; expected {w}×{h}.", nameof(levels));
+            }
+
+            total += levels[k].Pixels.Length;
+        }
+
+        int pitch = checked(top.Width * 4);
+        byte[] data = new byte[checked(Dx10DataOffset + (int)total)];
         Span<byte> span = data;
 
         BinaryPrimitives.WriteUInt32LittleEndian(span, Magic);
         BinaryPrimitives.WriteUInt32LittleEndian(span[4..], HeaderLength);
         BinaryPrimitives.WriteUInt32LittleEndian(span[8..], FlagCaps | FlagHeight | FlagWidth | FlagPitch | FlagPixelFormat | FlagMipMapCount);
-        BinaryPrimitives.WriteInt32LittleEndian(span[12..], image.Height);
-        BinaryPrimitives.WriteInt32LittleEndian(span[16..], image.Width);
+        BinaryPrimitives.WriteInt32LittleEndian(span[12..], top.Height);
+        BinaryPrimitives.WriteInt32LittleEndian(span[16..], top.Width);
         BinaryPrimitives.WriteInt32LittleEndian(span[20..], pitch);
-        BinaryPrimitives.WriteInt32LittleEndian(span[28..], 1); // mip count
+        BinaryPrimitives.WriteInt32LittleEndian(span[28..], levels.Count); // mip count
 
         // Pixel format (offset 76).
         BinaryPrimitives.WriteUInt32LittleEndian(span[76..], 32);
         BinaryPrimitives.WriteUInt32LittleEndian(span[80..], PixelFormatFourCC);
         BinaryPrimitives.WriteUInt32LittleEndian(span[84..], Dx10FourCC);
 
-        BinaryPrimitives.WriteUInt32LittleEndian(span[108..], CapsTexture);
+        uint caps = levels.Count > 1 ? CapsTexture | CapsComplex | CapsMipMap : CapsTexture;
+        BinaryPrimitives.WriteUInt32LittleEndian(span[108..], caps);
 
         // DX10 extension header (offset 128).
         BinaryPrimitives.WriteInt32LittleEndian(span[128..], srgb ? DxgiR8G8B8A8UnormSrgb : DxgiR8G8B8A8Unorm);
@@ -186,7 +269,13 @@ public static class RawDds
         BinaryPrimitives.WriteUInt32LittleEndian(span[140..], 1); // array size
         BinaryPrimitives.WriteUInt32LittleEndian(span[144..], 0); // misc flags 2 (alpha mode unknown)
 
-        image.Pixels.CopyTo(span[Dx10DataOffset..]);
+        int offset = Dx10DataOffset;
+        foreach (RgbaImage level in levels)
+        {
+            level.Pixels.CopyTo(span[offset..]);
+            offset += level.Pixels.Length;
+        }
+
         return data;
     }
 
@@ -207,9 +296,23 @@ public static class RawDds
     /// <param name="srgb"><see langword="true"/> to tag the pixels as sRGB; see <see cref="Write(RgbaImage, bool)"/>.</param>
     /// <param name="ct">Cancels the write.</param>
     /// <returns>A task that completes when the file is written.</returns>
-    public static async Task WriteAsync(RgbaImage image, string path, bool srgb, CancellationToken ct = default)
+    public static Task WriteAsync(RgbaImage image, string path, bool srgb, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(image);
+        return WriteAsync([image], path, srgb, ct);
+    }
+
+    /// <summary>
+    /// Writes a mip chain to a file as one DX10 DDS; see <see cref="Write(IReadOnlyList{RgbaImage}, bool)"/>.
+    /// </summary>
+    /// <param name="levels">The chain, level 0 first.</param>
+    /// <param name="path">The target path; parent directories are created.</param>
+    /// <param name="srgb"><see langword="true"/> to tag the pixels as sRGB.</param>
+    /// <param name="ct">Cancels the write.</param>
+    /// <returns>A task that completes when the file is written.</returns>
+    public static async Task WriteAsync(IReadOnlyList<RgbaImage> levels, string path, bool srgb, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(levels);
         ArgumentException.ThrowIfNullOrEmpty(path);
 
         string? directory = Path.GetDirectoryName(Path.GetFullPath(path));
@@ -218,7 +321,7 @@ public static class RawDds
             Directory.CreateDirectory(directory);
         }
 
-        await File.WriteAllBytesAsync(path, Write(image, srgb), ct).ConfigureAwait(false);
+        await File.WriteAllBytesAsync(path, Write(levels, srgb), ct).ConfigureAwait(false);
     }
 
     private static ReadOnlySpan<byte> SlicePixels(ReadOnlySpan<byte> dds, int offset, int width, int height)

@@ -95,6 +95,67 @@ public sealed partial class Texconv : ITextureCodec
     }
 
     /// <summary>
+    /// Decodes every mip level stored in a DDS file of any format texconv understands to RGBA8 without changing the stored values.
+    /// </summary>
+    /// <remarks>
+    /// texconv is asked for exactly the source's own level count, so it keeps the stored mips and generates none: a source without mips
+    /// yields one level.
+    /// </remarks>
+    /// <param name="ddsPath">The source DDS file.</param>
+    /// <param name="workFolder">A folder for temporary files; created when missing.</param>
+    /// <param name="ct">Cancels the run and kills texconv.</param>
+    /// <returns>The decoded chain, level 0 first.</returns>
+    /// <exception cref="TexconvException">texconv failed or timed out.</exception>
+    /// <exception cref="InvalidDataException">texconv produced an unexpected file.</exception>
+    public async Task<IReadOnlyList<RgbaImage>> DecodeMipChainAsync(string ddsPath, string workFolder, CancellationToken ct = default)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(ddsPath);
+        ArgumentException.ThrowIfNullOrEmpty(workFolder);
+
+        string source = Path.GetFullPath(ddsPath);
+        DdsHeader? header = await ReadHeaderAsync(source, ct).ConfigureAwait(false);
+        bool srgb = header is { } h && IsSrgbFormat(h.DxgiFormat);
+        int mips = header is { } parsed ? Math.Clamp(parsed.MipCount, 1, MipChain.LevelCount(Math.Max(1, parsed.Width), Math.Max(1, parsed.Height))) : 1;
+        string tempFolder = CreateTempFolder(workFolder, "decode");
+        try
+        {
+            await RunAsync(BuildDecodeArguments(source, tempFolder, srgb, mips), ct).ConfigureAwait(false);
+            string decoded = Path.Combine(tempFolder, $"{Path.GetFileNameWithoutExtension(source)}.dds");
+            if (!File.Exists(decoded))
+            {
+                throw new TexconvException($"texconv did not produce '{decoded}'.", 0, string.Empty);
+            }
+
+            return await RawDds.ReadMipChainAsync(decoded, ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            DeleteTempFolder(tempFolder);
+        }
+    }
+
+    /// <summary>
+    /// Encodes a ready-made mip chain to one BC7 DDS, keeping every level as given (one texconv call; texconv generates no mips).
+    /// </summary>
+    /// <remarks>
+    /// The chain is written as an uncompressed DDS holding all levels, and texconv is asked for exactly that many levels, which makes it
+    /// compress the stored mips instead of regenerating them. GPU first with a <c>-nogpu</c> retry, as <see cref="EncodeBc7Async(RgbaImage, string, string, bool, CancellationToken)"/>.
+    /// </remarks>
+    /// <param name="levels">The chain, level 0 first, in D3D layout (see <see cref="MipChain.LevelSize"/>).</param>
+    /// <param name="outputDdsPath">The final DDS path; parent directories are created and an existing file is replaced.</param>
+    /// <param name="workFolder">A folder for temporary files; created when missing.</param>
+    /// <param name="srgb"><see langword="true"/> to encode BC7_UNORM_SRGB.</param>
+    /// <param name="ct">Cancels the run and kills texconv.</param>
+    /// <returns>A task that completes when <paramref name="outputDdsPath"/> holds the encoded texture.</returns>
+    /// <exception cref="TexconvException">texconv failed (also after the CPU retry) or timed out.</exception>
+    public Task EncodeBc7MipChainAsync(IReadOnlyList<RgbaImage> levels, string outputDdsPath, string workFolder, bool srgb, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(levels);
+        ArgumentOutOfRangeException.ThrowIfZero(levels.Count, nameof(levels));
+        return EncodeCoreAsync(levels, levels.Count, outputDdsPath, workFolder, srgb, ct);
+    }
+
+    /// <summary>
     /// Encodes an image to a BC7_UNORM DDS with a full mip chain.
     /// </summary>
     /// <param name="image">The image to encode.</param>
@@ -123,9 +184,14 @@ public sealed partial class Texconv : ITextureCodec
     /// <param name="ct">Cancels the run and kills texconv.</param>
     /// <returns>A task that completes when <paramref name="outputDdsPath"/> holds the encoded texture.</returns>
     /// <exception cref="TexconvException">texconv failed (also after the CPU retry) or timed out.</exception>
-    public async Task EncodeBc7Async(RgbaImage image, string outputDdsPath, string workFolder, bool srgb, CancellationToken ct = default)
+    public Task EncodeBc7Async(RgbaImage image, string outputDdsPath, string workFolder, bool srgb, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(image);
+        return EncodeCoreAsync([image], 0, outputDdsPath, workFolder, srgb, ct);
+    }
+
+    private async Task EncodeCoreAsync(IReadOnlyList<RgbaImage> levels, int mipLevels, string outputDdsPath, string workFolder, bool srgb, CancellationToken ct)
+    {
         ArgumentException.ThrowIfNullOrEmpty(outputDdsPath);
         ArgumentException.ThrowIfNullOrEmpty(workFolder);
 
@@ -136,14 +202,14 @@ public sealed partial class Texconv : ITextureCodec
             string input = Path.Combine(tempFolder, EncodeInputName);
             string outputFolder = Path.Combine(tempFolder, "out");
             Directory.CreateDirectory(outputFolder);
-            await RawDds.WriteAsync(image, input, srgb, ct).ConfigureAwait(false);
+            await RawDds.WriteAsync(levels, input, srgb, ct).ConfigureAwait(false);
 
             string encoded = Path.Combine(outputFolder, EncodeInputName);
             if (_options.UseGpu)
             {
                 try
                 {
-                    string output = await EncodeOnceAsync(input, outputFolder, encoded, srgb, useGpu: true, ct).ConfigureAwait(false);
+                    string output = await EncodeOnceAsync(input, outputFolder, encoded, srgb, mipLevels, useGpu: true, ct).ConfigureAwait(false);
                     if (output.Contains("DirectCompute is not available", StringComparison.Ordinal))
                     {
                         string tail = Tail(output);
@@ -153,12 +219,12 @@ public sealed partial class Texconv : ITextureCodec
                 catch (TexconvException ex) when (!ct.IsCancellationRequested)
                 {
                     LogGpuEncodeFailed(target, ex.ExitCode, ex.OutputTail, ex);
-                    await EncodeOnceAsync(input, outputFolder, encoded, srgb, useGpu: false, ct).ConfigureAwait(false);
+                    await EncodeOnceAsync(input, outputFolder, encoded, srgb, mipLevels, useGpu: false, ct).ConfigureAwait(false);
                 }
             }
             else
             {
-                await EncodeOnceAsync(input, outputFolder, encoded, srgb, useGpu: false, ct).ConfigureAwait(false);
+                await EncodeOnceAsync(input, outputFolder, encoded, srgb, mipLevels, useGpu: false, ct).ConfigureAwait(false);
             }
 
             string? targetFolder = Path.GetDirectoryName(target);
@@ -199,15 +265,16 @@ public sealed partial class Texconv : ITextureCodec
     /// <param name="input">The full source path.</param>
     /// <param name="outputFolder">The full output folder.</param>
     /// <param name="srgb">Whether the source format is sRGB; the output format then matches so no gamma conversion is applied.</param>
+    /// <param name="mipLevels">How many levels to keep: 1 for the top level only, or the source's own level count to keep its stored mips.</param>
     /// <returns>The argument list.</returns>
-    internal static IReadOnlyList<string> BuildDecodeArguments(string input, string outputFolder, bool srgb) =>
+    internal static IReadOnlyList<string> BuildDecodeArguments(string input, string outputFolder, bool srgb, int mipLevels = 1) =>
     [
         "-nologo",
         "-y",
         "-ft", "dds",
         "-f", srgb ? DecodeFormatSrgb : DecodeFormat,
         "-dx10",
-        "-m", "1",
+        "-m", mipLevels.ToString(CultureInfo.InvariantCulture),
         "-tu",
         "-o", outputFolder,
         input,
@@ -221,15 +288,19 @@ public sealed partial class Texconv : ITextureCodec
     /// <param name="srgb">Whether to encode BC7_UNORM_SRGB; must match the intermediate file's tag.</param>
     /// <param name="useGpu">Whether the DirectCompute encoder may be used.</param>
     /// <param name="gpuAdapter">The GPU adapter, or <see langword="null"/> for the default; ignored when <paramref name="useGpu"/> is off.</param>
+    /// <param name="mipLevels">
+    /// 0 to let texconv generate a full chain from a single-level input; otherwise the input's own level count, which makes texconv keep
+    /// the stored mips (it regenerates only when the requested count differs from the input's).
+    /// </param>
     /// <returns>The argument list.</returns>
-    internal static IReadOnlyList<string> BuildEncodeArguments(string input, string outputFolder, bool srgb, bool useGpu, int? gpuAdapter)
+    internal static IReadOnlyList<string> BuildEncodeArguments(string input, string outputFolder, bool srgb, bool useGpu, int? gpuAdapter, int mipLevels = 0)
     {
         var arguments = new List<string>(14)
         {
             "-nologo",
             "-y",
             "-f", srgb ? EncodeFormatSrgb : EncodeFormat,
-            "-m", "0",
+            "-m", mipLevels.ToString(CultureInfo.InvariantCulture),
             "-dx10",
         };
 
@@ -286,9 +357,9 @@ public sealed partial class Texconv : ITextureCodec
         return false;
     }
 
-    private async Task<string> EncodeOnceAsync(string input, string outputFolder, string encoded, bool srgb, bool useGpu, CancellationToken ct)
+    private async Task<string> EncodeOnceAsync(string input, string outputFolder, string encoded, bool srgb, int mipLevels, bool useGpu, CancellationToken ct)
     {
-        string output = await RunAsync(BuildEncodeArguments(input, outputFolder, srgb, useGpu, useGpu ? _options.GpuAdapter : null), ct).ConfigureAwait(false);
+        string output = await RunAsync(BuildEncodeArguments(input, outputFolder, srgb, useGpu, useGpu ? _options.GpuAdapter : null, mipLevels), ct).ConfigureAwait(false);
         if (!File.Exists(encoded))
         {
             throw new TexconvException($"texconv did not produce '{encoded}'.", 0, Tail(output));
@@ -297,7 +368,10 @@ public sealed partial class Texconv : ITextureCodec
         return output;
     }
 
-    private static async Task<bool> IsSrgbFileAsync(string path, CancellationToken ct)
+    private static async Task<bool> IsSrgbFileAsync(string path, CancellationToken ct) =>
+        await ReadHeaderAsync(path, ct).ConfigureAwait(false) is { } header && IsSrgbFormat(header.DxgiFormat);
+
+    private static async Task<DdsHeader?> ReadHeaderAsync(string path, CancellationToken ct)
     {
         byte[] buffer = new byte[DdsHeader.MinimumLength];
         int read;
@@ -307,7 +381,7 @@ public sealed partial class Texconv : ITextureCodec
             read = await stream.ReadAtLeastAsync(buffer, buffer.Length, throwOnEndOfStream: false, ct).ConfigureAwait(false);
         }
 
-        return DdsHeader.TryParse(buffer.AsSpan(0, read), out DdsHeader header) && IsSrgbFormat(header.DxgiFormat);
+        return DdsHeader.TryParse(buffer.AsSpan(0, read), out DdsHeader header) ? header : null;
     }
 
     private static string CreateTempFolder(string workFolder, string prefix)

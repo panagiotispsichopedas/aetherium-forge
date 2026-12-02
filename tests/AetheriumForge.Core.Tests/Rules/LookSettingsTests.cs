@@ -5,8 +5,8 @@ namespace AetheriumForge.Core.Tests.Rules;
 
 public sealed class LookSettingsTests
 {
-    /// <summary>SHA-256 of the canonical neutral JSON (denoise left out), checked independently with Python's hashlib.</summary>
-    private const string NeutralHash = "971652fd19d635bf";
+    /// <summary>SHA-256 of the canonical neutral JSON (denoise left out, mipSplice true), checked independently with Python's hashlib.</summary>
+    private const string NeutralHash = "e208484cc3ef5d1f";
 
     [Fact]
     public void GetStableHash_Neutral_IsPinned()
