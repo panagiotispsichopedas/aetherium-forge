@@ -16,7 +16,10 @@ public sealed record LookOverrides
     /// <summary>Gets an override that sets nothing (inherits every control).</summary>
     public static LookOverrides Empty { get; } = new();
 
-    /// <summary>Gets the AI-strength blend, or <see langword="null"/> to inherit.</summary>
+    /// <summary>Gets the source anchor ("Keep original colour &amp; tone"), or <see langword="null"/> to inherit.</summary>
+    public double? SourceAnchor { get; init; }
+
+    /// <summary>Gets the AI strength ("New detail"), or <see langword="null"/> to inherit.</summary>
     public double? AiStrength { get; init; }
 
     /// <summary>Gets the unsharp-mask amount, or <see langword="null"/> to inherit.</summary>
@@ -63,6 +66,7 @@ public sealed record LookOverrides
 
         return new LookOverrides
         {
+            SourceAnchor = settings.SourceAnchor,
             AiStrength = settings.AiStrength,
             SharpenAmount = settings.Sharpen.Amount,
             SharpenRadius = settings.Sharpen.Radius,
@@ -89,6 +93,7 @@ public sealed record LookOverrides
         double radius = SharpenRadius ?? parent.Sharpen.Radius;
         return new LookSettings
         {
+            SourceAnchor = SourceAnchor ?? parent.SourceAnchor,
             AiStrength = AiStrength ?? parent.AiStrength,
             Sharpen = amount == SharpenSettings.None.Amount && radius == SharpenSettings.None.Radius ? SharpenSettings.None : new SharpenSettings(amount, radius),
             Denoise = Denoise ?? parent.Denoise,
@@ -117,6 +122,7 @@ public sealed record LookOverrides
 
         return new LookOverrides
         {
+            SourceAnchor = SourceAnchor ?? parent.SourceAnchor,
             AiStrength = AiStrength ?? parent.AiStrength,
             SharpenAmount = SharpenAmount ?? parent.SharpenAmount,
             SharpenRadius = SharpenRadius ?? parent.SharpenRadius,
@@ -162,6 +168,7 @@ public sealed record LookOverrides
     /// <exception cref="JsonException">A value is out of range.</exception>
     internal void Validate(string label)
     {
+        Check(label, "sourceAnchor", SourceAnchor, LookSettings.MinSourceAnchor, LookSettings.MaxSourceAnchor);
         Check(label, "aiStrength", AiStrength, LookSettings.MinAiStrength, LookSettings.MaxAiStrength);
         Check(label, "sharpen.amount", SharpenAmount, SharpenSettings.MinAmount, SharpenSettings.MaxAmount);
         Check(label, "sharpen.radius", SharpenRadius, SharpenSettings.MinRadius, SharpenSettings.MaxRadius);

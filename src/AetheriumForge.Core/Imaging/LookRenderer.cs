@@ -4,23 +4,28 @@ using AetheriumForge.Core.Textures;
 namespace AetheriumForge.Core.Imaging;
 
 /// <summary>
-/// The images a look is applied to, all already resized to the target size.
+/// The images a look is applied to, all the same size (the target size, or a smaller draft size in the preview).
 /// </summary>
-/// <param name="AiRgb">The model's RGB output, resized to the target.</param>
-/// <param name="LanczosRgb">A plain Lanczos upscale of the source RGB to the target (for <see cref="LookSettings.AiStrength"/>); may be the same instance as <paramref name="AiRgb"/> when no model ran.</param>
-/// <param name="Alpha">The alpha channel at the target size, or <see langword="null"/> when the source has none.</param>
+/// <param name="AiRgb">The model's RGB output, resized.</param>
+/// <param name="LanczosRgb">A plain Lanczos upscale of the source RGB to the same size, for the frequency merge; the same instance as
+/// <paramref name="AiRgb"/> when no model ran or when the merge was already applied (the texture processor merges before resizing).</param>
+/// <param name="Alpha">The alpha channel, or <see langword="null"/> when the source has none.</param>
 /// <param name="Kind">The texture kind; decides which controls apply.</param>
-public sealed record LookInput(PlanarImage AiRgb, PlanarImage LanczosRgb, PlanarImage? Alpha, TextureKind Kind);
+/// <param name="SourceWidth">The source width, which sets the merge's Nyquist; <see langword="null"/> skips the merge.</param>
+/// <param name="SourceHeight">The source height; <see langword="null"/> skips the merge.</param>
+public sealed record LookInput(PlanarImage AiRgb, PlanarImage LanczosRgb, PlanarImage? Alpha, TextureKind Kind, int? SourceWidth = null, int? SourceHeight = null);
 
 /// <summary>
-/// Applies a group's <see cref="LookSettings"/> after resizing (IMPLEMENTATION_GUIDE §8 order: AI-strength blend, sharpen, colour
-/// grading for colour kinds, normal strength for normal maps, specular scale, merge alpha). Used by the texture processor and by the
-/// Compare screen's live preview, which renders from a cached upscale.
+/// Applies a group's <see cref="LookSettings"/> (IMPLEMENTATION_GUIDE §8 order: frequency merge, sharpen, colour grading for colour kinds,
+/// normal strength for normal maps, specular scale, merge alpha). Used by the texture processor and by the Style preview, which renders
+/// from a cached upscale.
 /// </summary>
 /// <remarks>
 /// <list type="bullet">
-/// <item><b>AI strength</b> (every kind): <c>lanczos + s × (ai − lanczos)</c>. The blend runs at the target size; resizing is linear,
-/// so this matches blending before the resize up to the per-pass clamp.</item>
+/// <item><b>Frequency merge</b> (every kind the model ran on; the XY of normal maps): <see cref="FrequencyMerge"/> with
+/// <see cref="LookSettings.SourceAnchor"/> and <see cref="LookSettings.AiStrength"/>, when the input carries the source size. The texture
+/// processor merges at the model's output size before resizing and passes the merged image as both planes; the preview merges the
+/// resized planes. The merge's frequencies are in cycles per image, so both give the same result up to the resize's rounding.</item>
 /// <item><b>Sharpen</b> (colour kinds only): unsharp mask with a separable Gaussian (<see cref="ImageOps.UnsharpMask"/>).</item>
 /// <item><b>Colour grading</b> (colour kinds only): brightness, contrast, saturation and temperature in linear light, then gamma on the
 /// perceptual value (<see cref="ImageOps.ColorGrade"/>).</item>
@@ -30,7 +35,8 @@ public sealed record LookInput(PlanarImage AiRgb, PlanarImage LanczosRgb, Planar
 /// </list>
 /// <para>Colour kinds are <see cref="TextureKind.Diffuse"/>, <see cref="TextureKind.Glow"/> and <see cref="TextureKind.Backlight"/>. Every
 /// other kind (normal, model-space normal, specular, environment masks, parallax, ...) encodes data, so it is never sharpened or graded.</para>
-/// <para>A control at its neutral value is skipped entirely, so a neutral look reproduces the M2 output byte for byte.</para>
+/// <para>Every other control at its neutral value is skipped entirely, so <see cref="LookSettings.ModelOnly"/> reproduces the M2 output
+/// byte for byte.</para>
 /// <para><see cref="LookSettings.Denoise"/> is not applied here: it selects a model variant at load time.</para>
 /// </remarks>
 public static class LookRenderer
@@ -43,12 +49,21 @@ public static class LookRenderer
     public static bool IsColorKind(TextureKind kind) => kind is TextureKind.Diffuse or TextureKind.Glow or TextureKind.Backlight;
 
     /// <summary>
-    /// Gets whether a look blends the AI output with a plain Lanczos upscale, so the texture processor must keep the source RGB and
-    /// resize it too (only when <see cref="LookSettings.AiStrength"/> is below 1).
+    /// Gets whether a look runs the frequency merge, so the texture processor must keep the source RGB (every look except one with
+    /// <see cref="LookSettings.SourceAnchor"/> 0 and <see cref="LookSettings.AiStrength"/> 1).
     /// </summary>
     /// <param name="look">The look; <see langword="null"/> means neutral.</param>
-    /// <returns><see langword="true"/> when the AI output is blended with a Lanczos upscale.</returns>
-    public static bool NeedsLanczos(LookSettings? look) => look is not null && look.AiStrength < 1.0;
+    /// <returns><see langword="true"/> when the model output is merged with the source.</returns>
+    public static bool NeedsSource(LookSettings? look)
+    {
+        look ??= LookSettings.Neutral;
+        return !FrequencyMerge.IsModelOnly(look.SourceAnchor, look.AiStrength);
+    }
+
+    /// <summary>Gets how many leading RGB channels the frequency merge touches for <paramref name="kind"/>: XY of normal maps, else all three.</summary>
+    /// <param name="kind">The texture kind.</param>
+    /// <returns>2 or 3.</returns>
+    public static int MergedChannels(TextureKind kind) => kind == TextureKind.Normal ? 2 : 3;
 
     /// <summary>
     /// Renders the final RGBA image for <paramref name="input"/> with <paramref name="look"/>. The inputs are not modified.
@@ -67,10 +82,12 @@ public static class LookRenderer
         PlanarImage rgb = input.AiRgb;
         bool owned = false;
 
-        // 1. AI-strength blend (the blend allocates a new image, which later steps may modify in place).
-        if (look.AiStrength < 1.0 && !ReferenceEquals(input.AiRgb, input.LanczosRgb))
+        // 1. Frequency merge (allocates a new image, which later steps may modify in place).
+        if (input is { SourceWidth: { } sourceWidth, SourceHeight: { } sourceHeight }
+            && NeedsSource(look)
+            && !ReferenceEquals(input.AiRgb, input.LanczosRgb))
         {
-            rgb = ImageOps.Blend(input.AiRgb, input.LanczosRgb, look.AiStrength);
+            rgb = FrequencyMerge.Apply(input.AiRgb, input.LanczosRgb, sourceWidth, sourceHeight, look.SourceAnchor, look.AiStrength, MergedChannels(input.Kind));
             owned = true;
         }
 

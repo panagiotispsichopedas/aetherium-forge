@@ -85,8 +85,9 @@ public sealed class PreviewSample
     /// <summary>Gets the approximate memory held by the sample, for the LRU cap.</summary>
     public long SizeInBytes { get; }
 
-    /// <summary>Gets the full-resolution look input.</summary>
-    public LookInput Input => new(AiRgb, LanczosRgb, Alpha, Request.Kind);
+    /// <summary>Gets the full-resolution look input. It carries the source size, so the look renderer runs the frequency merge (§9a)
+    /// on the resized planes, the same Core stage the texture processor runs before resizing.</summary>
+    public LookInput Input => new(AiRgb, LanczosRgb, Alpha, Request.Kind, Source.Width, Source.Height);
 
     /// <summary>
     /// Gets a downscaled look input whose larger side is at most <paramref name="maxSide"/> (for live dragging). Built once and reused.
@@ -109,7 +110,7 @@ public sealed class PreviewSample
                 var ai = ImageOps.Resize(AiRgb, width, height, ResizeFilter.Bicubic);
                 var lanczos = ReferenceEquals(AiRgb, LanczosRgb) ? ai : ImageOps.Resize(LanczosRgb, width, height, ResizeFilter.Bicubic);
                 var alpha = Alpha is null ? null : ImageOps.Resize(Alpha, width, height, ResizeFilter.Bicubic);
-                _draft = new LookInput(ai, lanczos, alpha, Request.Kind);
+                _draft = new LookInput(ai, lanczos, alpha, Request.Kind, Source.Width, Source.Height);
                 _draftMaxSide = maxSide;
             }
 

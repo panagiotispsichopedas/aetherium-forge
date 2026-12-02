@@ -62,6 +62,19 @@ public sealed class ForgeRulesLookTests
     }
 
     [Fact]
+    public void FromJson_SourceAnchor_IsReadAndRoundTrips()
+    {
+        // Arrange
+        string json = GroupJson("""{ "sourceAnchor": 0.3, "aiStrength": 0.8 }""");
+
+        // Act
+        ForgeRules rules = ForgeRules.FromJson(ForgeRules.FromJson(json).ToJson());
+
+        // Assert
+        Assert.Equal(new LookOverrides { SourceAnchor = 0.3, AiStrength = 0.8 }, rules.Groups[0].Look);
+    }
+
+    [Fact]
     public void FromJson_LookWithoutNormalStrength_TakesGroupNormalStrength()
     {
         // Arrange
@@ -101,6 +114,8 @@ public sealed class ForgeRulesLookTests
     }
 
     [Theory]
+    [InlineData("""{ "sourceAnchor": 1.5 }""")]
+    [InlineData("""{ "sourceAnchor": -0.1 }""")]
     [InlineData("""{ "aiStrength": 1.5 }""")]
     [InlineData("""{ "aiStrength": -0.1 }""")]
     [InlineData("""{ "sharpen": { "amount": 6 } }""")]

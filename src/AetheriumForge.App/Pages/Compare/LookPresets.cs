@@ -26,7 +26,7 @@ public sealed record LookPreset(string Name, string Description, LookSettings Lo
 public static class LookPresets
 {
     /// <summary>Gets the neutral preset.</summary>
-    public static LookPreset Neutral { get; } = new("Neutral", "The plain model output", LookSettings.Neutral);
+    public static LookPreset Neutral { get; } = new("Neutral", "Original colour and tone with the AI's new detail", LookSettings.Neutral);
 
     /// <summary>Gets the crisp preset.</summary>
     public static LookPreset Crisp { get; } = new(

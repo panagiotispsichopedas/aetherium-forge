@@ -248,7 +248,8 @@ public sealed partial class RuleGroupViewModel : ObservableObject
 
     private static readonly (string Label, Func<LookOverrides, double?> Read)[] _controls =
     [
-        ("AI strength", l => l.AiStrength),
+        ("Keep original colour & tone", l => l.SourceAnchor),
+        ("New detail", l => l.AiStrength),
         ("Sharpen", l => l.SharpenAmount),
         ("Sharpen radius", l => l.SharpenRadius),
         ("Denoise", l => l.Denoise),

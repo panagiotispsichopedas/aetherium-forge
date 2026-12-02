@@ -48,12 +48,12 @@ public sealed class LookRendererTests
 
     [Theory]
     [MemberData(nameof(AllKinds))]
-    public void PostProcess_NeutralLook_IsByteIdenticalToM2Path(TextureKind kind)
+    public void PostProcess_ModelOnlyLook_IsByteIdenticalToM2Path(TextureKind kind)
     {
-        // Arrange: a 4× model output (noise) resized down to an odd target, with alpha.
+        // Arrange: a 4× model output (noise) resized down to an odd target, with alpha. Source anchor 0 and AI strength 1 skip the merge.
         PlanarImage ai = ImageOps.ToPlanarRgb(ImagingTestData.Noise(64, 48, seed: 7));
         PlanarImage alpha = ImageOps.ExtractAlpha(ImagingTestData.Gradient(16, 12))!;
-        var job = new TextureJob(@"textures\t\a.dds", "a.bsa", kind, 41, 30, "m", 1.4, Look: LookSettings.Neutral with { NormalStrength = 1.4 });
+        var job = new TextureJob(@"textures\t\a.dds", "a.bsa", kind, 41, 30, "m", 1.4, Look: LookSettings.ModelOnly with { NormalStrength = 1.4 });
         byte[] expected = M2PostProcess(job, ai, alpha).Pixels;
 
         // Act
@@ -128,10 +128,10 @@ public sealed class LookRendererTests
     }
 
     [Fact]
-    public void Render_AiStrengthZero_GivesTheLanczosImage()
+    public void Render_AnchorOneAiStrengthZero_GivesTheLanczosImage()
     {
         // Arrange
-        var input = Input(TextureKind.Diffuse, withAlpha: false);
+        var input = Input(TextureKind.Diffuse, withAlpha: false) with { SourceWidth = 6, SourceHeight = 5 };
         byte[] lanczos = ImageOps.ToRgba(input.LanczosRgb, null).Pixels;
 
         // Act
@@ -142,17 +142,45 @@ public sealed class LookRendererTests
     }
 
     [Fact]
-    public void Render_AiStrengthHalf_GivesTheMidpoint()
+    public void Render_NeutralLookWithSourceSize_TakesConstantColourFromLanczos()
     {
-        // Arrange
-        var ai = Constant(1.0f);
-        var lanczos = Constant(0.0f);
+        // Arrange: the model drifted a flat 0.4 to 0.8; a constant is entirely in the source band.
+        var input = new LookInput(Constant(0.8f), Constant(0.4f), null, TextureKind.Diffuse, 2, 2);
 
         // Act
-        RgbaImage rendered = LookRenderer.Render(new LookInput(ai, lanczos, null, TextureKind.Parallax), LookSettings.Neutral with { AiStrength = 0.5 });
+        RgbaImage rendered = LookRenderer.Render(input, LookSettings.Neutral);
 
-        // Assert: 0.5 × 255 = 127.5 → 128.
-        Assert.All(Rgb(rendered), v => Assert.Equal(128, v));
+        // Assert: 0.4 × 255 = 102.
+        Assert.All(Rgb(rendered), v => Assert.Equal(102, v));
+    }
+
+    [Fact]
+    public void Render_NeutralLookWithoutSourceSize_SkipsTheMerge()
+    {
+        // Arrange: the texture processor merges before resizing and passes no source size.
+        var input = new LookInput(Constant(0.8f), Constant(0.4f), null, TextureKind.Diffuse);
+
+        // Act
+        RgbaImage rendered = LookRenderer.Render(input, LookSettings.Neutral);
+
+        // Assert: 0.8 × 255 = 204.
+        Assert.All(Rgb(rendered), v => Assert.Equal(204, v));
+    }
+
+    [Fact]
+    public void PostProcess_NeutralLookOnDarkenedModel_KeepsSourceLuma()
+    {
+        // Arrange: a 4 % darker fake model output, 4× a synthetic source, resized to 2×.
+        PlanarImage source = SyntheticTexture.Source(32, 32);
+        PlanarImage model = SyntheticTexture.FakeModel(source, 4);
+        var job = new TextureJob(@"textures\t\a.dds", "a.bsa", TextureKind.Diffuse, 64, 64, "m", 1.0, Look: LookSettings.Neutral);
+
+        // Act
+        PlanarImage output = ImageOps.ToPlanarRgb(TextureProcessor.PostProcess(job, model, null, source));
+
+        // Assert
+        double shift = 100 * ((SyntheticTexture.Mean(SyntheticTexture.Luma(output)) / SyntheticTexture.Mean(SyntheticTexture.Luma(source))) - 1);
+        Assert.InRange(shift, -0.5, 0.5);
     }
 
     [Fact]
