@@ -333,6 +333,13 @@ def export_dynamic(model: nn.Module, output: Path, fp16: bool, scale: int) -> No
         )
 
     onnx_model = onnx.load(str(output))
+    # The torch.export-based exporter writes Reshape with allowzero=1, which ONNX Runtime's DirectML provider rejects. No shape in this
+    # network has a zero dimension, so allowzero=0 computes the same result.
+    for node in onnx_model.graph.node:
+        if node.op_type == "Reshape":
+            for attribute in node.attribute:
+                if attribute.name == "allowzero":
+                    attribute.i = 0
     for prop in list(onnx_model.metadata_props):
         if prop.key == "scale":
             onnx_model.metadata_props.remove(prop)
