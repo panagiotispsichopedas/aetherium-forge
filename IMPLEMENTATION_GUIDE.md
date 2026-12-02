@@ -268,14 +268,16 @@ Also skip cubemaps (caps2 `0x200`).
 {
   "groups": [
     { "name": "Clutter",  "match": ["*\\clutter\\*"], "cap": 2048, "maxFactor": 4,
-      "model": "realesrgan-x4plus", "normalStrength": 1.4 },
+      "model": "realesr-general-x4v3", "normalModel": "normal-rg0-bc1" },
     { "name": "Large",    "match": ["*"],             "cap": 4096, "maxFactor": 4,
-      "model": "realesrgan-x4plus", "normalStrength": 1.0 }
+      "model": "realesr-general-x4v3", "normalModel": "normal-rg0-bc1" }
   ],
   "minSource": 128,
   "exclude": [ "...see above..." ]
 }
 ```
+
+**Models per group (§9a):** `model` upscales every kind except tangent-space normal maps, which use `normalModel`. A group without `normalModel` (rules written before Q1) uses `model` for normal maps too. The Style **Quality** toggle switches `model` to `texturedat2` (and back to `realesr-general-x4v3`); the Live Estimate shows its time cost for the group (estimated at 33× general-x4v3 until TextureDAT2 is calibrated). A withdrawn model (`realesrgan-x4plus`) is never offered for a new group; a project whose rules still use it is offered, once, to switch to the new defaults, and finished textures re-queue only through the "Re-queue them?" confirmation of Apply.
 
 **Target size:** `target = min(cap, sourceMax × maxFactor)`. Skip if `sourceMax ≥ cap` or `sourceMax < minSource`. Keep the aspect ratio.
 
@@ -338,19 +340,20 @@ using var session = new InferenceSession(modelPath, so);
 
 ### Models
 
-- Default: Real-ESRGAN x4plus (BSD-3). Convert `RealESRGAN_x4plus.pth` (GitHub release) to ONNX with PyTorch, using `torch.onnx.export`, opset 17, and dynamic H/W axes. A one-off script goes in `tools/convert_model.py`.
+- Defaults (§9a): `realesr-general-x4v3` (BSD-3) for colour and data kinds, `normal-rg0-bc1` (4x-Normal-RG0-BC1, CC-BY-4.0) for normal maps, and `texturedat2` (4xTextureDAT2_otf, CC-BY-4.0) as the opt-in Quality model. `realesrgan-x4plus` is withdrawn. `tools/convert_model.py` converts them with `torch.onnx.export` and dynamic H/W axes: opset 17 for the Real-ESRGAN and ESRGAN networks; DAT builds its window masks per image size, so the script swaps in a tensor-based mask and uses the torch.export-based exporter, which writes opset 18 (ONNX cannot convert DAT's `Pad` down to 17). `--validate` compares with PyTorch at sizes other than the export size.
 - More models: the community model database (OpenModelDB) lists texture-oriented models. **Check each model's licence**; some are non-commercial only.
-- Models folder: `models\*.onnx` plus an optional `models\<name>.json` sidecar (`displayName`, `scale`, `precision`, `licence`, `recommendedFor: ["diffuse","normal"]`).
+- Models folder: `models\*.onnx` plus an optional `models\<name>.json` sidecar (`displayName`, `scale`, `precision`, `licence`, `recommendedFor: ["diffuse","normal"]`, and since §9a the optional `normalEncoding` (`rg0`), `qualityTier` (`fast`/`quality`) and `attribution`).
+- **`rg0` normal models** read and write only R and G: the processor (and the Style preview) sets B to 0 before the model and rebuilds it as `B = sqrt(max(0, 1 − x² − y²))` afterwards; §10 step 6 then applies the normal strength.
 - **Model download is part of the UI** (Settings → Models, and a first-run prompt):
   - A model manifest (`models.json`, shipped with the app) lists each downloadable model: name, display name, URL, SHA-256, size, scale, precision, licence, and recommended GPU tier.
   - Converted ONNX models (FP32 and FP16) are published as assets of a `models-vN` GitHub release of this repository, each with its licence. Only models whose licence allows redistribution are hosted (Real-ESRGAN: BSD-3-Clause).
   - The UI shows installed and available models, downloads with progress, Pause/Cancel and resume (HTTP range), and verifies the SHA-256 before moving the file into `%LOCALAPPDATA%\AetheriumForge\models`. Users can delete models and add their own `.onnx` with a sidecar.
   - The download needs the user's confirmation and shows the size and licence first.
-- **Discovery contract** (published: [`models-v1`](https://github.com/panagiotispsichopedas/aetherium-forge/releases/tag/models-v1)):
+- **Discovery contract** (published: [`models-v2`](https://github.com/panagiotispsichopedas/aetherium-forge/releases/tag/models-v2)):
   1. `GET https://api.github.com/repos/panagiotispsichopedas/aetherium-forge/releases?per_page=100` (header `Accept: application/vnd.github+json`, a generic `User-Agent`, no token).
   2. Keep non-draft releases whose tag matches `^models-v(\d+)$` and take the highest number. Never use `/releases/latest`: it can point at a models release or at an app release.
-  3. Download that release's `models.json` asset. Fallback when the API is rate-limited (60 requests/hour unauthenticated): `https://github.com/panagiotispsichopedas/aetherium-forge/releases/download/models-v1/models.json`. Cache the manifest with its ETag.
-  4. `models.json` has `schemaVersion` (1), `release` and `models[]`. Each model has `name`, `family`, `displayName`, `description`, `architecture`, `parametersMillions`, `fileName`, `url`, `size`, `sha256` (lowercase hex), `sidecarFileName`, `scale`, `precision` (`fp32`/`fp16`), `tier` (`standard`/`low`), `licence`, `licenceFile`, `licenceUrl`, `recommendedFor`, `source`, `input`, `output`, `opset`, `maxAbsDiffVsPyTorch`. The app ignores fields it does not know and refuses a `schemaVersion` it does not support.
+  3. Download that release's `models.json` asset. Fallback when the API is rate-limited (60 requests/hour unauthenticated): `https://github.com/panagiotispsichopedas/aetherium-forge/releases/download/models-v2/models.json`. Cache the manifest with its ETag.
+  4. `models.json` has `schemaVersion` (1), `release` and `models[]`. Each model has `name`, `family`, `displayName`, `description`, `architecture`, `parametersMillions`, `fileName`, `url`, `size`, `sha256` (lowercase hex), `sidecarFileName`, `scale`, `precision` (`fp32`/`fp16`), `tier` (`standard`/`low`), `licence`, `licenceFile`, `licenceUrl`, `recommendedFor`, `source`, `input`, `output`, `opset`, `maxAbsDiffVsPyTorch`, and optionally `qualityTier` (`fast`/`quality`), `normalEncoding` (`rg0`) and `attribution` (all three are copied into the installed sidecar). The app ignores fields it does not know and refuses a `schemaVersion` it does not support.
   5. Download to `<name>.onnx.partial` (resume with HTTP `Range`), check the size and SHA-256, then move it into the models folder and write the sidecar (also published as an asset).
   - **Trust boundary:** the SHA-256 values come from `models.json` in the same release as the models, so verification proves a download matches the release, not who published it. Integrity rests on write access to this repository's releases; there is no separate signature. The app accepts only `https://github.com/{owner}/{repo}/releases/download/…` URLs and redirects to GitHub's release-asset hosts.
   - New or updated models go in a new `models-vN` release; published assets are never replaced, so a SHA-256 always identifies one file. Rebuild models with `tools/convert_model.py --validate`.
@@ -362,9 +365,14 @@ Runs on first launch, when the GPU or driver changes, or on request (Settings �
 1. **Enumerate adapters** with DXGI (`IDXGIFactory6::EnumAdapterByGpuPreference`, high performance first). Read the name, LUID, dedicated video memory, and whether it is integrated or software. Pick the discrete adapter with the most dedicated memory by default.
 2. **Memory budget** from `IDXGIAdapter3::QueryVideoMemoryInfo` (local segment `Budget − CurrentUsage`).
 3. **Precision:** if the FP16 model exists, run a short benchmark of FP16 against FP32 at the same tile and keep the faster. FP16 normally wins on RTX-class GPUs; Pascal (GTX 10xx) normally keeps FP32.
-4. **Tile size:** starting from a size estimated from the budget, run one tile, measure peak memory use, and grow or halve until it stays below about 80 % of the budget. The upscaler still halves the tile when the GPU runs out of memory at run time.
+4. **Tile size:** starting from a size estimated from the budget, run one tile, measure peak memory use, and grow or halve until it stays below about 80 % of the budget **and** one tile runs in at most `MaxTileTime` (1.0 s by default, a calibration option; the TDR watchdog resets the device at about 2 s).
+   - The reference benchmark's time per input pixel caps the first tile, planned for 80 % of the limit.
+   - A reference run far over the limit (2× on the first run, 1× after) stops at once and the reference tile shrinks.
+   - The search never grows into a tile predicted to exceed 80 % of the limit; a probe whose warm run is over the limit counts as too big.
+   - The profile stores `secondsPerTile` per model.
+   - At run time the upscaler still halves the tile when the GPU runs out of memory, and recreates the session at half the tile after a lost device (§9a).
 5. **Throughput:** record seconds per megapixel. This seeds the ETA (§11).
-6. **Default model:** low tier (integrated GPU or under 4 GB of dedicated memory) recommends a compact model (for example `realesr-general-x4v3`); otherwise `realesrgan-x4plus`. This only sets the first-run defaults for the groups; the Rules screen keeps the per-group choice.
+6. **Default model:** both tiers recommend `realesr-general-x4v3` (§9a). The first-run download also fetches `normal-rg0-bc1`, which the default groups use for normal maps. TextureDAT2 stays opt-in per group (Style → Quality). This only sets the first-run defaults; Style keeps the per-group choice.
 
 DXGI interop lives in a separate `AetheriumForge.Native` project that uses `LibraryImport` with `AllowUnsafeBlocks`, so Core stays free of unsafe code (§4.2).
 
@@ -407,12 +415,12 @@ All metrics are computed on luma, `0.2126 R + 0.7152 G + 0.0722 B`, on 0–1 flo
 |---|---|---|
 | realesr-general-x4v3 (+ fp16) | diffuse default (fast) | BSD-3-Clause |
 | 4xTextureDAT2_otf | diffuse "Quality" option (close-range groups) | CC-BY-4.0: attribution in `THIRD-PARTY-NOTICES.md`, the sidecar and the release notes |
-| 4x-Normal-RG0-BC1 | normal maps | CC0 |
+| 4x-Normal-RG0-BC1 | normal maps | CC-BY-4.0 (OpenModelDB lists CC0, but the author's repository, RunDevelopment/rundev-models, is CC-BY-4.0 and was licensed before the model was added): attribution like TextureDAT2 |
 
 - **realesrgan-x4plus is withdrawn.** It is not in `models-v2`.
   - Once `models-v2` is published and the app reads it, delete the `models-v1` release and its tag. The user approved this on 2026-12-02; there is no app release yet that depends on v1.
   - The fallback URL in §9 changes to `models-v2`.
-- Convert with `tools/convert_model.py --validate` (opset 17, dynamic H/W). Publish FP16 only where it validates and is faster on the GTX 1080.
+- Convert with `tools/convert_model.py --validate` (opset 17, dynamic H/W; TextureDAT2 is opset 18, see §9 "Models"). Publish FP16 only where it validates and is faster on the GTX 1080.
 - `models.json` stays at `schemaVersion` 1 and gains an optional `qualityTier` (`fast`/`quality`).
 
 **Defaults and rules**
@@ -516,7 +524,7 @@ The encode stage stops using `texconv -m 0` and builds the mip chain itself.
 1. **Extract** the DDS from its archive → `work\src\...`.
 2. **Decode:** `texconv -nologo -y -ft png -f R8G8B8A8_UNORM -o <dir> <file.dds>` (accepts many files per call).
 3. **Split:** RGB → model input. Keep alpha only if `min(alpha) < 255`.
-4. **Upscale** RGB with the group's model (tiled, DirectML).
+4. **Upscale** RGB with the job's model (tiled, DirectML): the group's `normalModel` for normal maps, else its `model`. For an `rg0` model, B is zeroed before and rebuilt after (§9). A lost device recreates the session at half the tile and saves that tile to the GPU profile; after 3 hangs on one texture the job is `Failed` ("GPU hang") without further attempts and the run continues (§9a).
 5. **Resize** to the target size (Lanczos/Mitchell) and keep the aspect ratio.
 6. **Normal maps:** convert RGB to a vector `v = rgb/127.5 − 1`, multiply XY by the group's normal strength, clamp Z to at least 0.05, normalise, and convert back. Never feed alpha (specular) through the AI; upscale it with bicubic.
    - **Look** (§8): apply the group's look controls in the order given there (AI-strength blend, sharpen, colour grading, specular scale). With the neutral defaults this step changes nothing.
@@ -611,7 +619,7 @@ The app follows the workflow, not the build order. The left rail is a **stepper*
 | Step | Replaces | Contents |
 |---|---|---|
 | **1 · Project** | Scan | Game detection, project folder, scan and rescan, a trimmed summary (four tiles: Textures to forge, Vanilla textures found, Skipped, Estimated output), "Next: Style". |
-| **2 · Style** | Rules + Compare | Groups on the left (drag to reorder; first match wins), a large before/after preview in the centre with the sample strip, and a right panel with **Matching** (patterns, size range, kinds), **Output** (model, largest size, scale) and **Look** (§8 sliders and presets) tabs. Every group setting is edited here and only here, including the model and relief (normal strength). One action bar: Apply, Revert, unsaved-changes indicator, and confirmation before finished textures change. |
+| **2 · Style** | Rules + Compare | Groups on the left (drag to reorder; first match wins), a large before/after preview in the centre with the sample strip, and a right panel with **Matching** (patterns, size range, kinds), **Output** (model, the Quality toggle with its time cost, normal-map model, largest size, scale) and **Look** (§8 sliders and presets) tabs. Every group setting is edited here and only here, including the model and relief (normal strength). One action bar: Apply, Revert, unsaved-changes indicator, and confirmation before finished textures change. |
 | **3 · Forge** | Run + Queue | **Pre-flight checklist** (project scanned, models installed, GPU calibrated, texconv found, disk space), each failed check with a fix button. Start is disabled until the required checks pass. Below it: overall progress and ETA, stage lanes, and six tabs In progress / Queued / Failed / Done / Skipped / Log (Skipped shows what the rules or the user skipped, so Change model can bring it back). Filters and bulk actions (Retry, Skip, Re-queue, Change model) live in the tabs and are locked with a visible reason while forging. When Start is unavailable, a banner says why and carries the fix button of the first failed required check. The checks re-run (debounced, about 300 ms) when Forge opens, the project or the run's model changes, and a run ends. |
 | **4 · Package** | Package | M6 (below). |
 | Models & GPU (tool) | Models + Settings | Downloads, calibration, adapter, advanced settings. Also reached from pre-flight fixes. |
@@ -651,7 +659,7 @@ The app follows the workflow, not the build order. The left rail is a **stepper*
 | **Compare** | Before/after slider for any finished job; zoom 100–400%; channel view (RGB, alpha, normal) | Pick the model per group by testing on samples (a "Preview 10 random from group" button). **Look panel:** sliders for every §8 look control, with a live preview on the sample textures (rendered from a cached upscale, so slider changes don't re-run the AI) and presets (Neutral, Crisp, Soft, Vivid, Deep relief). "Apply to group" writes the look into the rules. |
 | **Package** | Archive plan (archives, sizes, plugins), output path, build button, result | Shows the load-order note and the PGPatcher/DynDOLOD reminder |
 | **Settings** | GPU adapter and its auto profile (precision, tile, throughput), tile overlap, worker counts, texconv path, models folder, log level | Recalibrate GPU; manual overrides for the profile |
-| **Models** (in Settings, and a first-run prompt) | Installed models (size, precision, licence, recommended tier) and models available from the manifest | Download with progress, Pause/Cancel and resume; hash check; delete; add a custom `.onnx` |
+| **Models** (in Settings, and a first-run prompt) | Installed models (size, precision, licence, recommended tier) and models available from the manifest. An installed withdrawn model (`realesrgan-x4plus`) shows "Withdrawn" with a tooltip and can only be verified or deleted | Download with progress, Pause/Cancel and resume; hash check; delete; add a custom `.onnx` |
 
 **MVVM notes**
 - `ObservableCollection` + `DataGrid` virtualisation for about 5,000 rows; update rows in batches (`DispatcherTimer`, about 10 Hz), not per event.

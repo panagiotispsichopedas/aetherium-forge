@@ -340,7 +340,10 @@ def export_dynamic(model: nn.Module, output: Path, fp16: bool, scale: int) -> No
     entry.key = "scale"
     entry.value = str(scale)
     onnx.checker.check_model(onnx_model)
-    onnx.save(onnx_model, str(output))
+    onnx.save(onnx_model, str(output))  # one self-contained file (the exporter wrote the weights to <name>.onnx.data)
+    external = output.with_name(output.name + ".data")
+    if external.exists():
+        external.unlink()
 
 
 def write_sidecar(

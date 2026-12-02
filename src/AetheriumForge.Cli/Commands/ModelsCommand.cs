@@ -11,7 +11,7 @@ namespace AetheriumForge.Cli.Commands;
 internal sealed class ModelsCommand
 {
     /// <summary>The GitHub release that hosts the converted models.</summary>
-    public const string ModelsRelease = "models-v1";
+    public const string ModelsRelease = "models-v2";
 
     /// <summary>The repository that hosts the models release.</summary>
     public const string Repository = "panagiotispsichopedas/aetherium-forge";
