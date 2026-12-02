@@ -6,8 +6,9 @@ using AetheriumForge.Core.Textures;
 namespace AetheriumForge.Core.Rules;
 
 /// <summary>
-/// Artistic direction for one group (IMPLEMENTATION_GUIDE §8, "Look"). Every value defaults to neutral, which reproduces the plain
-/// model output exactly.
+/// Artistic direction for one group (IMPLEMENTATION_GUIDE §8, "Look"). Every value defaults to neutral. The neutral look runs the
+/// frequency-split merge (§9a, Q2) with <see cref="SourceAnchor"/> 1 and <see cref="AiStrength"/> 1: the source band from the source, the
+/// band above the source Nyquist from the model. The plain model output is <see cref="ModelOnly"/>.
 /// </summary>
 /// <remarks>
 /// The ranges below are enforced when rules are read from JSON (<see cref="ForgeRules.FromJson"/> throws <see cref="JsonException"/>
@@ -15,6 +16,12 @@ namespace AetheriumForge.Core.Rules;
 /// </remarks>
 public sealed record LookSettings
 {
+    /// <summary>The lowest <see cref="SourceAnchor"/>.</summary>
+    public const double MinSourceAnchor = 0.0;
+
+    /// <summary>The highest <see cref="SourceAnchor"/>.</summary>
+    public const double MaxSourceAnchor = 1.0;
+
     /// <summary>The lowest <see cref="AiStrength"/>.</summary>
     public const double MinAiStrength = 0.0;
 
@@ -72,7 +79,19 @@ public sealed record LookSettings
     /// <summary>Gets the neutral look (all defaults).</summary>
     public static LookSettings Neutral { get; } = new();
 
-    /// <summary>Gets the blend of the AI output with a plain Lanczos upscale: 1 = AI only, 0 = Lanczos only. Range 0–1.</summary>
+    /// <summary>Gets the look that renders the plain model output (no frequency merge): <see cref="SourceAnchor"/> 0, everything else neutral.</summary>
+    public static LookSettings ModelOnly { get; } = new() { SourceAnchor = 0.0 };
+
+    /// <summary>
+    /// Gets "Keep original colour &amp; tone" (the frequency merge's <c>a</c>, §9a): how much of the band the source can represent comes
+    /// from a plain Lanczos upscale of the source instead of the model, 0–1. 1 anchors colour, tone and local contrast to the original.
+    /// </summary>
+    public double SourceAnchor { get; init; } = 1.0;
+
+    /// <summary>
+    /// Gets "New detail" (the frequency merge's <c>s</c>, §9a): how much of the band above the source Nyquist comes from the model instead
+    /// of the Lanczos upscale, 0–1. 1 keeps all of the model's new detail.
+    /// </summary>
     public double AiStrength { get; init; } = 1.0;
 
     /// <summary>Gets the unsharp mask applied after resizing (colour kinds only).</summary>
@@ -131,7 +150,8 @@ public sealed record LookSettings
     /// does not mark a group's diffuse jobs as changed. Same canonical form as <see cref="GetStableHash()"/>.
     /// </summary>
     /// <remarks>
-    /// AI strength applies to every kind except <see cref="TextureKind.Parallax"/> (which never runs the model); sharpen and colour
+    /// The frequency merge (<see cref="SourceAnchor"/> and <see cref="AiStrength"/>) applies to every kind except
+    /// <see cref="TextureKind.Parallax"/> (which never runs the model); sharpen and colour
     /// grading to diffuse, glow and backlight; normal strength to <see cref="TextureKind.Normal"/>; specular scale to
     /// <see cref="TextureKind.Specular"/> and <see cref="TextureKind.Normal"/> (its alpha); <see cref="MipSplice"/> to every kind.
     /// <see cref="Denoise"/> is not hashed while it is not rendered.
@@ -156,6 +176,7 @@ public sealed record LookSettings
             throw new JsonException($"{label}: 'look.sharpen' must be an object.");
         }
 
+        CheckRange(label, "sourceAnchor", SourceAnchor, MinSourceAnchor, MaxSourceAnchor);
         CheckRange(label, "aiStrength", AiStrength, MinAiStrength, MaxAiStrength);
         CheckRange(label, "sharpen.amount", Sharpen.Amount, SharpenSettings.MinAmount, SharpenSettings.MaxAmount);
         CheckRange(label, "sharpen.radius", Sharpen.Radius, SharpenSettings.MinRadius, SharpenSettings.MaxRadius);
@@ -181,6 +202,8 @@ public sealed record LookSettings
             writer.WriteStartObject();
             if (includeAi)
             {
+                // sourceAnchor (Q2) changes the hash of every model kind, so jobs finished before the merge count as changed.
+                writer.WriteNumber("sourceAnchor", Canonical(SourceAnchor));
                 writer.WriteNumber("aiStrength", Canonical(AiStrength));
             }
 

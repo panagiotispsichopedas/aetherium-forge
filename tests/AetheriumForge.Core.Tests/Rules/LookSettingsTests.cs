@@ -6,7 +6,7 @@ namespace AetheriumForge.Core.Tests.Rules;
 public sealed class LookSettingsTests
 {
     /// <summary>SHA-256 of the canonical neutral JSON (denoise left out, mipSplice true), checked independently with Python's hashlib.</summary>
-    private const string NeutralHash = "e208484cc3ef5d1f";
+    private const string NeutralHash = "a4d93a910307fe09";
 
     [Fact]
     public void GetStableHash_Neutral_IsPinned()
@@ -120,5 +120,56 @@ public sealed class LookSettingsTests
 
         // Assert
         Assert.Equal((LookSettings.Neutral.GetStableHash(), LookSettings.Neutral.GetStableHash(TextureKind.Diffuse)), hashes);
+    }
+
+    [Theory]
+    [InlineData(TextureKind.Diffuse)]
+    [InlineData(TextureKind.Normal)]
+    [InlineData(TextureKind.Specular)]
+    public void GetStableHash_SourceAnchorChanged_ChangesModelKinds(TextureKind kind)
+    {
+        // Act
+        string changed = LookSettings.ModelOnly.GetStableHash(kind);
+
+        // Assert
+        Assert.NotEqual(LookSettings.Neutral.GetStableHash(kind), changed);
+    }
+
+    [Fact]
+    public void GetStableHash_ParallaxKindAndSourceAnchorChanged_IsUnchanged()
+    {
+        // Act
+        string changed = LookSettings.ModelOnly.GetStableHash(TextureKind.Parallax);
+
+        // Assert
+        Assert.Equal(LookSettings.Neutral.GetStableHash(TextureKind.Parallax), changed);
+    }
+
+    [Theory]
+    [InlineData(TextureKind.Diffuse, """{"aiStrength":1,"sharpen":{"amount":0,"radius":1},"brightness":0,"contrast":1,"gamma":1,"saturation":1,"temperature":0}""")]
+    [InlineData(TextureKind.Normal, """{"aiStrength":1,"normalStrength":1,"specularScale":1}""")]
+    public void GetStableHash_NeutralLook_DiffersFromThePreMergeHash(TextureKind kind, string preMergeCanonicalJson)
+    {
+        // Arrange: the hash a neutral job recorded before the frequency merge (Q2), from the old canonical form.
+        string preMerge = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(preMergeCanonicalJson)).AsSpan(0, 8));
+
+        // Act
+        string hash = LookSettings.Neutral.GetStableHash(kind);
+
+        // Assert: every finished colour and normal job counts as changed (and re-queues only through the confirm flow).
+        Assert.NotEqual(preMerge, hash);
+    }
+
+    [Fact]
+    public void GetStableHash_PreMergeCanonicalForm_ReproducesThePreviousPin()
+    {
+        // Arrange: guards the reconstruction used above against the hash pinned before Q2.
+        const string Json = """{"aiStrength":1,"sharpen":{"amount":0,"radius":1},"brightness":0,"contrast":1,"gamma":1,"saturation":1,"temperature":0,"normalStrength":1,"specularScale":1}""";
+
+        // Act
+        string hash = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(Json)).AsSpan(0, 8));
+
+        // Assert
+        Assert.Equal("971652fd19d635bf", hash);
     }
 }

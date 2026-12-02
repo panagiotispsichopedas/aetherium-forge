@@ -35,7 +35,7 @@ jobs:
         run: dotnet build AetheriumForge.slnx --configuration Release
 
       - name: Test
-        run: dotnet test --solution AetheriumForge.slnx --configuration Release --no-build
+        run: dotnet test --solution AetheriumForge.slnx --configuration Release --no-build --filter-not-trait "Category=Performance"
 
       - name: Publish app
         id: publish

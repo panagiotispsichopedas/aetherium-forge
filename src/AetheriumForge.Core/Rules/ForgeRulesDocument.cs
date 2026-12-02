@@ -121,6 +121,8 @@ internal sealed class GroupRuleDocument
 /// </summary>
 internal sealed class LookOverridesDocument
 {
+    public double? SourceAnchor { get; set; }
+
     public double? AiStrength { get; set; }
 
     public SharpenOverridesDocument? Sharpen { get; set; }
@@ -145,6 +147,7 @@ internal sealed class LookOverridesDocument
 
     public static LookOverridesDocument From(LookOverrides look) => new()
     {
+        SourceAnchor = look.SourceAnchor,
         AiStrength = look.AiStrength,
         Sharpen = look.SharpenAmount is null && look.SharpenRadius is null ? null : new SharpenOverridesDocument { Amount = look.SharpenAmount, Radius = look.SharpenRadius },
         Denoise = look.Denoise,
@@ -160,6 +163,7 @@ internal sealed class LookOverridesDocument
 
     public LookOverrides ToOverrides() => new()
     {
+        SourceAnchor = SourceAnchor,
         AiStrength = AiStrength,
         SharpenAmount = Sharpen?.Amount,
         SharpenRadius = Sharpen?.Radius,

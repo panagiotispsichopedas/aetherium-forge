@@ -5,7 +5,7 @@ using AetheriumForge.Cli.Hosting;
 namespace AetheriumForge.Cli;
 
 /// <summary>
-/// The command tree of <c>aetherium-forge</c>: <c>scan</c>, <c>forge</c>, <c>status</c>, <c>models</c>, <c>package</c> and <c>import</c>, plus the global
+/// The command tree of <c>aetherium-forge</c>: <c>scan</c>, <c>forge</c>, <c>status</c>, <c>models</c>, <c>package</c>, <c>import</c> and the developer tool <c>quality</c>, plus the global
 /// <c>--verbose</c> and <c>--log</c> options.
 /// </summary>
 internal sealed class CliApp
@@ -20,6 +20,7 @@ internal sealed class CliApp
         Models = new ModelsCommand(Globals);
         Package = new PackageCommand(Globals);
         Import = new ImportCommand(Globals);
+        Quality = new QualityCommand(Globals);
 
         Root = new RootCommand("Aetherium Forge: AI-upscale the Skyrim SE textures that no installed mod replaces.")
         {
@@ -31,6 +32,7 @@ internal sealed class CliApp
             Models.Command,
             Package.Command,
             Import.Command,
+            Quality.Command,
         };
     }
 
@@ -54,6 +56,9 @@ internal sealed class CliApp
 
     /// <summary>Gets <c>import</c>.</summary>
     public ImportCommand Import { get; }
+
+    /// <summary>Gets <c>quality</c>.</summary>
+    public QualityCommand Quality { get; }
 
     /// <summary>Gets the root command.</summary>
     public RootCommand Root { get; }

@@ -200,7 +200,8 @@ public sealed partial class LookPanelViewModel : ObservableObject
 
     private static string DescriptionOf(LookControl control) => control switch
     {
-        LookControl.AiStrength => "1 = AI only, 0 = plain Lanczos. Lower it to tame painted-looking detail.",
+        LookControl.SourceAnchor => "1 = colour, tone and contrast stay those of the original texture; 0 = the AI's own (it tends to darken and flatten).",
+        LookControl.AiStrength => "Detail finer than the original can hold: 1 = all of the AI's new detail, 0 = none (a plain upscale). Lower it to tame painted-looking detail.",
         LookControl.SharpenAmount or LookControl.SharpenRadius => "Unsharp mask after resizing; 0 = off.",
         LookControl.NormalStrength => "Relief: how 3D the normal map looks.",
         LookControl.SpecularScale => "Shine: scales specular intensity.",

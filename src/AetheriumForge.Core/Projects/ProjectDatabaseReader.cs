@@ -14,8 +14,15 @@ namespace AetheriumForge.Core.Projects;
 public sealed record RunRecord(long Id, DateTimeOffset? Started, DateTimeOffset? Ended, int Done, int Failed);
 
 /// <summary>
+/// Where a job's original comes from and how far it got.
+/// </summary>
+/// <param name="Archive">The source archive.</param>
+/// <param name="State">The job state as stored (for example <c>Done</c>).</param>
+public sealed record JobSourceRecord(string Archive, string State);
+
+/// <summary>
 /// Read-only queries on a project's <c>forge.db</c> that do not open a <c>JobStore</c> (which creates the schema and switches to WAL):
-/// the latest runs for <c>status</c>, and project values needed before the store is opened (the game path, for the containment check).
+/// the latest runs for <c>status</c>, a job's source for <c>quality</c>, and project values needed before the store is opened (the game path, for the containment check).
 /// </summary>
 /// <remarks>
 /// <c>JobStore</c> writes runs but has no query for them yet. Replace <see cref="ReadLatestRunsAsync"/> with a <c>JobStore.GetRunsAsync</c>
@@ -50,6 +57,34 @@ public static class ProjectDatabaseReader
                 {
                     // SQLITE_ERROR "no such table: project": a database that was never scanned has no values.
                     return null;
+                }
+            }
+        }
+    }
+
+    /// <summary>Reads the source archive and state of the job for one canonical path.</summary>
+    /// <param name="databasePath">The project's <c>forge.db</c>.</param>
+    /// <param name="path">The canonical path, for example <c>textures\clutter\hay\hay01.dds</c>.</param>
+    /// <param name="ct">Cancels the query.</param>
+    /// <returns>The job's source, or <see langword="null"/> when the project has no job for the path.</returns>
+    public static async Task<JobSourceRecord?> ReadJobSourceAsync(string databasePath, string path, CancellationToken ct = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(databasePath);
+        ArgumentNullException.ThrowIfNull(path);
+
+        var connection = new SqliteConnection(ReadOnly(databasePath));
+        await using (connection.ConfigureAwait(false))
+        {
+            await connection.OpenAsync(ct).ConfigureAwait(false);
+            var command = connection.CreateCommand();
+            await using (command.ConfigureAwait(false))
+            {
+                command.CommandText = "SELECT archive, state FROM job WHERE path = $path COLLATE NOCASE LIMIT 1;";
+                command.Parameters.AddWithValue("$path", path);
+                var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
+                await using (reader.ConfigureAwait(false))
+                {
+                    return await reader.ReadAsync(ct).ConfigureAwait(false) ? new JobSourceRecord(reader.GetString(0), reader.GetString(1)) : null;
                 }
             }
         }

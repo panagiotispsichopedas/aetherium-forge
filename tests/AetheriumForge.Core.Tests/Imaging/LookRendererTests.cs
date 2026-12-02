@@ -48,12 +48,12 @@ public sealed class LookRendererTests
 
     [Theory]
     [MemberData(nameof(AllKinds))]
-    public void PostProcess_NeutralLook_IsByteIdenticalToM2Path(TextureKind kind)
+    public void PostProcess_ModelOnlyLook_IsByteIdenticalToM2Path(TextureKind kind)
     {
-        // Arrange: a 4× model output (noise) resized down to an odd target, with alpha.
+        // Arrange: a 4× model output (noise) resized down to an odd target, with alpha. Source anchor 0 and AI strength 1 skip the merge.
         PlanarImage ai = ImageOps.ToPlanarRgb(ImagingTestData.Noise(64, 48, seed: 7));
         PlanarImage alpha = ImageOps.ExtractAlpha(ImagingTestData.Gradient(16, 12))!;
-        var job = new TextureJob(@"textures\t\a.dds", "a.bsa", kind, 41, 30, "m", 1.4, Look: LookSettings.Neutral with { NormalStrength = 1.4 });
+        var job = new TextureJob(@"textures\t\a.dds", "a.bsa", kind, 41, 30, "m", 1.4, Look: LookSettings.ModelOnly with { NormalStrength = 1.4 });
         byte[] expected = M2PostProcess(job, ai, alpha).Pixels;
 
         // Act
@@ -128,10 +128,10 @@ public sealed class LookRendererTests
     }
 
     [Fact]
-    public void Render_AiStrengthZero_GivesTheLanczosImage()
+    public void Render_AnchorOneAiStrengthZero_GivesTheLanczosImage()
     {
         // Arrange
-        var input = Input(TextureKind.Diffuse, withAlpha: false);
+        var input = Input(TextureKind.Diffuse, withAlpha: false) with { SourceWidth = 6, SourceHeight = 5 };
         byte[] lanczos = ImageOps.ToRgba(input.LanczosRgb, null).Pixels;
 
         // Act
@@ -142,17 +142,80 @@ public sealed class LookRendererTests
     }
 
     [Fact]
-    public void Render_AiStrengthHalf_GivesTheMidpoint()
+    public void Render_NeutralLookWithSourceSize_TakesConstantColourFromLanczos()
     {
-        // Arrange
-        var ai = Constant(1.0f);
-        var lanczos = Constant(0.0f);
+        // Arrange: the model drifted a flat 0.4 to 0.8; a constant is entirely in the source band.
+        var input = new LookInput(Constant(0.8f), Constant(0.4f), null, TextureKind.Diffuse, 2, 2);
 
         // Act
-        RgbaImage rendered = LookRenderer.Render(new LookInput(ai, lanczos, null, TextureKind.Parallax), LookSettings.Neutral with { AiStrength = 0.5 });
+        RgbaImage rendered = LookRenderer.Render(input, LookSettings.Neutral);
 
-        // Assert: 0.5 × 255 = 127.5 → 128.
-        Assert.All(Rgb(rendered), v => Assert.Equal(128, v));
+        // Assert: 0.4 × 255 = 102.
+        Assert.All(Rgb(rendered), v => Assert.Equal(102, v));
+    }
+
+    [Fact]
+    public void Render_NeutralLookWithoutSourceSize_SkipsTheMerge()
+    {
+        // Arrange: the texture processor merges before resizing and passes no source size.
+        var input = new LookInput(Constant(0.8f), Constant(0.4f), null, TextureKind.Diffuse);
+
+        // Act
+        RgbaImage rendered = LookRenderer.Render(input, LookSettings.Neutral);
+
+        // Assert: 0.8 × 255 = 204.
+        Assert.All(Rgb(rendered), v => Assert.Equal(204, v));
+    }
+
+    [Fact]
+    public void PostProcess_Rg0NormalOutput_TakesTheXyLowBandFromTheSource()
+    {
+        // Arrange: a flat source normal (0.5, 0.5, 1); an RG0 model drifted XY to 0.6, and its B was rebuilt from that XY at upscale.
+        PlanarImage source = ImagingTestData.Planar(3, 8, 8, (c, _, _) => c == 2 ? 1f : 0.5f);
+        PlanarImage model = ImagingTestData.Planar(3, 32, 32, (c, _, _) => c == 2 ? 0f : 0.6f);
+        ImageOps.RebuildNormalBlue(model);
+        var job = new TextureJob(@"textures\t\a_n.dds", "a.bsa", TextureKind.Normal, 32, 32, "m", 1.0, Look: LookSettings.Neutral);
+
+        // Act: the merge replaces XY's source band, then the renormalisation runs.
+        RgbaImage output = TextureProcessor.PostProcess(job, model, null, source);
+
+        // Assert: X and Y are flat (128 = 0.5), as in the source.
+        Assert.Equal((128, 128), (output.Pixels[0], output.Pixels[1]));
+    }
+
+    [Fact]
+    public void Render_ModelSpaceNormalMerge_GivesUnitVectors()
+    {
+        // Arrange: a model-space normal map whose XY band gets replaced; the merge must leave unit vectors.
+        PlanarImage ai = ImagingTestData.Planar(3, 32, 32, (c, x, _) => c switch { 0 => 0.9f, 1 => 0.5f, _ => 0.9f + (0.01f * (x % 3)) });
+        PlanarImage lanczos = ImagingTestData.Planar(3, 32, 32, (c, _, _) => c == 2 ? 1f : 0.5f);
+        var input = new LookInput(ai, lanczos, null, TextureKind.ModelSpaceNormal, 8, 8);
+
+        // Act
+        RgbaImage rendered = LookRenderer.Render(input, LookSettings.Neutral);
+
+        // Assert: |2·rgb/255 − 1| ≈ 1 for every pixel (8-bit rounding allows about 1 %).
+        Assert.All(Enumerable.Range(0, 32 * 32), p =>
+        {
+            double vx = (rendered.Pixels[p * 4] / 127.5) - 1, vy = (rendered.Pixels[(p * 4) + 1] / 127.5) - 1, vz = (rendered.Pixels[(p * 4) + 2] / 127.5) - 1;
+            Assert.InRange(Math.Sqrt((vx * vx) + (vy * vy) + (vz * vz)), 0.98, 1.02);
+        });
+    }
+
+    [Fact]
+    public void PostProcess_NeutralLookOnDarkenedModel_KeepsSourceLuma()
+    {
+        // Arrange: a 4 % darker fake model output, 4× a synthetic source, resized to 2×.
+        PlanarImage source = SyntheticTexture.Source(32, 32);
+        PlanarImage model = SyntheticTexture.FakeModel(source, 4);
+        var job = new TextureJob(@"textures\t\a.dds", "a.bsa", TextureKind.Diffuse, 64, 64, "m", 1.0, Look: LookSettings.Neutral);
+
+        // Act
+        PlanarImage output = ImageOps.ToPlanarRgb(TextureProcessor.PostProcess(job, model, null, source));
+
+        // Assert
+        double shift = 100 * ((SyntheticTexture.Mean(SyntheticTexture.Luma(output)) / SyntheticTexture.Mean(SyntheticTexture.Luma(source))) - 1);
+        Assert.InRange(shift, -0.5, 0.5);
     }
 
     [Fact]
@@ -346,7 +409,9 @@ public sealed class LookRendererTests
         Assert.Equal(ImageOps.ToRgba(expected, null).Pixels, rendered);
     }
 
+    /// <summary>Wall-clock budget: not run in CI (shared runners make it flaky). Run with <c>--filter-trait "Category=Performance"</c>.</summary>
     [Fact]
+    [Trait("Category", "Performance")]
     public void Render_FullLookOn2048Diffuse_CompletesWithinBudget()
     {
         // Arrange: 2048² only, to keep the CPU load small; 4096² is about 4× this.

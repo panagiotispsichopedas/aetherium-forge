@@ -31,6 +31,7 @@ public static class LookOverridesExtensions
         ArgumentNullException.ThrowIfNull(look);
         return control switch
         {
+            LookControl.SourceAnchor => look.SourceAnchor,
             LookControl.AiStrength => look.AiStrength,
             LookControl.SharpenAmount => look.SharpenAmount,
             LookControl.SharpenRadius => look.SharpenRadius,
@@ -100,6 +101,7 @@ public static class LookOverridesExtensions
         ArgumentNullException.ThrowIfNull(look);
         return control switch
         {
+            LookControl.SourceAnchor => look with { SourceAnchor = value },
             LookControl.AiStrength => look with { AiStrength = value },
             LookControl.SharpenAmount => look with { SharpenAmount = value },
             LookControl.SharpenRadius => look with { SharpenRadius = value },

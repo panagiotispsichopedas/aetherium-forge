@@ -39,7 +39,7 @@ jobs:
       - name: Test
         shell: pwsh
         # The coverage settings exclude Avalonia's generated XAML code, whose names contain U+0001 and crash the Cobertura writer.
-        run: dotnet test --solution AetheriumForge.slnx --configuration Release --no-build --coverage --coverage-output-format cobertura --coverage-settings "$PWD/CodeCoverage.config" --results-directory TestResults
+        run: dotnet test --solution AetheriumForge.slnx --configuration Release --no-build --filter-not-trait "Category=Performance" --coverage --coverage-output-format cobertura --coverage-settings "$PWD/CodeCoverage.config" --results-directory TestResults
 
       - name: Upload test results
         if: always()

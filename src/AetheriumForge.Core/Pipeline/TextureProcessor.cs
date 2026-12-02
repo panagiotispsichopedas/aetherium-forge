@@ -8,8 +8,8 @@ using Microsoft.Extensions.Logging.Abstractions;
 namespace AetheriumForge.Core.Pipeline;
 
 /// <summary>
-/// Processes one texture end to end (IMPLEMENTATION_GUIDE §10): extract → decode → split alpha → upscale →
-/// resize → normal renormalisation → merge alpha → mip chain → BC7 encode → atomic commit.
+/// Processes one texture end to end (IMPLEMENTATION_GUIDE §10): extract → decode → split alpha → upscale → frequency merge →
+/// resize → look (normal renormalisation included) → merge alpha → mip chain → BC7 encode → atomic commit.
 /// </summary>
 /// <remarks>
 /// <para>Rules that mirror the reference prototype:</para>
@@ -17,8 +17,10 @@ namespace AetheriumForge.Core.Pipeline;
 /// <item>Alpha is kept only when some pixel is below 255, and never goes through the AI model; it is resized with bicubic.</item>
 /// <item>RGB goes through the model, then Lanczos-3 to the exact target size.</item>
 /// <item>Normal maps are renormalised after resizing, with the group's normal strength.</item>
-/// <item>The group's look (§8, <see cref="TextureJob.Look"/>) is applied by <see cref="LookRenderer"/> after resizing; a Lanczos upscale of the
-/// source is computed only when the look's AI strength is below 1. A neutral look gives exactly the M2 output.</item>
+/// <item>The frequency merge (§9a, Q2) runs on the model output at the model's size, before resizing, with the look's source anchor and AI
+/// strength (<see cref="FrequencyMerge.ApplyFromSource"/>); normal maps merge only XY. <see cref="LookSettings.ModelOnly"/> skips it.</item>
+/// <item>The rest of the group's look (§8, <see cref="TextureJob.Look"/>) is applied by <see cref="LookRenderer"/> after resizing.
+/// <see cref="LookSettings.ModelOnly"/> gives exactly the M2 output.</item>
 /// <item>Parallax/height maps (<see cref="TextureKind.Parallax"/>) and jobs without a model skip the model and use Lanczos-3 only (§8).</item>
 /// <item>The mip chain is built here, not by texconv (§9a Q3, <see cref="MipChain"/>): levels larger than the source are box-downsampled
 /// from the output; with <see cref="LookSettings.MipSplice"/> on, levels at or below the source size come from the
@@ -238,7 +240,7 @@ public sealed partial class TextureProcessor
         }
 
         var clock = Stopwatch.StartNew();
-        texture.SourceRgb = LookRenderer.NeedsLanczos(texture.Job.EffectiveLook) ? rgb : null;
+        texture.SourceRgb = LookRenderer.NeedsSource(texture.Job.EffectiveLook) ? rgb : null;
         // The scope names the texture in the upscaler's logs (a GPU hang logs the adapter, model and tile; §9a).
         using (_textureScope(_logger, texture.Job.Path))
         {
@@ -250,7 +252,7 @@ public sealed partial class TextureProcessor
     }
 
     /// <summary>
-    /// Stages 5–7: resizes to the target size, applies the look (normal renormalisation included), merges alpha and builds the mip
+    /// Stages 5–7: frequency merge, resize to the target size, the look (normal renormalisation included), alpha merge and the mip
     /// chain (CPU).
     /// </summary>
     /// <param name="texture">The texture; its planes are released and <see cref="DecodedTexture.Output"/> and <see cref="DecodedTexture.OutputLevels"/> are set.</param>
@@ -261,7 +263,7 @@ public sealed partial class TextureProcessor
         var rgb = texture.Rgb ?? throw new InvalidOperationException("The texture has no RGB planes to post-process.");
 
         var clock = Stopwatch.StartNew();
-        texture.Output = PostProcess(texture.Job, rgb, texture.Alpha, texture.SourceRgb);
+        texture.Output = PostProcess(texture.Job, rgb, texture.Alpha, texture.SourceRgb, reuseModelBuffer: true);
         var detail = texture.DetailLevels is { } raw ? PrepareDetailLevels(texture.Job, raw) : null;
         texture.DetailLevels = null;
         texture.OutputLevels = MipChain.Build(texture.Output, MipOptions(texture.Job, texture.HadAlpha), detail);
@@ -316,23 +318,26 @@ public sealed partial class TextureProcessor
     }
 
     /// <summary>
-    /// Resizes the model output (and alpha) to the job's target size and renders the job's look.
+    /// Merges the model output with the source (§9a), resizes it (and alpha) to the job's target size and renders the job's look.
     /// </summary>
     /// <param name="job">The job.</param>
     /// <param name="rgb">The model output (or the source RGB when no model ran).</param>
     /// <param name="alpha">The source alpha, or <see langword="null"/>.</param>
-    /// <param name="sourceRgb">The source RGB for the AI-strength blend, or <see langword="null"/> when the look does not blend.</param>
+    /// <param name="sourceRgb">The source RGB the model was fed, or <see langword="null"/> when no model ran or the look does not merge.</param>
+    /// <param name="reuseModelBuffer"><see langword="true"/> to merge in place into <paramref name="rgb"/> (the pipeline, which drops the
+    /// model output afterwards); this keeps the merge's extra memory to about one plane at 8192².</param>
     /// <returns>The RGBA image to encode.</returns>
-    internal static RgbaImage PostProcess(TextureJob job, PlanarImage rgb, PlanarImage? alpha, PlanarImage? sourceRgb = null)
+    internal static RgbaImage PostProcess(TextureJob job, PlanarImage rgb, PlanarImage? alpha, PlanarImage? sourceRgb = null, bool reuseModelBuffer = false)
     {
         LookSettings look = job.EffectiveLook;
-        var resized = ResizeTo(rgb, job.TargetWidth, job.TargetHeight, ResizeFilter.Lanczos3);
-        var lanczos = sourceRgb is not null && LookRenderer.NeedsLanczos(look)
-            ? ResizeTo(sourceRgb, job.TargetWidth, job.TargetHeight, ResizeFilter.Lanczos3)
-            : resized;
+        PlanarImage merged = sourceRgb is not null && LookRenderer.NeedsSource(look)
+            ? LookRenderer.Merge(channels => FrequencyMerge.ApplyFromSource(rgb, sourceRgb, look.SourceAnchor, look.AiStrength, channels, reuseModelBuffer), job.Kind)
+            : rgb;
+        var resized = ResizeTo(merged, job.TargetWidth, job.TargetHeight, ResizeFilter.Lanczos3);
         var resizedAlpha = alpha is null ? null : ImageOps.Resize(alpha, job.TargetWidth, job.TargetHeight, ResizeFilter.Bicubic);
 
-        return LookRenderer.Render(new LookInput(resized, lanczos, resizedAlpha, job.Kind), look);
+        // The merge already ran: both planes are the merged image, so the renderer does not merge again.
+        return LookRenderer.Render(new LookInput(resized, resized, resizedAlpha, job.Kind), look);
     }
 
     /// <summary>

@@ -7,7 +7,7 @@ namespace AetheriumForge.App.Pages.Compare;
 /// </summary>
 public enum LookControl
 {
-    /// <summary>Blend of the AI output with a plain Lanczos upscale.</summary>
+    /// <summary>"New detail": how much of the AI's detail above the original's resolution is kept (frequency merge <c>s</c>).</summary>
     AiStrength,
 
     /// <summary>Unsharp-mask amount.</summary>
@@ -39,6 +39,9 @@ public enum LookControl
 
     /// <summary>Specular intensity ("how shiny").</summary>
     SpecularScale,
+
+    /// <summary>"Keep original colour &amp; tone": how much of the original's band comes from the original (frequency merge <c>a</c>).</summary>
+    SourceAnchor,
 }
 
 /// <summary>
@@ -74,7 +77,8 @@ public static class LookControls
 
     private static readonly Dictionary<LookControl, LookControlRange> RangeMap = new()
     {
-        [LookControl.AiStrength] = new(LookControl.AiStrength, "AI strength", 0.0, 1.0, 1.0, 0.05),
+        [LookControl.SourceAnchor] = new(LookControl.SourceAnchor, "Keep original colour & tone", 0.0, 1.0, 1.0, 0.05),
+        [LookControl.AiStrength] = new(LookControl.AiStrength, "New detail", 0.0, 1.0, 1.0, 0.05),
         [LookControl.SharpenAmount] = new(LookControl.SharpenAmount, "Sharpen", 0.0, 2.0, 0.0, 0.05),
         [LookControl.SharpenRadius] = new(LookControl.SharpenRadius, "Sharpen radius", 0.3, 3.0, 1.0, 0.1),
         [LookControl.Denoise] = new(LookControl.Denoise, "Denoise", 0.0, 1.0, 0.0, 0.05),
@@ -90,7 +94,7 @@ public static class LookControls
     /// <summary>Gets the controls that have a slider value, in display order (every control but Denoise).</summary>
     public static IReadOnlyList<LookControl> Editable { get; } =
     [
-        LookControl.AiStrength, LookControl.SharpenAmount, LookControl.SharpenRadius,
+        LookControl.SourceAnchor, LookControl.AiStrength, LookControl.SharpenAmount, LookControl.SharpenRadius,
         LookControl.Brightness, LookControl.Contrast, LookControl.Gamma, LookControl.Saturation, LookControl.Temperature,
         LookControl.NormalStrength, LookControl.SpecularScale,
     ];
@@ -100,7 +104,7 @@ public static class LookControls
     /// <returns>"Detail", "Colour" or "Surface".</returns>
     public static string SectionOf(LookControl control) => control switch
     {
-        LookControl.AiStrength or LookControl.SharpenAmount or LookControl.SharpenRadius or LookControl.Denoise => "Detail",
+        LookControl.SourceAnchor or LookControl.AiStrength or LookControl.SharpenAmount or LookControl.SharpenRadius or LookControl.Denoise => "Detail",
         LookControl.NormalStrength or LookControl.SpecularScale => "Surface",
         _ => "Colour",
     };
@@ -127,7 +131,7 @@ public static class LookControls
     /// <returns><see langword="true"/> when the control applies.</returns>
     public static bool AppliesTo(LookControl control, TextureKind kind, bool usesModel) => control switch
     {
-        LookControl.AiStrength => usesModel && kind != TextureKind.Parallax,
+        LookControl.SourceAnchor or LookControl.AiStrength => usesModel && kind != TextureKind.Parallax,
         LookControl.SharpenAmount or LookControl.SharpenRadius => IsColourKind(kind),
         LookControl.Denoise => false,
         LookControl.Brightness or LookControl.Contrast or LookControl.Gamma or LookControl.Saturation or LookControl.Temperature => IsColourKind(kind),
@@ -153,7 +157,7 @@ public static class LookControls
             return null;
         }
 
-        return control == LookControl.AiStrength
+        return control is LookControl.SourceAnchor or LookControl.AiStrength
             ? "No AI model runs for this texture (Lanczos only)"
             : $"Does not apply to {kind} maps";
     }

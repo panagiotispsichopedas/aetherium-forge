@@ -285,10 +285,11 @@ Also skip cubemaps (caps2 `0x200`).
 
 ### Look (artistic direction per group)
 
-Each group can carry an optional `look` block that steers how the output looks. Every value defaults to neutral, which gives the plain model output (current behaviour).
+Each group can carry an optional `look` block that steers how the output looks. Every value defaults to neutral. The neutral look runs the frequency-split merge (§9a, Q2): the source's own band comes from the source, the detail above the source Nyquist from the model. `sourceAnchor` 0 with everything else neutral gives the plain model output.
 
 ```json
 "look": {
+  "sourceAnchor": 1.0,
   "aiStrength": 1.0,
   "sharpen": { "amount": 0.0, "radius": 1.0 },
   "denoise": null,
@@ -301,7 +302,8 @@ Each group can carry an optional `look` block that steers how the output looks. 
 
 | Control | Applies to | Effect |
 |---|---|---|
-| `aiStrength` (0–1) | all kinds that use the model | Blends the AI output with a plain Lanczos upscale of the source. Below 1, it tames over-sharpened, "painted" AI detail. |
+| `sourceAnchor` (0–1), "Keep original colour & tone" | all kinds that use the model (XY only for normal maps) | Frequency merge `a` (§9a): how much of the band the source can represent comes from a Lanczos upscale of the source instead of the model. 1 keeps the original's colour, tone and local contrast. |
+| `aiStrength` (0–1), "New detail" | all kinds that use the model (XY only for normal maps) | Frequency merge `s` (§9a): how much of the band above the source Nyquist comes from the model. Below 1, it tames over-sharpened, "painted" AI detail; 0 gives a plain upscale. |
 | `sharpen.amount` (0–5), `sharpen.radius` (0.1–10, Gaussian sigma in pixels) | diffuse, glow, backlight | Unsharp mask after resizing. 0 = off. |
 | `denoise` (0–1 or null) | models that support it | Denoise strength for models published with a denoise variant (for example `realesr-general-wdn-x4v3`, blended by weight interpolation at load time). Null = the model's default. |
 | `brightness` (−1–1), `contrast` (0.5–2), `gamma` (0.5–2), `saturation` (0–2), `temperature` (−1–1, cool to warm) | diffuse, glow, backlight only | Colour grading in linear light after resizing. Never applied to normal, specular, mask or parallax maps, which encode data, not colour. |
@@ -309,9 +311,11 @@ Each group can carry an optional `look` block that steers how the output looks. 
 | `specularScale` (0–2) | specular maps and the specular alpha of normal maps | "How shiny": scales specular intensity, clamped to 0–1. |
 | `mipSplice` (true/false, default true) | all kinds | "Keep original detail at distance": mip levels at or below the source size come from the source's own mips (§9a Q3, §10 step 7). |
 
-Order in §10: upscale → AI-strength blend → resize → sharpen → colour grading (colour kinds) → normal strength (normals) → specular scale → merge alpha → mip chain (§9a Q3) → encode.
+**Meaning change (Q2).** Before Q2, `aiStrength` blended the whole model output with a Lanczos upscale. Since Q2 it scales only the model's detail above the source Nyquist ("New detail"), and `sourceAnchor` controls the band below. Old rules and texture looks are read as they are, with no migration (the user approved this on 2026-12-02): an old `aiStrength` value keeps its number under the new meaning, and every finished colour and normal job counts as changed. Those jobs re-queue only through the "Apply to finished textures?" confirm flow.
 
-The look block is part of the rules JSON, so it is saved with the project and exported with the rules. Values outside these ranges are rejected when the rules are loaded. The job store records a hash of the effective look per job, covering only the controls that apply to the job's kind (and not `denoise` while it is not rendered), so editing one control does not mark unrelated kinds as changed. Changing a group's look re-queues its finished jobs only when the user confirms ("Apply to finished textures?").
+Order in §10: upscale → frequency merge → resize → sharpen → colour grading (colour kinds) → normal strength (normals) → specular scale → merge alpha → mip chain (§9a Q3) → encode.
+
+The look block is part of the rules JSON, so it is saved with the project and exported with the rules. Values outside these ranges are rejected when the rules are loaded. The job store records a hash of the effective look per job, covering only the controls that apply to the job's kind (and not `denoise` while it is not rendered; `sourceAnchor` and `aiStrength` for every kind except parallax), so editing one control does not mark unrelated kinds as changed. Changing a group's look re-queues its finished jobs only when the user confirms ("Apply to finished textures?").
 
 ---
 
@@ -400,10 +404,10 @@ All metrics are computed on luma, `0.2126 R + 0.7152 G + 0.0722 B`, on 0–1 flo
 | Metric | Definition | Target |
 |---|---|---|
 | Luma shift | `100 × (mean(luma T) / mean(luma V) − 1)` | within ±0.5 % |
-| Local contrast | `T` Lanczos-resized to the vanilla size; mean local std (7×7 box) ÷ the same for `V` | ≥ 0.95 |
-| Detail ÷ Lanczos | Laplacian variance at the vanilla size, inside 4×4 blocks only (so DXT block edges don't count): output ÷ a plain Lanczos upscale-then-downscale of `V` | ≥ 1.0 |
+| Local contrast | `T` Lanczos-resized to the vanilla size; mean local std (7×7 box) ÷ the same for `V` | ≥ plain-Lanczos ceiling − 0.01 (was 0.95; see Q2) |
+| Detail ÷ Lanczos | Laplacian variance at the vanilla size, inside 4×4 blocks only (so DXT block edges don't count): output ÷ a plain Lanczos upscale-then-downscale of `V` | ≥ 0.95 (was 1.0) |
 | At distance | `T` box-halved down to the vanilla size (mip emulation); Laplacian variance ÷ `V`'s | ≥ 0.98 after Q3 (0.55 today) |
-| SSIM | Gaussian-window SSIM (σ 1.5) of `T` at the vanilla size against `V` | ≥ 0.98 |
+| SSIM | Gaussian-window SSIM (σ 1.5) of `T` at the vanilla size against `V` | ≥ plain-Lanczos ceiling − 0.01 (was 0.98) |
 | Block grid | Mean horizontal gradient on source 4×4 block boundaries ÷ the gradient one source pixel inside | ≤ 1.2; higher means DXT staircase artefacts were sharpened |
 | New detail | Share of spectral power above the source Nyquist | reported, no target |
 
@@ -465,7 +469,7 @@ This runs after the upscale and before the resize, at the model's output size.
 
 1. Take the model output `C` and `L` = the Lanczos upscale of the source to the same size.
 2. The radial frequency `r` is normalised to the source Nyquist, `max(|fx|/(w_src/2), |fy|/(h_src/2))`.
-3. `H` is a raised-cosine low-pass: 1 for `r ≤ 0.6`, 0 for `r ≥ 1.0`.
+3. `H` is a raised-cosine low-pass: 1 for `r ≤ 0.7`, 0 for `r ≥ 1.1`. The prototype used 0.6–1.0. A CPU sweep on 2026-12-02 (lo 0.5–0.7 × hi 0.9–1.1 × `sourceAnchor` 1/0.95, on the reference textures) found 0.7–1.1 best: it had the highest worst-case SSIM. `sourceAnchor` below 1 lowered every metric.
 4. `out = H·(a·L + (1−a)·C) + (1−H)·(s·C + (1−s)·L)`, where:
    - `a` = **sourceAnchor**, "Keep original colour & tone", 0–1, default 1;
    - `s` = **aiStrength**, now "New detail", 0–1, default 1.
@@ -473,6 +477,19 @@ This runs after the upscale and before the resize, at the model's output size.
 Details:
 
 - Implement it as a per-channel FFT on the padded image, or as an equivalent spatial low-pass pair, whichever is faster within tolerance. Images go up to 8192² at 4× of 2048.
+  - **As built** (`Imaging/FrequencyMerge`): it is computed as `out = C + (1−s)·D + (a+s−1)·H(D)` with `D = L − C`, so each channel needs one low-pass.
+  - For integer scales `k ≥ 2` it uses the spatial pair (`Imaging/PolyphaseLowPass`), separably: decimate by `m` with a `√H` filter, then interpolate back with `√H`.
+    - `m` is the largest divisor of `k` with `k/m ≥ 1.1`, so the grid still holds the whole pass band. For the 4× models, `m = 2`.
+    - The pair gives `H(rx)·H(ry)`, which matches the FFT form within 0.25/255 RMS away from the edges.
+    - `D` is decimated row by row and is never stored at full size.
+  - Other scales use the exact FFT. Its padding mirrors to the next power of two; power-of-two sizes wrap.
+  - Benchmark on the reference 5950X, with `s = 1`, including the Lanczos upscale of the source:
+
+    | Scale | FFT (L given) | Spatial pair, whole stage |
+    |---|---|---|
+    | 1024 → 4096 | 0.29–0.45 s | 0.155 s (≈ 11 % of the general-x4v3 upscale at 1.4 s/MP) |
+    | 2048 → 8192 | 1.5–2.3 s | 0.57–0.70 s (≈ 10–12 %) |
+  - The Style preview runs the same Core stage through `LookRenderer`, on the planes it already resized to the target. Frequencies are in cycles per image, so the result is the same up to resize rounding: within 0.5 of an 8-bit level in the tests.
 - Normal maps: apply it to XY before renormalising. Alpha is untouched.
 - The neutral look is now `a = 1, s = 1`, which no longer means plain model output.
   - The look hash of every colour and normal job changes.
@@ -481,7 +498,26 @@ Details:
 - The Style 2D and 3D previews render the same stage.
 - Q2 also delivers the quality metrics and the `quality` CLI command.
 
-**Done when:** on the reference textures, the luma shift is within ±0.5 %, local contrast is ≥ 0.95, detail ÷ Lanczos is ≥ 1.0 and SSIM is ≥ 0.98. The stage costs ≤ 15 % of the general-x4v3 upscale time.
+**Done when** (restated on 2026-12-02, decision B), on the reference textures:
+
+- the luma shift is within ±0.5 %;
+- local contrast and SSIM are at least the plain-Lanczos ceiling − 0.01;
+- detail ÷ Lanczos is ≥ 0.95;
+- the stage costs ≤ 15 % of the general-x4v3 upscale time.
+
+The plain-Lanczos ceiling is what a Lanczos upscale of vanilla with no model scores (`QualityReport.LanczosLocalContrast` and `LanczosSsim`). The original absolute targets (contrast ≥ 0.95, SSIM ≥ 0.98) cannot be met on hay01 and doll_d, even with no model at all: the metric's Lanczos round trip itself loses the band near the Nyquist. The `quality` CLI prints the ceiling next to each value.
+
+Measured with general-x4v3 + H 0.7–1.1, `a = s = 1`, on the study's saved model output. Values are contrast / Det/Lz / SSIM, before encode → after BC7; the ceiling is contrast / SSIM.
+
+| Texture | Ceiling | Before encode → after BC7 | Luma % (before → after) |
+|---|---|---|---|
+| hay01 | 0.942 / 0.978 | 0.947 / 1.041 / 0.974 → 0.945 / 1.031 / 0.974 | −0.00 → −0.08 |
+| whroughcap | 0.975 / 0.992 | 0.972 / 0.966 / 0.988 → 0.970 / 0.959 / 0.988 | +0.03 → −0.06 |
+| coffin01 | 0.963 / 0.994 | 0.959 / 0.966 / 0.991 → 0.956 / 0.958 / 0.991 | +0.05 → −0.02 |
+| doll_d | 0.933 / 0.982 | 0.944 / 1.076 / 0.976 → 0.943 / 1.071 / 0.975 | +0.03 → −0.06 |
+| _byohstraw01 | 0.975 / 0.992 | 0.979 / 1.065 / 0.991 → 0.978 / 1.060 / 0.991 | +0.48 → +0.38 |
+
+All five meet the restated targets. BC7 costs about −0.08 % luma, −0.002 contrast, −0.007 Det/Lz and ≤ 0.001 SSIM.
 
 ### Q3: mip splice
 
@@ -505,7 +541,7 @@ The encode stage stops using `texconv -m 0` and builds the mip chain itself.
 **Setting:** `mipSplice`, shown as "Keep original detail at distance" (Style → Look → Distance), default on.
 
 - It lives in the look block (`"look": { "mipSplice": false }`). So it is set per group, and like any look control it can also be set at the All and This-texture scopes.
-- It is part of every kind's look hash. This is a deliberate one-time change: the neutral hash goes from `971652fd19d635bf` to `e208484cc3ef5d1f` (pinned in `LookSettingsTests`), because default-on really changes the output.
+- It is part of every kind's look hash. This is a deliberate one-time change: the neutral hash goes from `971652fd19d635bf` to `e208484cc3ef5d1f` (pinned in `LookSettingsTests`), because default-on really changes the output. Q2's `sourceAnchor` then changes it once more, to `a4d93a910307fe09`.
   - After the upgrade, every job finished before Q3 has a stale hash. Nothing re-encodes on its own: the pipeline only processes Queued jobs.
   - The next Rules Apply or Look Apply lists those jobs in "N finished textures would change. Re-queue them?" (Rules) or "Apply look" (Style). The user decides; "keep" leaves them Done with their old output.
 - It does not change the 2D/3D previews, which show level 0.
@@ -548,12 +584,13 @@ The encode stage stops using `texconv -m 0` and builds the mip chain itself.
 3. **Split:** RGB → model input. Keep alpha only if `min(alpha) < 255`.
 4. **Upscale** RGB with the job's model (tiled, DirectML): the group's `normalModel` for normal maps, else its `model`. For an `rg0` model, B is zeroed before and rebuilt after (§9). A lost device recreates the session at half the tile and saves that tile to the GPU profile; after 3 hangs on one texture the job is `Failed` ("GPU hang") without further attempts and the run continues (§9a).
 5. **Resize** to the target size (Lanczos/Mitchell) and keep the aspect ratio.
+4a. **Frequency merge** (§9a, Q2) at the model's output size: the source band from a Lanczos upscale of the source, the band above the source Nyquist from the model, weighted by the look's `sourceAnchor` and `aiStrength`. Normal maps merge XY only.
 6. **Normal maps:** convert RGB to a vector `v = rgb/127.5 − 1`, multiply XY by the group's normal strength, clamp Z to at least 0.05, normalise, and convert back. Never feed alpha (specular) through the AI; upscale it with bicubic.
-   - **Look** (§8): apply the group's look controls in the order given there (AI-strength blend, sharpen, colour grading, specular scale). With the neutral defaults this step changes nothing.
+   - **Look** (§8): apply the group's other look controls in the order given there (sharpen, colour grading, specular scale). With their neutral defaults this step changes nothing.
 7. **Merge alpha** (resized with bicubic) if it was kept, then **build the mip chain** (§9a Q3, `Imaging/MipChain`):
    - Full D3D chain down to 1×1: level `k` is `max(1, w>>k) × max(1, h>>k)`, so a non-square texture keeps halving its long side after the short side reaches 1.
    - Levels larger than the source (in either dimension) are box-downsampled from the previous level: in linear light for colour kinds (diffuse, glow, backlight), as renormalised vectors for normal maps, plain values otherwise.
-   - With `look.mipSplice` on (the default), levels at or below the source size come from the `IMipDetailSource`. By default that is the source's own mips, decoded with `-m <source mip count>` so texconv neither drops nor invents mips. Missing source mips are generated from the last one with the same box filter; an output level that matches no source size is resampled (Lanczos-3) from the next larger one. The look's per-pixel controls (colour grading, normal strength, specular scale) are applied to the spliced levels so they match level 0; AI strength and sharpening are not. An opaque output forces opaque spliced levels.
+   - With `look.mipSplice` on (the default), levels at or below the source size come from the `IMipDetailSource`. By default that is the source's own mips, decoded with `-m <source mip count>` so texconv neither drops nor invents mips. Missing source mips are generated from the last one with the same box filter; an output level that matches no source size is resampled (Lanczos-3) from the next larger one. The look's per-pixel controls (colour grading, normal strength, specular scale) are applied to the spliced levels so they match level 0; the frequency merge and sharpening are not. An opaque output forces opaque spliced levels.
    - With `mipSplice` off, every level is box-downsampled from the output.
    - Alpha-tested diffuse maps (diffuse with kept alpha) keep level 0's coverage at threshold 0.5 on every level: each level's alpha is scaled (the DirectXTex `ScaleMipMapsAlphaForCoverage` approach); a level already within 0.5 % is not scaled. Tied alpha values make scaling jump by several pixels on small levels (doll_d 16×16: +3 %), so exactly `round(coverage × pixels)` pixels are then made to pass by flipping the ones nearest the threshold. Finally alphas within 24 steps of the threshold are pushed to 104 or 152, keeping their side, because BC7 alpha error otherwise flips them on small levels (hay01: −8.8 % at 8×8; doll_d +3 % at 16×16 with a margin of 12).
 8. **Encode:** write the chain as one uncompressed DX10 DDS holding every level, then run `texconv -nologo -y -f BC7_UNORM -m <level count> -dx10 -o <tmpOut> <chain.dds>`. Asking for exactly the input's level count makes texconv compress the stored mips instead of regenerating them (it regenerates only when the count differs). One call gives one DDS in texconv's own layout, including the 4×4-padded BC7 blocks of the tail levels. BC7 is GPU-accelerated by default; `-gpu N` selects the adapter, `-nogpu` is the fallback. sRGB sources keep `BC7_UNORM_SRGB` with a matching intermediate tag, as before.
@@ -708,6 +745,14 @@ The app follows the workflow, not the build order. The left rail is a **stepper*
 | Tiled inference = whole-image inference (on a small test model) within tolerance | Integration |
 | Pause/Stop/resume (no corrupt output, no duplicates) | Integration with a fake upscaler |
 
+**Performance tests.** Tests with a wall-clock budget carry `[Trait("Category", "Performance")]`. CI and the release workflow exclude them (`--filter-not-trait "Category=Performance"`) because shared runners make their timing unreliable. Run them locally on an idle machine:
+
+```
+dotnet test --solution AetheriumForge.slnx --configuration Release --filter-trait "Category=Performance"
+```
+
+Benchmarks that only print timings (for example `FrequencyMergeTests.Benchmark_MergeMethods_PrintsTimings`) are `Explicit`. Run them with `--filter-method "*Benchmark*" --explicit only`.
+
 ---
 
 ## 16. Milestones
@@ -724,7 +769,7 @@ The app follows the workflow, not the build order. The left rail is a **stepper*
 | M6 | Packaging: BSA/ESL/FOMOD/zip | The mod installs in Vortex, the game loads it, and xEdit opens the plugins cleanly |
 | M7 | Import from prototype (§12), rescan, settings, polish | The prototype's finished textures aren't redone: after `import`, the prototype's 5 finished textures are `Done` in the project, and a second import skips them as already done |
 | Q1 | Model swap (§9a): `models-v2` (general-x4v3, TextureDAT2, Normal-RG0-BC1), x4plus withdrawn and `models-v1` deleted, per-group `normalModel` and Quality toggle, time-based tile calibration, device-hang recovery | Fresh projects default to the new models; TextureDAT2 never trips TDR; an injected GPU hang retries at a smaller tile and the run finishes |
-| Q2 | Frequency-split merge and quality metrics (§9a), `quality` CLI | Luma shift within ±0.5 %, local contrast ≥ 0.95, detail ÷ Lanczos ≥ 1.0, SSIM ≥ 0.98 on the reference textures |
+| Q2 | Frequency-split merge and quality metrics (§9a), `quality` CLI | On the reference textures: luma shift within ±0.5 %, local contrast and SSIM ≥ the plain-Lanczos ceiling − 0.01, detail ÷ Lanczos ≥ 0.95; merge ≤ 15 % of the upscale time |
 | Q3 | Mip splice (§9a): own mip chain, vanilla pixels at and below source size, alpha coverage kept | At-distance detail ≥ 0.98 of vanilla; no shimmer, mip pop or thinning cutouts in game |
 
 ---

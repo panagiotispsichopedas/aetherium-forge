@@ -33,8 +33,8 @@ public sealed partial class ForgeRunner : IForgeRunner, IDisposable
     /// <summary>How long Start waits for another GPU job (a calibration, the CLI) before reporting it.</summary>
     private static readonly TimeSpan GpuLockTimeout = TimeSpan.FromSeconds(5);
 
-    // Machine-wide: a named mutex shared with calibration and the CLI's forge command.
-    private readonly GpuWorkLock _gpuLock = new("Aetherium Forge desktop app");
+    // Machine-wide: a named mutex shared with calibration and the CLI's forge command (tests pass a private one).
+    private readonly GpuWorkLock _gpuLock;
     private ActiveRun? _active;
     private PipelineProgress? _lastProgress;
     private bool _disposed;
@@ -59,7 +59,9 @@ public sealed partial class ForgeRunner : IForgeRunner, IDisposable
     /// <param name="processes">The child-process tracker.</param>
     /// <param name="logger">Logger.</param>
     /// <param name="settings">The app settings, or <see langword="null"/> for the defaults.</param>
-    internal ForgeRunner(IProjectSession session, IGpuAdapterProvider adapters, IForgeRunBackend backend, ChildProcessTracker processes, ILogger logger, IForgeSettingsService? settings = null)
+    /// <param name="gpuLock">The GPU work lock; <see langword="null"/> uses the machine-wide one. Tests pass a private mutex and owner file
+    /// so they never wait on a real run.</param>
+    internal ForgeRunner(IProjectSession session, IGpuAdapterProvider adapters, IForgeRunBackend backend, ChildProcessTracker processes, ILogger logger, IForgeSettingsService? settings = null, GpuWorkLock? gpuLock = null)
     {
         ArgumentNullException.ThrowIfNull(session);
         ArgumentNullException.ThrowIfNull(adapters);
@@ -73,6 +75,7 @@ public sealed partial class ForgeRunner : IForgeRunner, IDisposable
         _processes = processes;
         _settings = settings;
         _logger = logger;
+        _gpuLock = gpuLock ?? new GpuWorkLock("Aetherium Forge desktop app");
         AppDomain.CurrentDomain.ProcessExit += OnProcessExit;
     }
 
