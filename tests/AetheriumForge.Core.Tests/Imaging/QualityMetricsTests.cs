@@ -202,4 +202,46 @@ public sealed class QualityMetricsTests
     private static PlanarImage Plane(int width, int height, Func<int, int, float> value) => ImagingTestData.Planar(1, width, height, (_, x, y) => value(x, y));
 
     private static PlanarImage Texture(int width, int height) => QualityMetrics.Luma(SyntheticTexture.Source(width, height));
+
+    [Fact]
+    public void BlockGrid_NonIntegerRatioSmoothRamp_ReturnsOne()
+    {
+        // Arrange: 2.5× (8 → 20), so source columns are 2 or 3 output pixels wide.
+        PlanarImage vanilla = Plane(8, 8, (_, _) => 0.5f);
+        PlanarImage output = Plane(20, 4, (x, _) => x * 0.01f);
+
+        // Act
+        double grid = QualityMetrics.BlockGrid(vanilla, output);
+
+        // Assert
+        Assert.Equal(1.0, grid, 1e-4);
+    }
+
+    [Fact]
+    public void NewDetail_NonPowerOfTwoSmoothImage_IgnoresThePaddingStep()
+    {
+        // Arrange: a smooth ramp at 60×60 (padded to 64); without the border taper the step into the padding reads as new detail.
+        PlanarImage vanilla = Plane(15, 15, (_, _) => 0.5f);
+        PlanarImage output = Plane(60, 60, (x, y) => 0.2f + (0.01f * (x + y)));
+
+        // Act
+        double share = QualityMetrics.NewDetail(vanilla, output);
+
+        // Assert
+        Assert.InRange(share, 0.0, 0.02);
+    }
+
+    [Fact]
+    public void AtDistance_NonPowerOfTwoRatio_ResizesTheLastStep()
+    {
+        // Arrange: 3× nearest-neighbour; one box halving (48 → 24) then a Lanczos step to 16.
+        PlanarImage vanilla = Texture(16, 16);
+        PlanarImage output = Plane(48, 48, (x, y) => vanilla.Data[((y / 3) * 16) + (x / 3)]);
+
+        // Act
+        double distance = QualityMetrics.AtDistance(vanilla, output);
+
+        // Assert: close to vanilla (the old halving loop compared a 12×12 mip against 16×16 vanilla).
+        Assert.InRange(distance, 0.7, 1.1);
+    }
 }

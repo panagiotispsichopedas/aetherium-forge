@@ -66,19 +66,20 @@ internal sealed class PolyphaseLowPass
     /// <param name="width">The width; a multiple of <see cref="Factor"/>.</param>
     /// <param name="height">The height.</param>
     /// <returns>The plane, (<paramref name="width"/> ÷ m) × <paramref name="height"/>.</returns>
-    public float[] DecimateX(float[] source, int width, int height) => DecimateX(source, null, 0, width, height);
+    public float[] DecimateX(float[] source, int width, int height) => DecimateX(source, 0, null, 0, width, height);
 
     /// <summary>
-    /// Decimates the rows (x axis) of <c>minuend − subtrahend</c> by <see cref="Factor"/>, reading one plane of each starting at
-    /// <paramref name="offset"/>, without building the difference plane.
+    /// Decimates the rows (x axis) of <c>minuend − subtrahend</c> by <see cref="Factor"/>, one plane of each, without building
+    /// the difference plane.
     /// </summary>
     /// <param name="minuend">The first image's data.</param>
+    /// <param name="minuendOffset">The index of the plane's first sample in <paramref name="minuend"/>.</param>
     /// <param name="subtrahend">The second image's data, or <see langword="null"/> to decimate <paramref name="minuend"/> alone.</param>
-    /// <param name="offset">The index of the plane's first sample in both arrays.</param>
+    /// <param name="subtrahendOffset">The index of the plane's first sample in <paramref name="subtrahend"/>.</param>
     /// <param name="width">The width; a multiple of <see cref="Factor"/>.</param>
     /// <param name="height">The height.</param>
     /// <returns>The plane, (<paramref name="width"/> ÷ m) × <paramref name="height"/>.</returns>
-    public float[] DecimateX(float[] minuend, float[]? subtrahend, int offset, int width, int height)
+    public float[] DecimateX(float[] minuend, int minuendOffset, float[]? subtrahend, int subtrahendOffset, int width, int height)
     {
         float[] source = minuend;
         int outWidth = width / Factor;
@@ -94,10 +95,10 @@ internal sealed class PolyphaseLowPass
         Parallel.For(0, height, () => (new float[paddedLength], new float[factor * phaseLength], new float[width]), (y, _, buffers) =>
         {
             var (padded, phases, line) = buffers;
-            ReadOnlySpan<float> row = source.AsSpan(offset + (y * width), width);
+            ReadOnlySpan<float> row = source.AsSpan(minuendOffset + (y * width), width);
             if (subtrahend is not null)
             {
-                Subtract(row, subtrahend.AsSpan(offset + (y * width), width), line);
+                Subtract(row, subtrahend.AsSpan(subtrahendOffset + (y * width), width), line);
                 row = line;
             }
 

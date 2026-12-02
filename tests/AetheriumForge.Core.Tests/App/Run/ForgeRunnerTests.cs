@@ -1,3 +1,4 @@
+using AetheriumForge.Core.Concurrency;
 using AetheriumForge.App.Services;
 using AetheriumForge.Core.Imaging;
 using AetheriumForge.Core.Jobs;
@@ -14,6 +15,9 @@ public sealed class ForgeRunnerTests : IAsyncLifetime
     private readonly FakeBackend _backend = new();
     private FakeAdapterProvider _adapters = new(RunTestData.Basic, RunTestData.Gtx1080);
     private JobStore _store = null!;
+
+    /// <summary>How long a test waits for the fake pipeline to start before failing instead of hanging.</summary>
+    private static readonly TimeSpan StartTimeout = TimeSpan.FromSeconds(10);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -94,7 +98,7 @@ public sealed class ForgeRunnerTests : IAsyncLifetime
         // Arrange
         using var runner = CreateRunner();
         var run = runner.StartAsync(new ForgeRunRequest());
-        await _backend.Pipeline.Started.Task.WaitAsync(Ct);
+        await _backend.Pipeline.Started.Task.WaitAsync(StartTimeout, Ct);
 
         // Act
         var second = await Assert.ThrowsAsync<InvalidOperationException>(() => runner.StartAsync(new ForgeRunRequest()));
@@ -113,7 +117,7 @@ public sealed class ForgeRunnerTests : IAsyncLifetime
 
         // Act
         var run = runner.StartAsync(new ForgeRunRequest());
-        await _backend.Pipeline.Started.Task.WaitAsync(Ct);
+        await _backend.Pipeline.Started.Task.WaitAsync(StartTimeout, Ct);
 
         // Assert
         Assert.Equal(PipelineState.Running, runner.State);
@@ -137,7 +141,7 @@ public sealed class ForgeRunnerTests : IAsyncLifetime
 
         // Act
         var run = runner.StartAsync(new ForgeRunRequest());
-        await _backend.Pipeline.Started.Task.WaitAsync(Ct);
+        await _backend.Pipeline.Started.Task.WaitAsync(StartTimeout, Ct);
         _backend.Pipeline.Finish(expected);
         var summary = await run.WaitAsync(Ct);
 
@@ -156,7 +160,7 @@ public sealed class ForgeRunnerTests : IAsyncLifetime
 
         // Act
         var run = runner.StartAsync(new ForgeRunRequest());
-        await _backend.Pipeline.Started.Task.WaitAsync(Ct);
+        await _backend.Pipeline.Started.Task.WaitAsync(StartTimeout, Ct);
         _backend.Pipeline.Finish(new PipelineRunSummary(2, 0, 0, false, TimeSpan.Zero));
         await run.WaitAsync(Ct);
 
@@ -176,7 +180,7 @@ public sealed class ForgeRunnerTests : IAsyncLifetime
 
         // Act
         var run = runner.StartAsync(new ForgeRunRequest());
-        await _backend.Pipeline.Started.Task.WaitAsync(Ct);
+        await _backend.Pipeline.Started.Task.WaitAsync(StartTimeout, Ct);
         _backend.Pipeline.Finish(new PipelineRunSummary(3, 1, 0, false, TimeSpan.Zero));
         await run.WaitAsync(Ct);
 
@@ -190,7 +194,7 @@ public sealed class ForgeRunnerTests : IAsyncLifetime
         // Arrange
         using var runner = CreateRunner();
         var run = runner.StartAsync(new ForgeRunRequest());
-        await _backend.Pipeline.Started.Task.WaitAsync(Ct);
+        await _backend.Pipeline.Started.Task.WaitAsync(StartTimeout, Ct);
 
         // Act
         runner.Pause();
@@ -207,7 +211,7 @@ public sealed class ForgeRunnerTests : IAsyncLifetime
         // Arrange
         using var runner = CreateRunner();
         var run = runner.StartAsync(new ForgeRunRequest());
-        await _backend.Pipeline.Started.Task.WaitAsync(Ct);
+        await _backend.Pipeline.Started.Task.WaitAsync(StartTimeout, Ct);
         runner.Pause();
 
         // Act
@@ -228,7 +232,7 @@ public sealed class ForgeRunnerTests : IAsyncLifetime
         using var runner = CreateRunner();
         var states = new List<PipelineState>();
         var run = runner.StartAsync(new ForgeRunRequest());
-        await pipeline.Started.Task.WaitAsync(Ct);
+        await pipeline.Started.Task.WaitAsync(StartTimeout, Ct);
         runner.Pause();
 
         // Act
@@ -347,7 +351,7 @@ public sealed class ForgeRunnerTests : IAsyncLifetime
 
         // Act
         var run = runner.StartAsync(new ForgeRunRequest());
-        await _backend.Pipeline.Started.Task.WaitAsync(Ct);
+        await _backend.Pipeline.Started.Task.WaitAsync(StartTimeout, Ct);
         _backend.Pipeline.Finish(expected);
         var summary = await run.WaitAsync(Ct);
 
@@ -360,7 +364,7 @@ public sealed class ForgeRunnerTests : IAsyncLifetime
     {
         // Arrange
         var tracker = new ChildProcessTracker();
-        using var runner = new ForgeRunner(_session, _adapters, _backend, tracker, NullLogger.Instance);
+        using var runner = new ForgeRunner(_session, _adapters, _backend, tracker, NullLogger.Instance, null, PrivateGpuLock());
         using var process = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("ping.exe", "-n 30 127.0.0.1") { CreateNoWindow = true, UseShellExecute = false })!;
         using var registration = tracker.Track(process);
 
@@ -567,5 +571,8 @@ public sealed class ForgeRunnerTests : IAsyncLifetime
         Assert.Equal(["m1"], models);
     }
 
-    private ForgeRunner CreateRunner() => new(_session, _adapters, _backend, new ChildProcessTracker(), NullLogger.Instance);
+    private ForgeRunner CreateRunner() => new(_session, _adapters, _backend, new ChildProcessTracker(), NullLogger.Instance, null, PrivateGpuLock());
+
+    // A per-test mutex and owner file: the tests never wait on (or block) a real forge run, calibration or another test.
+    private GpuWorkLock PrivateGpuLock() => new("Aetherium Forge tests", $@"Local\AetheriumForge.Tests.Gpu.{Guid.NewGuid():N}", Path.Combine(_root, "gpu-work.owner"), null);
 }

@@ -1,3 +1,4 @@
+using AetheriumForge.Core.Concurrency;
 using AetheriumForge.App.Pages.Forge;
 using AetheriumForge.App.Services;
 using AetheriumForge.Core.Gpu;
@@ -93,7 +94,7 @@ public sealed class ForgeSettingsWiringTests : IAsyncLifetime
         // Arrange
         var settings = SettingsTestData.Service();
         await settings.SaveAsync(new ForgeSettings { TileOverlap = 16 }, Ct);
-        using var runner = new ForgeRunner(_session, _adapters, _backend, new ChildProcessTracker(), NullLogger.Instance, settings);
+        using var runner = new ForgeRunner(_session, _adapters, _backend, new ChildProcessTracker(), NullLogger.Instance, settings, PrivateGpuLock());
         var plan = await runner.BuildPlanAsync(new ForgeRunRequest(), Ct);
 
         // Act
@@ -166,7 +167,7 @@ public sealed class ForgeSettingsWiringTests : IAsyncLifetime
         var big = RunTestData.Gtx1080 with { Luid = 99, DirectMLDeviceId = 3, Name = "NVIDIA GeForce RTX 4090", DeviceId = 0x2684, DedicatedVideoMemory = 24UL << 30 };
         var settings = new ForgeSettingsService(new MemoryAppSettingsDatabase(), new GpuProfiler(new FakeAdapterProvider()).SelectAdapter);
         await settings.SaveAsync(new ForgeSettings { AdapterKey = ForgeSettingsResolver.AdapterKey(RunTestData.Gtx1080) }, Ct);
-        using var runner = new ForgeRunner(_session, new FakeAdapterProvider(RunTestData.Gtx1080, big), _backend, new ChildProcessTracker(), NullLogger.Instance, settings);
+        using var runner = new ForgeRunner(_session, new FakeAdapterProvider(RunTestData.Gtx1080, big), _backend, new ChildProcessTracker(), NullLogger.Instance, settings, PrivateGpuLock());
 
         // Act
         var plan = await runner.BuildPlanAsync(new ForgeRunRequest(), Ct);
@@ -179,6 +180,8 @@ public sealed class ForgeSettingsWiringTests : IAsyncLifetime
     {
         var settings = SettingsTestData.Service();
         await settings.SaveAsync(values, Ct);
-        return new ForgeRunner(_session, _adapters, _backend, new ChildProcessTracker(), NullLogger.Instance, settings);
+        return new ForgeRunner(_session, _adapters, _backend, new ChildProcessTracker(), NullLogger.Instance, settings, PrivateGpuLock());
     }
+
+    private GpuWorkLock PrivateGpuLock() => new("Aetherium Forge tests", $@"Local\AetheriumForge.Tests.Gpu.{Guid.NewGuid():N}", Path.Combine(_root, "gpu-work.owner"), null);
 }

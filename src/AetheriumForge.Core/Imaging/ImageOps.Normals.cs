@@ -56,4 +56,42 @@ public static partial class ImageOps
             }
         });
     }
+
+    /// <summary>
+    /// Normalises a model-space normal map to unit vectors, in place: <c>v = 2·rgb − 1</c>, <c>v / |v|</c>, back to 0–1. Unlike
+    /// <see cref="RenormalizeNormals"/> it applies no strength and no Z clamp, because a model-space normal may point any way. A zero
+    /// vector is left as it is.
+    /// </summary>
+    /// <param name="rgb">The planar RGB normal map, values 0–1.</param>
+    /// <exception cref="ArgumentException"><paramref name="rgb"/> has fewer than three channels.</exception>
+    public static void NormalizeModelSpaceNormals(PlanarImage rgb)
+    {
+        ArgumentNullException.ThrowIfNull(rgb);
+        if (rgb.Channels < 3)
+        {
+            throw new ArgumentException($"A normal map needs at least 3 channels, got {rgb.Channels}.", nameof(rgb));
+        }
+
+        int width = rgb.Width;
+        int plane = width * rgb.Height;
+        float[] data = rgb.Data;
+        Parallel.For(0, rgb.Height, y =>
+        {
+            int row = y * width;
+            for (int x = 0; x < width; x++)
+            {
+                int p = row + x;
+                float vx = (2f * data[p]) - 1f;
+                float vy = (2f * data[plane + p]) - 1f;
+                float vz = (2f * data[(2 * plane) + p]) - 1f;
+                float length = MathF.Sqrt((vx * vx) + (vy * vy) + (vz * vz));
+                if (length > 1e-6f)
+                {
+                    data[p] = ((vx / length) + 1f) * 0.5f;
+                    data[plane + p] = ((vy / length) + 1f) * 0.5f;
+                    data[(2 * plane) + p] = ((vz / length) + 1f) * 0.5f;
+                }
+            }
+        });
+    }
 }

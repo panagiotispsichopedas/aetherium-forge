@@ -41,6 +41,7 @@ internal sealed class QualityCommand
             Project,
             Texture,
             Texconv,
+            Strict,
         };
         Command.SetAction((parseResult, ct) => CliRunner.RunAsync(parseResult, _globals, session => RunAsync(parseResult, session), ct));
     }
@@ -62,6 +63,9 @@ internal sealed class QualityCommand
         HelpName = "path",
         AllowMultipleArgumentsPerToken = false,
     };
+
+    /// <summary>Gets <c>--strict</c>: exit with an error when a texture misses the Q2 targets.</summary>
+    public Option<bool> Strict { get; } = new("--strict") { Description = "Exit with code 1 when any texture misses the Q2 targets (default: only when a texture cannot be measured)." };
 
     /// <summary>Gets <c>--texconv</c>.</summary>
     public Option<string?> Texconv { get; } = new("--texconv") { Description = "texconv.exe. Default: <exe dir>\\tools\\texconv.exe, then <repo>\\tools\\texconv.exe.", HelpName = "path" };
@@ -122,7 +126,7 @@ internal sealed class QualityCommand
         }
         finally
         {
-            TryDelete(work);
+            TryDelete(work, session.Logging.Logger.ForContext<QualityCommand>());
         }
 
         output.WriteLine();
@@ -131,7 +135,22 @@ internal sealed class QualityCommand
             output.WriteLine(line);
         }
 
-        return ExitCodes.Ok;
+        return ExitCodeFor(rows, parseResult.GetValue(Strict));
+    }
+
+    /// <summary>
+    /// Gets the exit code: an error when a texture could not be measured, or (with <paramref name="strict"/>) when one misses the Q2
+    /// targets; otherwise OK.
+    /// </summary>
+    /// <param name="rows">The measured rows.</param>
+    /// <param name="strict">Whether a target miss is an error.</param>
+    /// <returns>The exit code.</returns>
+    internal static int ExitCodeFor(IReadOnlyList<(string Path, QualityReport? Report, string? Problem)> rows, bool strict)
+    {
+        ArgumentNullException.ThrowIfNull(rows);
+        bool problem = rows.Any(r => r.Problem is not null || r.Report is null);
+        bool miss = rows.Any(r => r.Report is { MeetsQ2Targets: false });
+        return problem || (strict && miss) ? ExitCodes.Error : ExitCodes.Ok;
     }
 
     private static async Task<(string Path, QualityReport? Report, string? Problem)> MeasureAsync(
@@ -163,19 +182,16 @@ internal sealed class QualityCommand
         return (path, await Task.Run(() => QualityMetrics.Measure(vanilla, output), ct).ConfigureAwait(false), null);
     }
 
-    private static void TryDelete(string folder)
+    private static void TryDelete(string folder, Serilog.ILogger log)
     {
         try
         {
             Directory.Delete(folder, recursive: true);
         }
-        catch (IOException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            // A leftover in %TEMP% is harmless; the next Windows temp cleanup removes it.
-        }
-        catch (UnauthorizedAccessException)
-        {
-            // As above.
+            // Not fatal: the measurements are already printed. Logged so a leftover folder in %TEMP% can be traced.
+            log.Warning(ex, "Could not delete the temporary folder {Folder}", folder);
         }
     }
 }

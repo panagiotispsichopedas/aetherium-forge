@@ -179,6 +179,37 @@ public sealed class FrequencyMergeTests
         Assert.Throws<ArgumentOutOfRangeException>(() => FrequencyMerge.Apply(flat, flat, 2, 2, anchor, strength));
     }
 
+    [Fact]
+    public void ApplyFromSource_InPlace_WritesIntoTheModelBufferWithTheSameResult()
+    {
+        // Arrange
+        PlanarImage source = SyntheticTexture.Source(32, 32);
+        PlanarImage model = SyntheticTexture.FakeModel(source, 4);
+        PlanarImage expected = FrequencyMerge.ApplyFromSource(model, source, 1.0, 1.0);
+
+        // Act
+        PlanarImage merged = FrequencyMerge.ApplyFromSource(model, source, 1.0, 1.0, inPlace: true);
+
+        // Assert
+        Assert.True(ReferenceEquals(model, merged) && expected.Data.AsSpan().SequenceEqual(merged.Data));
+    }
+
+    [Fact]
+    public void Apply_FftAndPolyphase_AgreeAtTheEdgesToo()
+    {
+        // Arrange: both paths mirror the edges, so the whole image (margin 0) agrees, not just the interior.
+        PlanarImage source = SyntheticTexture.Source(32, 32);
+        PlanarImage model = SyntheticTexture.FakeModel(source, 4);
+        PlanarImage lanczos = ImageOps.Resize(source, model.Width, model.Height, ResizeFilter.Lanczos3);
+
+        // Act
+        PlanarImage fft = FrequencyMerge.Apply(model, lanczos, 32, 32, 1.0, 1.0, null, FrequencyMergeMethod.Fft);
+        PlanarImage polyphase = FrequencyMerge.Apply(model, lanczos, 32, 32, 1.0, 1.0, null, FrequencyMergeMethod.Polyphase);
+
+        // Assert
+        Assert.InRange(Rms(fft, polyphase, 0), 0.0, 0.5 / 255);
+    }
+
     /// <summary>Run by hand: <c>AetheriumForge.Core.Tests.exe -method *Benchmark* -explicit only -showLiveOutput</c>.</summary>
     [Fact(Explicit = true)]
     public void Benchmark_MergeMethods_PrintsTimings()

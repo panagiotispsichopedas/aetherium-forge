@@ -15,8 +15,8 @@ namespace AetheriumForge.Core.Imaging;
 /// frequency normalised to the source Nyquist (<c>nx = sourceWidth / 2</c> cycles per image). <c>r</c> is measured in cycles per image,
 /// so the merge gives the same result at the model's output size and at any other size at or above the source size.</para>
 /// <para>For an image an integer multiple (at least 2×) of the source the low-pass is the separable decimate-and-interpolate pair of
-/// <see cref="PolyphaseLowPass"/> (faster, see the benchmark in the tests). Other sizes use an exact FFT with periodic edges, which suits
-/// tiling textures; a size that is not a power of two is mirror-padded to the next power of two. The result is clamped to 0–1.</para>
+/// <see cref="PolyphaseLowPass"/> (faster, see the benchmark in the tests). Other sizes use an exact FFT on the image mirror-padded by
+/// the filter's reach, so both paths treat the edges the same way. Channels are merged one at a time. The result is clamped to 0–1.</para>
 /// </remarks>
 public static class FrequencyMerge
 {
@@ -76,17 +76,19 @@ public static class FrequencyMerge
 
     /// <summary>
     /// Merges the model output with the source (the texture processor's path): <see cref="Apply(PlanarImage, PlanarImage, int, int, double, double, int?)"/>
-    /// with <c>L = Lanczos(source)</c>, built only when the merge is not a no-op.
+    /// with <c>L = Lanczos(source)</c>. <c>L</c> is built one channel at a time, so the merge needs about one extra plane of memory.
     /// </summary>
     /// <param name="model">The model output <c>C</c>, at least the source size.</param>
     /// <param name="source">The source RGB the model was fed.</param>
     /// <param name="sourceAnchor"><c>a</c>, 0–1.</param>
     /// <param name="newDetail"><c>s</c>, 0–1.</param>
     /// <param name="channels">How many leading channels to merge, or <see langword="null"/> for all.</param>
-    /// <returns>A new image the size of <paramref name="model"/>, clamped to 0–1.</returns>
+    /// <param name="inPlace"><see langword="true"/> to write the result into <paramref name="model"/> (when the caller no longer needs the model
+    /// output) instead of a copy.</param>
+    /// <returns>The merged image (<paramref name="model"/> itself when <paramref name="inPlace"/>), clamped to 0–1.</returns>
     /// <exception cref="ArgumentException">The channel counts differ.</exception>
     /// <exception cref="ArgumentOutOfRangeException">A weight or channel count is out of range.</exception>
-    public static PlanarImage ApplyFromSource(PlanarImage model, PlanarImage source, double sourceAnchor, double newDetail, int? channels = null)
+    public static PlanarImage ApplyFromSource(PlanarImage model, PlanarImage source, double sourceAnchor, double newDetail, int? channels = null, bool inPlace = false)
     {
         ArgumentNullException.ThrowIfNull(model);
         ArgumentNullException.ThrowIfNull(source);
@@ -98,13 +100,21 @@ public static class FrequencyMerge
         }
 
         int merged = MergedChannels(model, channels);
+        PlanarImage result = inPlace ? model : Copy(model);
         if (IsModelOnly(sourceAnchor, newDetail) || merged == 0)
         {
-            return Copy(model);
+            return result;
         }
 
-        PlanarImage lanczos = ImageOps.Resize(source, model.Width, model.Height, ResizeFilter.Lanczos3);
-        return Apply(model, lanczos, source.Width, source.Height, sourceAnchor, newDetail, channels, FrequencyMergeMethod.Auto);
+        int sourcePlane = source.Width * source.Height;
+        for (int c = 0; c < merged; c++)
+        {
+            var channel = new PlanarImage(1, source.Width, source.Height, source.Data.AsSpan(c * sourcePlane, sourcePlane).ToArray());
+            float[] lanczos = ImageOps.Resize(channel, model.Width, model.Height, ResizeFilter.Lanczos3).Data;
+            MergeChannel(result.Data, c * model.Width * model.Height, lanczos, 0, model.Width, model.Height, source.Width, source.Height, sourceAnchor, newDetail, FrequencyMergeMethod.Auto);
+        }
+
+        return result;
     }
 
     /// <summary>
@@ -135,132 +145,19 @@ public static class FrequencyMerge
         }
 
         int merged = MergedChannels(model, channels);
+        var result = Copy(model);
         if (IsModelOnly(sourceAnchor, newDetail) || merged == 0)
         {
-            return Copy(model);
-        }
-
-        int width = model.Width;
-        int height = model.Height;
-        int plane = width * height;
-        int factorX = PolyphaseLowPass.IntegerFactor(width, sourceWidth);
-        int factorY = PolyphaseLowPass.IntegerFactor(height, sourceHeight);
-        PolyphaseLowPass? x = method != FrequencyMergeMethod.Fft && factorX > 0 ? PolyphaseLowPass.Get(factorX) : null;
-        PolyphaseLowPass? y = method != FrequencyMergeMethod.Fft && factorY > 0 ? PolyphaseLowPass.Get(factorY) : null;
-        bool lowPass = sourceAnchor + newDetail - 1.0 != 0.0;
-        var result = Copy(model);
-
-        if (x is not null && y is not null)
-        {
-            // D = L − C is decimated row by row, never stored at full size.
-            int midWidth = width / x.Factor;
-            int midHeight = height / y.Factor;
-            for (int c = 0; c < merged; c++)
-            {
-                float[]? low = lowPass
-                    ? y.InterpolateY(y.DecimateY(x.DecimateX(lanczos.Data, model.Data, c * plane, width, height), midWidth, height), midWidth, midHeight)
-                    : null;
-                Combine(result, c, lanczos, low, x, midWidth, sourceAnchor, newDetail);
-            }
-
             return result;
         }
 
-        // D = L − C for the merged channels.
-        var differences = new float[merged][];
+        int plane = model.Width * model.Height;
         for (int c = 0; c < merged; c++)
         {
-            var d = new float[plane];
-            int offset = c * plane;
-            Parallel.For(0, height, row =>
-            {
-                int start = row * width;
-                for (int i = start; i < start + width; i++)
-                {
-                    d[i] = lanczos.Data[offset + i] - model.Data[offset + i];
-                }
-            });
-            differences[c] = d;
-        }
-
-        float[][]? lowPassed = lowPass ? LowPassFft(differences, width, height, sourceWidth, sourceHeight) : null;
-        float detailWeight = (float)(1.0 - newDetail);
-        float lowWeight = (float)(sourceAnchor + newDetail - 1.0);
-        for (int c = 0; c < merged; c++)
-        {
-            float[] d = differences[c];
-            float[]? low = lowPassed?[c];
-            int offset = c * plane;
-            float[] data = result.Data;
-            Parallel.For(0, height, row =>
-            {
-                int start = row * width;
-                for (int i = start; i < start + width; i++)
-                {
-                    float value = data[offset + i] + (detailWeight * d[i]);
-                    if (low is not null)
-                    {
-                        value += lowWeight * low[i];
-                    }
-
-                    data[offset + i] = Math.Clamp(value, 0f, 1f);
-                }
-            });
+            MergeChannel(result.Data, c * plane, lanczos.Data, c * plane, model.Width, model.Height, sourceWidth, sourceHeight, sourceAnchor, newDetail, method);
         }
 
         return result;
-    }
-
-    private static int MergedChannels(PlanarImage model, int? channels)
-    {
-        int merged = channels ?? model.Channels;
-        ArgumentOutOfRangeException.ThrowIfLessThan(merged, 0, nameof(channels));
-        ArgumentOutOfRangeException.ThrowIfGreaterThan(merged, model.Channels, nameof(channels));
-        return merged;
-    }
-
-    private static PlanarImage Copy(PlanarImage image) => new(image.Channels, image.Width, image.Height, (float[])image.Data.Clone());
-
-    // out = C + (1−s)·(L − C) + (a+s−1)·low, fused into the x interpolation of the source-rate low band (when there is one).
-    // result holds C on entry; lanczos is L; lowRows is the y-interpolated low band (intermediate width × height).
-    private static void Combine(PlanarImage result, int channel, PlanarImage? lanczos, float[]? lowRows, PolyphaseLowPass x, int midWidth, double sourceAnchor, double newDetail)
-    {
-        int width = result.Width;
-        int offset = channel * width * result.Height;
-        float[] data = result.Data;
-        float[]? full = lanczos?.Data;
-        float detailWeight = (float)(1.0 - newDetail);
-        float lowWeight = (float)(sourceAnchor + newDetail - 1.0);
-
-        void Row(int y, ReadOnlySpan<float> low)
-        {
-            int start = offset + (y * width);
-            for (int i = 0; i < width; i++)
-            {
-                float model = data[start + i];
-                float value = model;
-                if (full is not null && detailWeight != 0f)
-                {
-                    value += detailWeight * (full[start + i] - model);
-                }
-
-                if (!low.IsEmpty)
-                {
-                    value += lowWeight * low[i];
-                }
-
-                data[start + i] = Math.Clamp(value, 0f, 1f);
-            }
-        }
-
-        if (lowRows is null)
-        {
-            Parallel.For(0, result.Height, y => Row(y, ReadOnlySpan<float>.Empty));
-        }
-        else
-        {
-            x.InterpolateX(lowRows, midWidth, result.Height, (y, row) => Row(y, row));
-        }
     }
 
     /// <summary>
@@ -292,6 +189,29 @@ public static class FrequencyMerge
     /// <returns><c>r</c> along the axis.</returns>
     internal static double NormalizedFrequency(int bin, int padded, int size, int sourceSize) => 2.0 * bin * size / ((double)padded * sourceSize);
 
+    /// <summary>
+    /// Gets the mirrored border the FFT path adds on each side: about the low-pass's reach, so the transform's wrap-around falls in
+    /// the padding, never across the image (the same mirrored edges as the spatial path).
+    /// </summary>
+    /// <param name="size">The image size along the axis.</param>
+    /// <param name="sourceSize">The source size along the axis.</param>
+    /// <returns>The margin in pixels.</returns>
+    internal static int FftMargin(int size, int sourceSize)
+    {
+        double transition = (StopBand - PassBand) * 0.5 * sourceSize / size;
+        return (int)Math.Ceiling(PolyphaseLowPass.HalfWidthInTransitions / transition) + 4;
+    }
+
+    private static int MergedChannels(PlanarImage model, int? channels)
+    {
+        int merged = channels ?? model.Channels;
+        ArgumentOutOfRangeException.ThrowIfLessThan(merged, 0, nameof(channels));
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(merged, model.Channels, nameof(channels));
+        return merged;
+    }
+
+    private static PlanarImage Copy(PlanarImage image) => new(image.Channels, image.Width, image.Height, (float[])image.Data.Clone());
+
     private static void CheckWeight(double value, string name)
     {
         if (!double.IsFinite(value) || value < 0.0 || value > 1.0)
@@ -300,10 +220,69 @@ public static class FrequencyMerge
         }
     }
 
-    private static float[][] LowPassFft(float[][] channels, int width, int height, int sourceWidth, int sourceHeight)
+    // One channel: data[offset..] holds C on entry and the merged result on return; lanczos[lanczosOffset..] holds L.
+    // out = C + (1−s)·(L − C) + (a+s−1)·H(L − C), clamped to 0–1.
+    private static void MergeChannel(
+        float[] data, int offset, float[] lanczos, int lanczosOffset, int width, int height, int sourceWidth, int sourceHeight, double sourceAnchor, double newDetail, FrequencyMergeMethod method)
     {
-        int paddedWidth = Fft.NextPowerOfTwo(width);
-        int paddedHeight = Fft.NextPowerOfTwo(height);
+        float detailWeight = (float)(1.0 - newDetail);
+        float lowWeight = (float)(sourceAnchor + newDetail - 1.0);
+
+        void Row(int y, ReadOnlySpan<float> low)
+        {
+            int start = y * width;
+            for (int i = 0; i < width; i++)
+            {
+                float model = data[offset + start + i];
+                float value = model;
+                if (detailWeight != 0f)
+                {
+                    value += detailWeight * (lanczos[lanczosOffset + start + i] - model);
+                }
+
+                if (!low.IsEmpty)
+                {
+                    value += lowWeight * low[i];
+                }
+
+                data[offset + start + i] = Math.Clamp(value, 0f, 1f);
+            }
+        }
+
+        if (lowWeight == 0f)
+        {
+            Parallel.For(0, height, y => Row(y, ReadOnlySpan<float>.Empty));
+            return;
+        }
+
+        int factorX = PolyphaseLowPass.IntegerFactor(width, sourceWidth);
+        int factorY = PolyphaseLowPass.IntegerFactor(height, sourceHeight);
+        PolyphaseLowPass? x = method != FrequencyMergeMethod.Fft && factorX > 0 ? PolyphaseLowPass.Get(factorX) : null;
+        PolyphaseLowPass? y = method != FrequencyMergeMethod.Fft && factorY > 0 ? PolyphaseLowPass.Get(factorY) : null;
+        if (x is not null && y is not null)
+        {
+            // D = L − C is decimated row by row and never stored at full size; the interpolated rows are combined as they are produced.
+            int midWidth = width / x.Factor;
+            int midHeight = height / y.Factor;
+            float[] decimated = x.DecimateX(lanczos, lanczosOffset, data, offset, width, height);
+            float[] lowRows = y.InterpolateY(y.DecimateY(decimated, midWidth, height), midWidth, midHeight);
+            x.InterpolateX(lowRows, midWidth, height, (row, low) => Row(row, low));
+            return;
+        }
+
+        var (low, lowWidth, marginX, marginY) = LowPassFft(data, offset, lanczos, lanczosOffset, width, height, sourceWidth, sourceHeight);
+        Parallel.For(0, height, row => Row(row, low.AsSpan(((row + marginY) * lowWidth) + marginX, width)));
+    }
+
+    // The exact low-pass of D = L − C: mirror-padded by FftMargin on every side, rounded up to powers of two, transformed, multiplied by
+    // H and transformed back. Returns the padded result, its row length and the margins.
+    private static (float[] Low, int Width, int MarginX, int MarginY) LowPassFft(
+        float[] model, int modelOffset, float[] lanczos, int lanczosOffset, int width, int height, int sourceWidth, int sourceHeight)
+    {
+        int marginX = FftMargin(width, sourceWidth);
+        int marginY = FftMargin(height, sourceHeight);
+        int paddedWidth = Fft.NextPowerOfTwo(width + (2 * marginX));
+        int paddedHeight = Fft.NextPowerOfTwo(height + (2 * marginY));
         float[] responseX = AxisResponse(paddedWidth, width, sourceWidth);
         float[] responseY = AxisResponse(paddedHeight, height, sourceHeight);
 
@@ -328,102 +307,62 @@ public static class FrequencyMerge
             }
         }
 
-        List<(int First, int Count)> blocks = Fft.ColumnBlocks(runs);
         var keep = new bool[paddedWidth];
         foreach (var (first, count) in runs)
         {
             Array.Fill(keep, true, first, count);
         }
 
-        var results = new float[channels.Length][];
-        float scale = 1f / ((float)paddedWidth * paddedHeight);
         long length = (long)paddedWidth * paddedHeight;
         float[] re = new float[length];
         float[] im = new float[length];
-
-        // Two real channels share one complex transform (re + i·im): H is real and symmetric, so their results separate exactly.
-        for (int c = 0; c < channels.Length; c += 2)
+        Parallel.For(0, paddedHeight, py =>
         {
-            bool pair = c + 1 < channels.Length;
-            Pad(channels[c], re, width, height, paddedWidth, paddedHeight);
-            if (pair)
+            int sy = PolyphaseLowPass.Mirror(py - marginY, height) * width;
+            int row = py * paddedWidth;
+            for (int px = 0; px < paddedWidth; px++)
             {
-                Pad(channels[c + 1], im, width, height, paddedWidth, paddedHeight);
-            }
-            else
-            {
-                Array.Clear(im);
-            }
-
-            Fft.TransformRows(re, im, paddedWidth, paddedHeight, inverse: false);
-            Parallel.ForEach(blocks, block =>
-            {
-                Fft.TransformColumns(re, im, paddedWidth, paddedHeight, block.First, block.Count, inverse: false);
-                for (int y = 0; y < paddedHeight; y++)
-                {
-                    float hy = responseY[y];
-                    int row = y * paddedWidth;
-                    for (int x = block.First; x < block.First + block.Count; x++)
-                    {
-                        float h = Math.Min(hy, responseX[x]) * scale;
-                        re[row + x] *= h;
-                        im[row + x] *= h;
-                    }
-                }
-
-                Fft.TransformColumns(re, im, paddedWidth, paddedHeight, block.First, block.Count, inverse: true);
-            });
-
-            Parallel.For(0, paddedHeight, y =>
-            {
-                int row = y * paddedWidth;
-                for (int x = 0; x < paddedWidth; x++)
-                {
-                    if (!keep[x])
-                    {
-                        re[row + x] = 0f;
-                        im[row + x] = 0f;
-                    }
-                }
-
-                Fft.Transform(re.AsSpan(row, paddedWidth), im.AsSpan(row, paddedWidth), inverse: true);
-            });
-
-            results[c] = Crop(re, width, height, paddedWidth);
-            if (pair)
-            {
-                results[c + 1] = Crop(im, width, height, paddedWidth);
-            }
-        }
-
-        return results;
-    }
-
-    // Mirror-pads (without repeating the edge sample) to the transform size; a power-of-two image is copied as is (periodic edges).
-    private static void Pad(float[] source, float[] target, int width, int height, int paddedWidth, int paddedHeight)
-    {
-        Parallel.For(0, paddedHeight, y =>
-        {
-            int sy = PolyphaseLowPass.Mirror(y, height);
-            int sourceRow = sy * width;
-            int targetRow = y * paddedWidth;
-            Array.Copy(source, sourceRow, target, targetRow, width);
-            for (int x = width; x < paddedWidth; x++)
-            {
-                target[targetRow + x] = source[sourceRow + PolyphaseLowPass.Mirror(x, width)];
+                int i = sy + PolyphaseLowPass.Mirror(px - marginX, width);
+                re[row + px] = lanczos[lanczosOffset + i] - model[modelOffset + i];
             }
         });
-    }
 
-    private static float[] Crop(float[] padded, int width, int height, int paddedWidth)
-    {
-        var result = new float[width * height];
-        for (int y = 0; y < height; y++)
+        float scale = 1f / ((float)paddedWidth * paddedHeight);
+        Fft.TransformRows(re, im, paddedWidth, paddedHeight, inverse: false);
+        Parallel.ForEach(Fft.ColumnBlocks(runs), block =>
         {
-            Array.Copy(padded, y * paddedWidth, result, y * width, width);
-        }
+            Fft.TransformColumns(re, im, paddedWidth, paddedHeight, block.First, block.Count, inverse: false);
+            for (int py = 0; py < paddedHeight; py++)
+            {
+                float hy = responseY[py];
+                int row = py * paddedWidth;
+                for (int px = block.First; px < block.First + block.Count; px++)
+                {
+                    float h = Math.Min(hy, responseX[px]) * scale;
+                    re[row + px] *= h;
+                    im[row + px] *= h;
+                }
+            }
 
-        return result;
+            Fft.TransformColumns(re, im, paddedWidth, paddedHeight, block.First, block.Count, inverse: true);
+        });
+
+        Parallel.For(0, paddedHeight, py =>
+        {
+            int row = py * paddedWidth;
+            for (int px = 0; px < paddedWidth; px++)
+            {
+                if (!keep[px])
+                {
+                    re[row + px] = 0f;
+                    im[row + px] = 0f;
+                }
+            }
+
+            Fft.Transform(re.AsSpan(row, paddedWidth), im.AsSpan(row, paddedWidth), inverse: true);
+        });
+
+        return (re, paddedWidth, marginX, marginY);
     }
 }
 
@@ -435,7 +374,7 @@ internal enum FrequencyMergeMethod
     /// <summary><see cref="Polyphase"/> when the image is an integer multiple of the source on both axes, otherwise <see cref="Fft"/>.</summary>
     Auto,
 
-    /// <summary>Exact response, FFT on the (power-of-two padded) image.</summary>
+    /// <summary>Exact response, FFT on the mirror-padded image (rounded up to powers of two).</summary>
     Fft,
 
     /// <summary>Decimate-and-interpolate with <see cref="PolyphaseLowPass"/> (integer scales of at least 2; falls back to <see cref="Fft"/>).</summary>

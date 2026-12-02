@@ -22,7 +22,7 @@ public sealed record LookInput(PlanarImage AiRgb, PlanarImage LanczosRgb, Planar
 /// </summary>
 /// <remarks>
 /// <list type="bullet">
-/// <item><b>Frequency merge</b> (every kind the model ran on; the XY of normal maps): <see cref="FrequencyMerge"/> with
+/// <item><b>Frequency merge</b> (every kind the model ran on; the XY of normal maps, after which a model-space normal map is normalised): <see cref="FrequencyMerge"/> with
 /// <see cref="LookSettings.SourceAnchor"/> and <see cref="LookSettings.AiStrength"/>, when the input carries the source size. The texture
 /// processor merges at the model's output size before resizing and passes the merged image as both planes; the preview merges the
 /// resized planes. The merge's frequencies are in cycles per image, so both give the same result up to the resize's rounding.</item>
@@ -60,10 +60,32 @@ public static class LookRenderer
         return !FrequencyMerge.IsModelOnly(look.SourceAnchor, look.AiStrength);
     }
 
-    /// <summary>Gets how many leading RGB channels the frequency merge touches for <paramref name="kind"/>: XY of normal maps, else all three.</summary>
+    /// <summary>
+    /// Gets how many leading RGB channels the frequency merge touches for <paramref name="kind"/>: XY of tangent-space and model-space
+    /// normal maps, else all three.
+    /// </summary>
     /// <param name="kind">The texture kind.</param>
     /// <returns>2 or 3.</returns>
-    public static int MergedChannels(TextureKind kind) => kind == TextureKind.Normal ? 2 : 3;
+    public static int MergedChannels(TextureKind kind) => kind is TextureKind.Normal or TextureKind.ModelSpaceNormal ? 2 : 3;
+
+    /// <summary>
+    /// Runs the frequency merge for <paramref name="kind"/> (§9a): XY only for normal maps, and a model-space normal map is normalised to
+    /// unit length afterwards (a tangent-space one is renormalised later by the normal-strength step).
+    /// </summary>
+    /// <param name="merge">Runs <see cref="FrequencyMerge"/> on the given number of leading channels and returns the merged image.</param>
+    /// <param name="kind">The texture kind.</param>
+    /// <returns>The merged image.</returns>
+    public static PlanarImage Merge(Func<int, PlanarImage> merge, TextureKind kind)
+    {
+        ArgumentNullException.ThrowIfNull(merge);
+        PlanarImage merged = merge(MergedChannels(kind));
+        if (kind == TextureKind.ModelSpaceNormal)
+        {
+            ImageOps.NormalizeModelSpaceNormals(merged);
+        }
+
+        return merged;
+    }
 
     /// <summary>
     /// Renders the final RGBA image for <paramref name="input"/> with <paramref name="look"/>. The inputs are not modified.
@@ -87,7 +109,7 @@ public static class LookRenderer
             && NeedsSource(look)
             && !ReferenceEquals(input.AiRgb, input.LanczosRgb))
         {
-            rgb = FrequencyMerge.Apply(input.AiRgb, input.LanczosRgb, sourceWidth, sourceHeight, look.SourceAnchor, look.AiStrength, MergedChannels(input.Kind));
+            rgb = Merge(channels => FrequencyMerge.Apply(input.AiRgb, input.LanczosRgb, sourceWidth, sourceHeight, look.SourceAnchor, look.AiStrength, channels), input.Kind);
             owned = true;
         }
 

@@ -53,4 +53,26 @@ public sealed class QualityCommandTests
             ["hay01.dds                      -0.12    0.970  0.975   1.050  0.985  0.990  0.610   1.10  0.040  ok", "x.dds                        not in the project"],
             lines.Skip(2));
     }
+
+    [Theory]
+    [InlineData(false, false, false, 0)]
+    [InlineData(true, false, false, 1)]
+    [InlineData(false, true, false, 0)]
+    [InlineData(false, true, true, 1)]
+    public void ExitCodeFor_ProblemsAndMisses_ReturnsExpectedCode(bool problem, bool miss, bool strict, int expected)
+    {
+        // Arrange
+        var good = new QualityReport(0.0, 0.97, 1.0, 0.6, 0.99, 1.0, 0.05) { LanczosLocalContrast = 0.97, LanczosSsim = 0.99 };
+        var rows = new List<(string Path, QualityReport? Report, string? Problem)> { ("a.dds", miss ? good with { Ssim = 0.5 } : good, null) };
+        if (problem)
+        {
+            rows.Add(("b.dds", null, "not in the project"));
+        }
+
+        // Act
+        int code = QualityCommand.ExitCodeFor(rows, strict);
+
+        // Assert
+        Assert.Equal(expected, code);
+    }
 }

@@ -311,6 +311,8 @@ Each group can carry an optional `look` block that steers how the output looks. 
 | `specularScale` (0–2) | specular maps and the specular alpha of normal maps | "How shiny": scales specular intensity, clamped to 0–1. |
 | `mipSplice` (true/false, default true) | all kinds | "Keep original detail at distance": mip levels at or below the source size come from the source's own mips (§9a Q3, §10 step 7). |
 
+**Meaning change (Q2).** Before Q2, `aiStrength` blended the whole model output with a Lanczos upscale. Since Q2 it scales only the model's detail above the source Nyquist ("New detail"), and `sourceAnchor` controls the band below. Old rules and texture looks are read as they are, with no migration (the user approved this on 2026-12-02): an old `aiStrength` value keeps its number under the new meaning, and every finished colour and normal job counts as changed. Those jobs re-queue only through the "Apply to finished textures?" confirm flow.
+
 Order in §10: upscale → frequency merge → resize → sharpen → colour grading (colour kinds) → normal strength (normals) → specular scale → merge alpha → mip chain (§9a Q3) → encode.
 
 The look block is part of the rules JSON, so it is saved with the project and exported with the rules. Values outside these ranges are rejected when the rules are loaded. The job store records a hash of the effective look per job, covering only the controls that apply to the job's kind (and not `denoise` while it is not rendered; `sourceAnchor` and `aiStrength` for every kind except parallax), so editing one control does not mark unrelated kinds as changed. Changing a group's look re-queues its finished jobs only when the user confirms ("Apply to finished textures?").

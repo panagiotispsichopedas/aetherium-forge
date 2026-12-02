@@ -263,7 +263,7 @@ public sealed partial class TextureProcessor
         var rgb = texture.Rgb ?? throw new InvalidOperationException("The texture has no RGB planes to post-process.");
 
         var clock = Stopwatch.StartNew();
-        texture.Output = PostProcess(texture.Job, rgb, texture.Alpha, texture.SourceRgb);
+        texture.Output = PostProcess(texture.Job, rgb, texture.Alpha, texture.SourceRgb, reuseModelBuffer: true);
         var detail = texture.DetailLevels is { } raw ? PrepareDetailLevels(texture.Job, raw) : null;
         texture.DetailLevels = null;
         texture.OutputLevels = MipChain.Build(texture.Output, MipOptions(texture.Job, texture.HadAlpha), detail);
@@ -324,12 +324,14 @@ public sealed partial class TextureProcessor
     /// <param name="rgb">The model output (or the source RGB when no model ran).</param>
     /// <param name="alpha">The source alpha, or <see langword="null"/>.</param>
     /// <param name="sourceRgb">The source RGB the model was fed, or <see langword="null"/> when no model ran or the look does not merge.</param>
+    /// <param name="reuseModelBuffer"><see langword="true"/> to merge in place into <paramref name="rgb"/> (the pipeline, which drops the
+    /// model output afterwards); this keeps the merge's extra memory to about one plane at 8192².</param>
     /// <returns>The RGBA image to encode.</returns>
-    internal static RgbaImage PostProcess(TextureJob job, PlanarImage rgb, PlanarImage? alpha, PlanarImage? sourceRgb = null)
+    internal static RgbaImage PostProcess(TextureJob job, PlanarImage rgb, PlanarImage? alpha, PlanarImage? sourceRgb = null, bool reuseModelBuffer = false)
     {
         LookSettings look = job.EffectiveLook;
         PlanarImage merged = sourceRgb is not null && LookRenderer.NeedsSource(look)
-            ? FrequencyMerge.ApplyFromSource(rgb, sourceRgb, look.SourceAnchor, look.AiStrength, LookRenderer.MergedChannels(job.Kind))
+            ? LookRenderer.Merge(channels => FrequencyMerge.ApplyFromSource(rgb, sourceRgb, look.SourceAnchor, look.AiStrength, channels, reuseModelBuffer), job.Kind)
             : rgb;
         var resized = ResizeTo(merged, job.TargetWidth, job.TargetHeight, ResizeFilter.Lanczos3);
         var resizedAlpha = alpha is null ? null : ImageOps.Resize(alpha, job.TargetWidth, job.TargetHeight, ResizeFilter.Bicubic);

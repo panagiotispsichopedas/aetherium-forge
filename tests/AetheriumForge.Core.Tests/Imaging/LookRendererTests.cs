@@ -184,6 +184,25 @@ public sealed class LookRendererTests
     }
 
     [Fact]
+    public void Render_ModelSpaceNormalMerge_GivesUnitVectors()
+    {
+        // Arrange: a model-space normal map whose XY band gets replaced; the merge must leave unit vectors.
+        PlanarImage ai = ImagingTestData.Planar(3, 32, 32, (c, x, _) => c switch { 0 => 0.9f, 1 => 0.5f, _ => 0.9f + (0.01f * (x % 3)) });
+        PlanarImage lanczos = ImagingTestData.Planar(3, 32, 32, (c, _, _) => c == 2 ? 1f : 0.5f);
+        var input = new LookInput(ai, lanczos, null, TextureKind.ModelSpaceNormal, 8, 8);
+
+        // Act
+        RgbaImage rendered = LookRenderer.Render(input, LookSettings.Neutral);
+
+        // Assert: |2·rgb/255 − 1| ≈ 1 for every pixel (8-bit rounding allows about 1 %).
+        Assert.All(Enumerable.Range(0, 32 * 32), p =>
+        {
+            double vx = (rendered.Pixels[p * 4] / 127.5) - 1, vy = (rendered.Pixels[(p * 4) + 1] / 127.5) - 1, vz = (rendered.Pixels[(p * 4) + 2] / 127.5) - 1;
+            Assert.InRange(Math.Sqrt((vx * vx) + (vy * vy) + (vz * vz)), 0.98, 1.02);
+        });
+    }
+
+    [Fact]
     public void PostProcess_NeutralLookOnDarkenedModel_KeepsSourceLuma()
     {
         // Arrange: a 4 % darker fake model output, 4× a synthetic source, resized to 2×.

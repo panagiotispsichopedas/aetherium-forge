@@ -145,7 +145,8 @@ public static class QualityMetrics
     }
 
     /// <summary>
-    /// At distance: <c>T</c> box-halved down to the vanilla size (mip emulation), its Laplacian variance ÷ that of <c>V</c>.
+    /// At distance: <c>T</c> box-halved down to the vanilla size (mip emulation; a remaining non-power-of-two step is a Lanczos resize),
+    /// its Laplacian variance ÷ that of <c>V</c>.
     /// Target: ≥ 0.98 after Q3.
     /// </summary>
     /// <param name="vanilla">The vanilla luma.</param>
@@ -155,12 +156,14 @@ public static class QualityMetrics
     {
         CheckLuma(vanilla, nameof(vanilla));
         CheckLuma(output, nameof(output));
+        // Box-halve while the next level is still at least the vanilla size, then Lanczos the rest of the way (non-power-of-two ratios).
         PlanarImage mip = output;
-        while (mip.Width > vanilla.Width && mip.Width >= 2 && mip.Height >= 2)
+        while (mip.Width / 2 >= vanilla.Width && mip.Height / 2 >= vanilla.Height)
         {
             mip = BoxHalve(mip);
         }
 
+        mip = ResizeTo(mip, vanilla.Width, vanilla.Height);
         return LaplacianVariance(mip, blockInteriorOnly: false) / LaplacianVariance(vanilla, blockInteriorOnly: false);
     }
 
@@ -225,8 +228,10 @@ public static class QualityMetrics
     {
         CheckLuma(vanilla, nameof(vanilla));
         CheckLuma(output, nameof(output));
-        int scale = Math.Max(1, (int)Math.Round((double)output.Width / vanilla.Width));
-        int period = 4 * scale;
+        // Each output column belongs to source column floor(x · w_V / w_T); a gradient between two output columns from different source
+        // columns crosses a source pixel boundary: a block edge when it leaves column 3 of a 4-column block (period 4 · w_T / w_V output
+        // pixels), "inside" when it leaves column 0 or 2. Works for non-integer ratios.
+        double ratio = (double)vanilla.Width / output.Width;
         double edge = 0.0;
         double near = 0.0;
         long edgeCount = 0;
@@ -237,14 +242,21 @@ public static class QualityMetrics
             int row = y * width;
             for (int x = 0; x < width - 1; x++)
             {
-                int column = x % period;
+                long source = (long)Math.Floor(x * ratio);
+                long next = (long)Math.Floor((x + 1) * ratio);
+                if (next == source)
+                {
+                    continue;
+                }
+
                 double gradient = Math.Abs(output.Data[row + x + 1] - output.Data[row + x]);
-                if (column == period - 1)
+                long column = source % 4;
+                if (column == 3)
                 {
                     edge += gradient;
                     edgeCount++;
                 }
-                else if (column == period - 1 - scale || column == scale - 1)
+                else if (column is 0 or 2)
                 {
                     near += gradient;
                     nearCount++;
@@ -259,7 +271,8 @@ public static class QualityMetrics
     /// New detail: the share of the (mean-removed) spectral power of <c>T</c> above the source Nyquist,
     /// <c>max(|fx| / (w_V / 2), |fy| / (h_V / 2)) &gt; 1</c> with frequencies in cycles per image. Reported, no target.
     /// </summary>
-    /// <remarks>A size that is not a power of two is zero-padded (after removing the mean) for the transform.</remarks>
+    /// <remarks>A size that is not a power of two is tapered at its border (Tukey window, 1/16 of the size per side) and zero-padded (after
+    /// removing the mean) for the transform.</remarks>
     /// <param name="vanilla">The vanilla luma (sets the Nyquist).</param>
     /// <param name="output">The output luma.</param>
     /// <returns>The share, 0–1.</returns>
@@ -274,11 +287,16 @@ public static class QualityMetrics
         float mean = (float)Mean(output.Data);
         var re = new float[(long)paddedWidth * paddedHeight];
         var im = new float[re.Length];
+
+        // A size that needs zero padding is tapered to 0 over its border first (a Tukey window), so the step into the padding does not
+        // show up as high-frequency power. Power-of-two sizes are not padded and not windowed (periodic, as in the study).
+        float[] taperX = Taper(width, paddedWidth != width);
+        float[] taperY = Taper(height, paddedHeight != height);
         for (int y = 0; y < height; y++)
         {
             for (int x = 0; x < width; x++)
             {
-                re[(y * paddedWidth) + x] = output.Data[(y * width) + x] - mean;
+                re[(y * paddedWidth) + x] = (output.Data[(y * width) + x] - mean) * taperX[x] * taperY[y];
             }
         }
 
@@ -421,6 +439,26 @@ public static class QualityMetrics
 
     private static PlanarImage ResizeTo(PlanarImage image, int width, int height) =>
         image.Width == width && image.Height == height ? image : ImageOps.Resize(image, width, height, ResizeFilter.Lanczos3);
+
+    private static float[] Taper(int size, bool apply)
+    {
+        var weights = new float[size];
+        Array.Fill(weights, 1f);
+        if (!apply)
+        {
+            return weights;
+        }
+
+        int border = Math.Max(1, size / 16);
+        for (int i = 0; i < border && i < size; i++)
+        {
+            float w = (float)(0.5 - (0.5 * Math.Cos(Math.PI * (i + 0.5) / border)));
+            weights[i] = Math.Min(weights[i], w);
+            weights[size - 1 - i] = Math.Min(weights[size - 1 - i], w);
+        }
+
+        return weights;
+    }
 
     private static double[] AxisFrequencies(int padded, int size, int sourceSize)
     {
