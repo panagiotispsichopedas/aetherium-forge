@@ -67,8 +67,8 @@ internal sealed class DecodedTexture : IDisposable
     public RgbaImage? Output { get; set; }
 
     /// <summary>
-    /// Gets or sets the detail chain the output's lower mips are spliced from (§9a Q3), already prepared with the job's per-pixel look;
-    /// <see langword="null"/> when the job does not splice.
+    /// Gets or sets the detail chain the output's lower mips are spliced from (§9a Q3), as the detail source returned it (the job's per-pixel
+    /// look is applied in post-processing); <see langword="null"/> when the job does not splice.
     /// </summary>
     public IReadOnlyList<RgbaImage>? DetailLevels { get; set; }
 

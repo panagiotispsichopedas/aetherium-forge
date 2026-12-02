@@ -192,7 +192,8 @@ public sealed partial class TextureProcessor
             {
                 var levels = await _codec.DecodeMipChainAsync(sourcePath, work, cancellationToken).ConfigureAwait(false);
                 decoded = levels[0];
-                texture.DetailLevels = _mipDetail.GetLevels(job, levels) is { Count: > 0 } detail ? PrepareDetailLevels(job, detail) : null;
+                // Kept as decoded (source size, about 1/16 of the output's pixels); the look is applied in PostProcess, just before the chain is built.
+                texture.DetailLevels = _mipDetail.GetLevels(job, levels) is { Count: > 0 } detail ? detail : null;
             }
             else
             {
@@ -254,8 +255,9 @@ public sealed partial class TextureProcessor
 
         var clock = Stopwatch.StartNew();
         texture.Output = PostProcess(texture.Job, rgb, texture.Alpha, texture.SourceRgb);
-        texture.OutputLevels = MipChain.Build(texture.Output, MipOptions(texture.Job, texture.HadAlpha), texture.DetailLevels);
+        var detail = texture.DetailLevels is { } raw ? PrepareDetailLevels(texture.Job, raw) : null;
         texture.DetailLevels = null;
+        texture.OutputLevels = MipChain.Build(texture.Output, MipOptions(texture.Job, texture.HadAlpha), detail);
         texture.Rgb = null;
         texture.Alpha = null;
         texture.SourceRgb = null;

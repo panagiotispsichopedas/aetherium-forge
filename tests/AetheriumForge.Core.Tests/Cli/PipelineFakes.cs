@@ -15,6 +15,10 @@ internal sealed class FakeTextureSource : ITextureSource
 /// <summary>Codec that decodes to a 4×4 opaque image and "encodes" by writing a marker file at the output path.</summary>
 internal sealed class FakeCodec : ITextureCodec
 {
+    /// <summary>Encodes level 0 only (test double).</summary>
+    public Task EncodeBc7MipChainAsync(IReadOnlyList<RgbaImage> levels, string outputDdsPath, string workFolder, bool srgb, CancellationToken ct = default) =>
+        EncodeBc7Async(levels[0], outputDdsPath, workFolder, srgb, ct);
+
     private int _decodes;
 
     public Func<Exception?> DecodeFailure { get; set; } = () => null;

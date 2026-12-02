@@ -227,6 +227,11 @@ public sealed partial class Texconv : ITextureCodec
                 await EncodeOnceAsync(input, outputFolder, encoded, srgb, mipLevels, useGpu: false, ct).ConfigureAwait(false);
             }
 
+            if (mipLevels > 0)
+            {
+                await VerifyEncodedChainAsync(encoded, levels, srgb, ct).ConfigureAwait(false);
+            }
+
             string? targetFolder = Path.GetDirectoryName(target);
             if (!string.IsNullOrEmpty(targetFolder))
             {
@@ -366,6 +371,40 @@ public sealed partial class Texconv : ITextureCodec
         }
 
         return output;
+    }
+
+    /// <summary>
+    /// Checks that texconv kept the supplied chain: the output must be a DX10 BC7 DDS with the same size and level count, and exactly the
+    /// bytes of a BC7 chain of those level sizes (each level padded to whole 4×4 blocks).
+    /// </summary>
+    /// <param name="encoded">The encoded file.</param>
+    /// <param name="levels">The supplied chain.</param>
+    /// <param name="srgb">Whether BC7_UNORM_SRGB was requested.</param>
+    /// <param name="ct">Cancels the read.</param>
+    /// <returns>A task that completes when the file is verified.</returns>
+    /// <exception cref="TexconvException">The output does not hold the supplied chain.</exception>
+    internal static async Task VerifyEncodedChainAsync(string encoded, IReadOnlyList<RgbaImage> levels, bool srgb, CancellationToken ct)
+    {
+        long length = new FileInfo(encoded).Length;
+        DdsHeader? header = await ReadHeaderAsync(encoded, ct).ConfigureAwait(false);
+        RgbaImage top = levels[0];
+        long expected = DdsHeader.MinimumLength;
+        for (int k = 0; k < levels.Count; k++)
+        {
+            (int w, int h) = MipChain.LevelSize(top.Width, top.Height, k);
+            expected += (long)Math.Max(1, (w + 3) / 4) * Math.Max(1, (h + 3) / 4) * 16;
+        }
+
+        int format = srgb ? 99 : 98;
+        if (header is not { } parsed || parsed.Width != top.Width || parsed.Height != top.Height || parsed.MipCount != levels.Count
+            || parsed.DxgiFormat != format || length != expected)
+        {
+            string found = header is { } h2 ? $"{h2.Width}×{h2.Height}, {h2.MipCount} levels, DXGI {h2.DxgiFormat}, {length} bytes" : $"no DDS header, {length} bytes";
+            throw new TexconvException(
+                $"texconv did not keep the supplied mip chain: expected {top.Width}×{top.Height}, {levels.Count} levels, DXGI {format}, {expected} bytes; found {found}.",
+                0,
+                string.Empty);
+        }
     }
 
     private static async Task<bool> IsSrgbFileAsync(string path, CancellationToken ct) =>

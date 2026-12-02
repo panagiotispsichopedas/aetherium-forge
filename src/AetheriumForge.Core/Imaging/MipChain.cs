@@ -406,8 +406,9 @@ public static class MipChain
         return chain;
     }
 
+    // The tolerance is in detail units, so a tiny detail level with the wrong aspect (2×2 under 1024×512) is rejected.
     private static bool SameAspect(RgbaImage detail, RgbaImage top) =>
-        Math.Abs(((long)detail.Width * top.Height) - ((long)detail.Height * top.Width)) <= Math.Max(top.Width, top.Height);
+        Math.Abs((detail.Height * (double)top.Width) - (detail.Width * (double)top.Height)) <= Math.Max(detail.Width, detail.Height);
 
     private static RgbaImage FromDetail(List<RgbaImage> details, int width, int height, TextureKind kind)
     {

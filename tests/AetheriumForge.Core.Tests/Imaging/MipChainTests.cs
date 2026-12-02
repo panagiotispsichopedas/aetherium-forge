@@ -206,6 +206,20 @@ public sealed class MipChainTests
     }
 
     [Fact]
+    public void Build_TinyDetailWithWrongAspect_FallsBackToDownsampling()
+    {
+        // Arrange: a 2×2 "detail" under a 1024×512 output has the wrong aspect, which a top-unit tolerance used to accept.
+        RgbaImage top = Solid(1024, 512, 0, 0, 0, 255);
+        RgbaImage detail = Solid(2, 2, 255, 255, 255, 255);
+
+        // Act
+        IReadOnlyList<RgbaImage> levels = MipChain.Build(top, new MipChainOptions(TextureKind.Diffuse), [detail]);
+
+        // Assert: the 2×1 and 1×1 levels come from the black output, not the white detail.
+        Assert.Equal((0, 0), (levels[9].Pixels[0], levels[10].Pixels[0]));
+    }
+
+    [Fact]
     public void Build_NonPowerOfTwoTarget_ResamplesNearestLargerDetailLevel()
     {
         // Arrange: 96×96 output over a 64×64 source — no output level matches a vanilla size above 48.

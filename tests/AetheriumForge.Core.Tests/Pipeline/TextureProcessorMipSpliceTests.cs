@@ -76,6 +76,30 @@ public sealed class TextureProcessorMipSpliceTests : IDisposable
         Assert.Equal((7, 7), (codec.EncodedLevels![2].Pixels[0], codec.EncodedLevels[6].Pixels[0]));
     }
 
+    [Fact]
+    public void PrepareDetailLevels_OpaqueNormalWithSpecularScale_AddsScaledAlpha()
+    {
+        // Arrange: an opaque normal map has no alpha plane; its specular is 1 everywhere and must still be scaled.
+        var job = Job(TextureKind.Normal, LookSettings.Neutral with { SpecularScale = 0.5 });
+        RgbaImage level = Solid(4, 4, 128, 128, 255, 255);
+
+        // Act
+        IReadOnlyList<RgbaImage> prepared = TextureProcessor.PrepareDetailLevels(job, [level]);
+
+        // Assert
+        Assert.Equal(128, prepared[0].Pixels[3]);
+    }
+
+    [Fact]
+    public async Task EncodeBc7MipChainAsync_DefaultImplementationWithSeveralLevels_Throws()
+    {
+        // Arrange: a codec that does not override the chain encode.
+        ITextureCodec codec = new LevelZeroOnlyCodec();
+
+        // Act + Assert: it must not silently drop levels 1..n.
+        await Assert.ThrowsAsync<NotSupportedException>(() => codec.EncodeBc7MipChainAsync([new RgbaImage(2, 2), new RgbaImage(1, 1)], "o.dds", "w", srgb: false, TestContext.Current.CancellationToken));
+    }
+
     private static TextureJob Job(TextureKind kind, LookSettings? look) =>
         new(@"textures\test\a.dds", "Skyrim - Textures0.bsa", kind, 64, 32, "fake", 1.0, Look: look);
 
@@ -117,6 +141,13 @@ public sealed class TextureProcessorMipSpliceTests : IDisposable
     private sealed class FixedDetailSource(RgbaImage level0) : IMipDetailSource
     {
         public IReadOnlyList<RgbaImage>? GetLevels(TextureJob job, IReadOnlyList<RgbaImage> sourceLevels) => [level0];
+    }
+
+    private sealed class LevelZeroOnlyCodec : ITextureCodec
+    {
+        public Task<RgbaImage> DecodeAsync(string ddsPath, string workFolder, CancellationToken ct = default) => Task.FromResult(new RgbaImage(1, 1));
+
+        public Task EncodeBc7Async(RgbaImage image, string outputDdsPath, string workFolder, bool srgb, CancellationToken ct = default) => Task.CompletedTask;
     }
 
     private sealed class OneSource : ITextureSource

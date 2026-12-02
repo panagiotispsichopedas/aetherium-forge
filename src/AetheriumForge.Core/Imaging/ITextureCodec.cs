@@ -40,8 +40,8 @@ public interface ITextureCodec
     /// Encodes a ready-made mip chain as one BC7 DDS, keeping every level as given, and moves the result to <paramref name="outputDdsPath"/>.
     /// </summary>
     /// <remarks>
-    /// The default encodes only level 0 through <see cref="EncodeBc7Async"/> and drops the other levels; it exists for test doubles.
-    /// Every production codec must override it (<see cref="Texconv"/> does).
+    /// The default handles only a single-level chain (through <see cref="EncodeBc7Async"/>); it throws for longer chains rather than drop
+    /// levels. Codecs that take part in the pipeline must override it (<see cref="Texconv"/> does).
     /// </remarks>
     /// <param name="levels">The chain, level 0 first.</param>
     /// <param name="outputDdsPath">Final output path; directories are created.</param>
@@ -49,9 +49,15 @@ public interface ITextureCodec
     /// <param name="srgb"><see langword="true"/> to tag the output as <c>BC7_UNORM_SRGB</c>.</param>
     /// <param name="ct">Cancels the encode.</param>
     /// <returns>A task that completes when the output file is in place.</returns>
+    /// <exception cref="NotSupportedException">The default implementation was given more than one level.</exception>
     Task EncodeBc7MipChainAsync(IReadOnlyList<RgbaImage> levels, string outputDdsPath, string workFolder, bool srgb, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(levels);
+        if (levels.Count != 1)
+        {
+            throw new NotSupportedException($"{GetType().Name} cannot encode a {levels.Count}-level mip chain; override EncodeBc7MipChainAsync.");
+        }
+
         return EncodeBc7Async(levels[0], outputDdsPath, workFolder, srgb, ct);
     }
 }

@@ -493,14 +493,19 @@ The encode stage stops using `texconv -m 0` and builds the mip chain itself.
 **Setting:** `mipSplice`, shown as "Keep original detail at distance" (Style → Look → Distance), default on.
 
 - It lives in the look block (`"look": { "mipSplice": false }`). So it is set per group, and like any look control it can also be set at the All and This-texture scopes.
-- It is part of every kind's look hash, so the neutral hash changes (now pinned as `e208484cc3ef5d1f`). Finished jobs re-queue only through the "Apply to finished textures?" confirm flow.
+- It is part of every kind's look hash. This is a deliberate one-time change: the neutral hash goes from `971652fd19d635bf` to `e208484cc3ef5d1f` (pinned in `LookSettingsTests`), because default-on really changes the output.
+  - After the upgrade, every job finished before Q3 has a stale hash. Nothing re-encodes on its own: the pipeline only processes Queued jobs.
+  - The next Rules Apply or Look Apply lists those jobs in "N finished textures would change. Re-queue them?" (Rules) or "Apply look" (Style). The user decides; "keep" leaves them Done with their old output.
 - It does not change the 2D/3D previews, which show level 0.
 
 **As built** (details in §10 steps 7–8):
 
 - `MipChain.Build` (Core `Imaging/MipChain`) builds the chain. `IMipDetailSource` (default `VanillaMipDetailSource`) is the pluggable splice source that Q6 will replace; `TextureProcessor` takes it as an optional constructor argument.
-- `ITextureCodec` gains `DecodeMipChainAsync` and `EncodeBc7MipChainAsync`. Their default implementations fall back to level 0, for test doubles. `RawDds` reads and writes whole chains.
-- texconv keeps an input's stored mips when `-m` equals the input's level count. This was checked with texconv 2026.5, also with `-keepcoverage`. So the encode is a single texconv call and the layout is texconv's own. Coverage is kept by our own alpha scaling, not by `-keepcoverage`.
+- `ITextureCodec` gains `DecodeMipChainAsync` and `EncodeBc7MipChainAsync`. The default decode returns level 0 only; the default encode accepts only a single level and throws `NotSupportedException` for a longer chain, so a codec can never silently drop levels. `RawDds` reads and writes whole chains.
+- texconv keeps an input's stored mips when `-m` equals the input's level count. This was checked with the bundled texconv 2026.5.8.1, also with `-keepcoverage`. So the encode is a single texconv call and the layout is texconv's own.
+  - Every chain encode is verified: the output must be a DX10 BC7 DDS with the supplied size and level count, and exactly the bytes of a BC7 chain of those level sizes. Otherwise it fails with `TexconvException` and nothing is committed.
+  - Temp folders are deleted on success, failure and cancellation.
+- Memory: the decoded source chain (source size, about 1/16 of the output's pixels) is held from decode to post-process; the look is applied to it there, just before the chain is built, and both are released right after. Coverage is kept by our own alpha scaling, not by `-keepcoverage`.
 - Measuring "at distance" after Q3: read the stored mip at the vanilla size from the output DDS. Box-halving level 0 no longer emulates what the game shows.
 
 **Done when:**
