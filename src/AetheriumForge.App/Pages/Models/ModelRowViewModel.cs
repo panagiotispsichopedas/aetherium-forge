@@ -1,4 +1,5 @@
 using AetheriumForge.App.Services;
+using AetheriumForge.Core.Imaging;
 using AetheriumForge.Core.Models;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -94,7 +95,7 @@ public sealed partial class ModelRowViewModel : ObservableObject
     public bool IsTransferActive => Download?.IsActive == true;
 
     /// <summary>Gets a value indicating whether Download (or Update / Resume) is offered.</summary>
-    public bool CanDownload => Entry.Available is not null && Entry.State is ModelState.NotInstalled or ModelState.UpdateAvailable && !IsTransferActive;
+    public bool CanDownload => Entry.Available is not null && Entry.State is ModelState.NotInstalled or ModelState.UpdateAvailable && !IsTransferActive && !IsWithdrawn;
 
     /// <summary>
     /// Gets a value indicating whether Verify is offered: the model is installed, no verification runs, and no download or update of it is
@@ -128,6 +129,17 @@ public sealed partial class ModelRowViewModel : ObservableObject
         }
     }
 
+    /// <summary>
+    /// Gets a value indicating whether the model is withdrawn (IMPLEMENTATION_GUIDE §9a, realesrgan-x4plus): it can be deleted, never
+    /// downloaded again, and it is not offered for new groups.
+    /// </summary>
+    public bool IsWithdrawn => ModelCatalog.IsWithdrawn(Entry.Name);
+
+    /// <summary>Gets the tooltip of a withdrawn model, or <see langword="null"/>.</summary>
+    public string? WithdrawnHint => IsWithdrawn
+        ? "Withdrawn: it darkens textures and flattens normal maps. Existing groups that use it still run; switch them to the new default models and delete it."
+        : null;
+
     /// <summary>Gets the state as text, including a running download.</summary>
     public string StateText => Download?.Status switch
     {
@@ -135,6 +147,7 @@ public sealed partial class ModelRowViewModel : ObservableObject
         ModelDownloadStatus.Paused => "Paused",
         _ => Entry.State switch
         {
+            not ModelState.NotInstalled when IsWithdrawn => "Withdrawn",
             ModelState.NotInstalled when Entry.HasPartialDownload => "Partly downloaded",
             ModelState.NotInstalled => "Available",
             ModelState.Installed => "Installed",

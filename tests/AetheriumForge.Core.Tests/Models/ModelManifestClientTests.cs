@@ -125,7 +125,7 @@ public sealed class ModelManifestClientTests : IDisposable
         var handler = new FakeHttpHandler(request => request.RequestUri!.AbsolutePath switch
         {
             ReleasesPath => RateLimited(status),
-            "/o/r/releases/download/models-v1/models.json" => ManifestFor("models-v1"),
+            "/o/r/releases/download/models-v2/models.json" => ManifestFor("models-v2"),
             _ => ModelTestData.Status(HttpStatusCode.NotFound),
         });
         var client = new ModelManifestClient(new HttpClient(handler), Options());
@@ -134,7 +134,7 @@ public sealed class ModelManifestClientTests : IDisposable
         var manifest = await client.GetLatestAsync(Ct);
 
         // Assert
-        Assert.Equal(("models-v1", ManifestOrigin.Network), (manifest.Release, manifest.Origin));
+        Assert.Equal(("models-v2", ManifestOrigin.Network), (manifest.Release, manifest.Origin));
     }
 
     [Fact]

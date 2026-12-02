@@ -373,7 +373,7 @@ public sealed partial class ModelsViewModel : ObservableObject
                     StartDownload(model);
                 }
 
-                StatusMessage = $"Downloading {family}.";
+                StatusMessage = $"Downloading {string.Join(", ", models.Select(model => model.Name))}.";
                 break;
             case ModelFirstRunChoice.Choose:
                 if (!fromPage)
@@ -1048,10 +1048,16 @@ public sealed partial class ModelsViewModel : ObservableObject
         };
     }
 
+    /// <summary>
+    /// The models a first run downloads: the tier's recommended family and the default normal-map model (§9a), which the default rules
+    /// use for every group. A withdrawn model is never recommended.
+    /// </summary>
     private List<ManifestModel> RecommendedDownloads(string family) =>
     [
         .. Models
-            .Where(row => !row.IsInstalled && row.Entry.Available is not null && string.Equals(row.Family, family, StringComparison.OrdinalIgnoreCase))
+            .Where(row => !row.IsInstalled && !row.IsWithdrawn && row.Entry.Available is not null
+                && (string.Equals(row.Family, family, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(row.Family, Core.Rules.ForgeRules.DefaultNormalModel, StringComparison.OrdinalIgnoreCase)))
             .Select(row => row.Entry.Available!),
     ];
 

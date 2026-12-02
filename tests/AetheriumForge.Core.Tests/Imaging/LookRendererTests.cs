@@ -168,6 +168,22 @@ public sealed class LookRendererTests
     }
 
     [Fact]
+    public void PostProcess_Rg0NormalOutput_TakesTheXyLowBandFromTheSource()
+    {
+        // Arrange: a flat source normal (0.5, 0.5, 1); an RG0 model drifted XY to 0.6, and its B was rebuilt from that XY at upscale.
+        PlanarImage source = ImagingTestData.Planar(3, 8, 8, (c, _, _) => c == 2 ? 1f : 0.5f);
+        PlanarImage model = ImagingTestData.Planar(3, 32, 32, (c, _, _) => c == 2 ? 0f : 0.6f);
+        ImageOps.RebuildNormalBlue(model);
+        var job = new TextureJob(@"textures\t\a_n.dds", "a.bsa", TextureKind.Normal, 32, 32, "m", 1.0, Look: LookSettings.Neutral);
+
+        // Act: the merge replaces XY's source band, then the renormalisation runs.
+        RgbaImage output = TextureProcessor.PostProcess(job, model, null, source);
+
+        // Assert: X and Y are flat (128 = 0.5), as in the source.
+        Assert.Equal((128, 128), (output.Pixels[0], output.Pixels[1]));
+    }
+
+    [Fact]
     public void PostProcess_NeutralLookOnDarkenedModel_KeepsSourceLuma()
     {
         // Arrange: a 4 % darker fake model output, 4× a synthetic source, resized to 2×.

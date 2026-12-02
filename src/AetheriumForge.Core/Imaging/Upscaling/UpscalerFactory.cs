@@ -13,6 +13,8 @@ public sealed partial class UpscalerFactory : IDisposable
     private readonly Dictionary<string, IUpscaler> _upscalers = new(StringComparer.OrdinalIgnoreCase);
     private readonly Func<ModelInfo, IModelRunner> _runnerFactory;
     private readonly TilingOptions _tiling;
+    private readonly HangRecoveryOptions _hangRecovery;
+    private readonly TimeProvider _timeProvider;
     private readonly ILoggerFactory _loggerFactory;
     private readonly ILogger _logger;
     private readonly Lock _gate = new();
@@ -25,8 +27,9 @@ public sealed partial class UpscalerFactory : IDisposable
     /// <param name="runnerOptions">Execution provider options for every model.</param>
     /// <param name="tiling">Tiling options for every model.</param>
     /// <param name="loggerFactory">Optional logger factory.</param>
-    public UpscalerFactory(IReadOnlyList<ModelInfo> models, OnnxRunnerOptions runnerOptions, TilingOptions tiling, ILoggerFactory? loggerFactory = null)
-        : this(models, CreateOnnxRunnerFactory(runnerOptions, loggerFactory ?? NullLoggerFactory.Instance), tiling, loggerFactory)
+    /// <param name="hangRecovery">Device-hang recovery options (§9a); defaults when <see langword="null"/>.</param>
+    public UpscalerFactory(IReadOnlyList<ModelInfo> models, OnnxRunnerOptions runnerOptions, TilingOptions tiling, ILoggerFactory? loggerFactory = null, HangRecoveryOptions? hangRecovery = null)
+        : this(models, CreateOnnxRunnerFactory(runnerOptions, loggerFactory ?? NullLoggerFactory.Instance), tiling, loggerFactory, hangRecovery)
     {
     }
 
@@ -37,7 +40,15 @@ public sealed partial class UpscalerFactory : IDisposable
     /// <param name="runnerFactory">Creates the runner for a model.</param>
     /// <param name="tiling">Tiling options for every model.</param>
     /// <param name="loggerFactory">Optional logger factory.</param>
-    internal UpscalerFactory(IReadOnlyList<ModelInfo> models, Func<ModelInfo, IModelRunner> runnerFactory, TilingOptions tiling, ILoggerFactory? loggerFactory = null)
+    /// <param name="hangRecovery">Device-hang recovery options; defaults when <see langword="null"/>.</param>
+    /// <param name="timeProvider">The clock for the hang-recovery delay; defaults to <see cref="TimeProvider.System"/>.</param>
+    internal UpscalerFactory(
+        IReadOnlyList<ModelInfo> models,
+        Func<ModelInfo, IModelRunner> runnerFactory,
+        TilingOptions tiling,
+        ILoggerFactory? loggerFactory = null,
+        HangRecoveryOptions? hangRecovery = null,
+        TimeProvider? timeProvider = null)
     {
         ArgumentNullException.ThrowIfNull(models);
         ArgumentNullException.ThrowIfNull(runnerFactory);
@@ -55,6 +66,10 @@ public sealed partial class UpscalerFactory : IDisposable
 
         _runnerFactory = runnerFactory;
         _tiling = tiling;
+        // The caller's minimum is honoured (the default follows the tiling minimum); it is only clamped so it never exceeds the start tile.
+        var recovery = hangRecovery ?? new HangRecoveryOptions { MinTileSize = tiling.MinTileSize };
+        _hangRecovery = recovery with { MinTileSize = Math.Min(recovery.MinTileSize, tiling.TileSize) };
+        _timeProvider = timeProvider ?? TimeProvider.System;
         _loggerFactory = loggerFactory ?? NullLoggerFactory.Instance;
         _logger = _loggerFactory.CreateLogger<UpscalerFactory>();
     }
@@ -84,27 +99,24 @@ public sealed partial class UpscalerFactory : IDisposable
             }
 
             // Loading a session takes a moment; holding the lock keeps one session per model. A failed load is not cached.
-            var runner = _runnerFactory(model);
-            TiledUpscaler upscaler;
-            try
-            {
-                if (model.Scale is { } declared && declared != runner.Scale)
-                {
-                    LogScaleMismatch(_logger, model.Name, declared, runner.Scale);
-                }
-
-                upscaler = new TiledUpscaler(runner, model.Name, _tiling, _loggerFactory.CreateLogger<TiledUpscaler>());
-            }
-            catch
-            {
-                runner.Dispose();
-                throw;
-            }
-
+            // The recovering wrapper recreates the session (at half the tile) after a lost device (§9a).
+            var upscaler = new HangRecoveringUpscaler(
+                _tiling.TileSize,
+                tile => CreateTiled(model, tile),
+                _hangRecovery,
+                _timeProvider,
+                _loggerFactory.CreateLogger<HangRecoveringUpscaler>());
+            upscaler.TileSizeReduced += OnTileSizeReduced;
             _upscalers.Add(model.Name, upscaler);
             return upscaler;
         }
     }
+
+    /// <summary>
+    /// Raised after a lost GPU device halved a model's tile size (IMPLEMENTATION_GUIDE §9a); the caller persists it in the GPU profile.
+    /// Raised on the upscaling thread.
+    /// </summary>
+    public event EventHandler<TileSizeReduction>? TileSizeReduced;
 
     /// <inheritdoc />
     public void Dispose()
@@ -127,6 +139,33 @@ public sealed partial class UpscalerFactory : IDisposable
             upscaler.Dispose();
         }
     }
+
+    private TiledUpscaler CreateTiled(ModelInfo model, int tileSize)
+    {
+        var runner = _runnerFactory(model);
+        try
+        {
+            if (model.Scale is { } declared && declared != runner.Scale)
+            {
+                LogScaleMismatch(_logger, model.Name, declared, runner.Scale);
+            }
+
+            // A hang may shrink the tile below the tiling minimum when the recovery minimum is lower; the out-of-memory fallback then
+            // starts from that tile.
+            var tiling = _tiling with { TileSize = tileSize, MinTileSize = Math.Min(_tiling.MinTileSize, tileSize) };
+            return new TiledUpscaler(runner, model.Name, tiling, _loggerFactory.CreateLogger<TiledUpscaler>())
+            {
+                UsesRg0Normals = model.IsRg0Normal,
+            };
+        }
+        catch
+        {
+            runner.Dispose();
+            throw;
+        }
+    }
+
+    private void OnTileSizeReduced(object? sender, TileSizeReduction reduction) => TileSizeReduced?.Invoke(this, reduction);
 
     private static Func<ModelInfo, IModelRunner> CreateOnnxRunnerFactory(OnnxRunnerOptions runnerOptions, ILoggerFactory loggerFactory)
     {

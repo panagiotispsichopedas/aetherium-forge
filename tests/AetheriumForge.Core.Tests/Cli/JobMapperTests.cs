@@ -72,7 +72,7 @@ public sealed class JobMapperTests
 
         var ex = Assert.Throws<CliException>(() => ForgeCommand.EnsureModelsInstalled(["realesrgan-x4plus"], installed, @"D:\M"));
 
-        Assert.Contains("gh release download models-v1", ex.Message, StringComparison.Ordinal);
+        Assert.Contains("gh release download models-v2", ex.Message, StringComparison.Ordinal);
     }
 
     private static ForgeRules StrongNormals() => new()

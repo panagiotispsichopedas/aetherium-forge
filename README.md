@@ -145,7 +145,7 @@ Tests run on Microsoft.Testing.Platform (xUnit v3). Integration tests that need 
 
 Aetherium Forge never bundles AI models in the repository or the app download.
 
-- Converted ONNX models (FP32 and FP16) are published as assets of a **`models-vN`** GitHub release of this repository, together with a `models.json` manifest that lists each model's size, SHA-256, scale, precision, licence and recommended GPU tier. The current one is **[`models-v1`](https://github.com/panagiotispsichopedas/aetherium-forge/releases/tag/models-v1)**. Published assets are never replaced; new models go in a new release.
+- Converted ONNX models (FP32 and FP16) are published as assets of a **`models-vN`** GitHub release of this repository, together with a `models.json` manifest that lists each model's size, SHA-256, scale, precision, licence and recommended GPU tier. The current one is **[`models-v2`](https://github.com/panagiotispsichopedas/aetherium-forge/releases/tag/models-v2)** (realesr-general-x4v3, 4x-Normal-RG0-BC1 and 4xTextureDAT2_otf; realesrgan-x4plus is withdrawn). Published assets are never replaced; new models go in a new release.
 - The app finds the highest-numbered `models-vN` release through the GitHub Releases API and offers the downloads in **Settings → Models** and on first run. Every download shows its size and licence first, needs your confirmation, and is hash-checked.
 - Only models whose licence allows redistribution are hosted. The defaults are **Real-ESRGAN x4plus** and **realesr-general-x4v3** (BSD-3-Clause).
 - You can add your own `.onnx` model with a small JSON sidecar.

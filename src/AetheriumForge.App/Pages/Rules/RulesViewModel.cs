@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Text.Json;
 using AetheriumForge.App.Services;
 using AetheriumForge.Core.Gpu;
+using AetheriumForge.Core.Imaging;
 using AetheriumForge.Core.Jobs;
 using AetheriumForge.Core.Pipeline;
 using AetheriumForge.Core.Rules;
@@ -165,6 +166,19 @@ public sealed partial class RulesViewModel : ObservableObject, IDisposable, IUns
     [ObservableProperty]
     public partial string TimeText { get; private set; } = "…";
 
+    /// <summary>
+    /// Gets the time cost of the selected group's Quality toggle (§9a: TextureDAT2 against general-x4v3 for its unfinished textures), or
+    /// <see langword="null"/> when there is nothing to estimate.
+    /// </summary>
+    [ObservableProperty]
+    public partial string? QualityCostText { get; private set; }
+
+    /// <summary>
+    /// Gets or sets a value indicating whether loading a project whose rules still use a withdrawn model offers, once per project, to switch
+    /// to the new default models (§9a). The app turns it on; tests leave it off unless they test the offer.
+    /// </summary>
+    public bool OfferModelSwitch { get; set; }
+
     /// <summary>Gets the last status message (applied, imported, errors).</summary>
     [ObservableProperty]
     public partial string? StatusMessage { get; private set; }
@@ -212,6 +226,7 @@ public sealed partial class RulesViewModel : ObservableObject, IDisposable, IUns
         }
 
         IsBusy = true;
+        ForgeRules? switchTo = null;
         try
         {
             var rules = await ReadStoredRulesAsync(store).ConfigureAwait(true) ?? project.Rules;
@@ -225,6 +240,10 @@ public sealed partial class RulesViewModel : ObservableObject, IDisposable, IUns
             _baseline = rules;
             Populate(rules);
             StatusMessage = null;
+            if (OfferModelSwitch)
+            {
+                switchTo = await ShouldOfferModelSwitchAsync(store, rules).ConfigureAwait(true);
+            }
         }
         catch (Exception ex) when (ex is SqliteException or IOException)
         {
@@ -235,6 +254,50 @@ public sealed partial class RulesViewModel : ObservableObject, IDisposable, IUns
         {
             IsBusy = false;
         }
+
+        if (switchTo is not null)
+        {
+            await SwitchToDefaultModelsAsync(switchTo).ConfigureAwait(true);
+        }
+    }
+
+    /// <summary>The project key that records that the "Switch to the new default models" offer was made (§9a); it is made once.</summary>
+    internal const string ModelSwitchOfferedKey = "modelSwitchOffered";
+
+    /// <summary>
+    /// Returns the switched rules when <paramref name="rules"/> name a withdrawn model and the offer was not made for this project yet
+    /// (the offer is recorded now, so it is made once), else <see langword="null"/>.
+    /// </summary>
+    private async Task<ForgeRules?> ShouldOfferModelSwitchAsync(JobStore store, ForgeRules rules)
+    {
+        if (IsRunActive || !ModelDefaults.UsesWithdrawnModel(rules) || await store.GetProjectValueAsync(ModelSwitchOfferedKey).ConfigureAwait(true) is not null)
+        {
+            return null;
+        }
+
+        await store.SetProjectValueAsync(ModelSwitchOfferedKey, "1").ConfigureAwait(true);
+        return ModelDefaults.SwitchToDefaultModels(rules);
+    }
+
+    /// <summary>
+    /// Asks to switch the groups from the withdrawn realesrgan-x4plus to the new default models; on yes, loads the switched rules and runs
+    /// Apply, which asks "Re-queue them?" for finished textures that would change (the usual flow).
+    /// </summary>
+    private async Task SwitchToDefaultModelsAsync(ForgeRules switched)
+    {
+        bool confirmed = await _services.ConfirmAsync(
+            "Switch to the new default models",
+            "This project still uses realesrgan-x4plus, which is withdrawn: it darkens textures and flattens normal maps. Switch its groups to "
+            + $"{ForgeRules.DefaultModel} (colour) and {ForgeRules.DefaultNormalModel} (normal maps)? You can review the change before finished "
+            + "textures are re-queued. This question is asked once.").ConfigureAwait(true);
+        if (!confirmed)
+        {
+            StatusMessage = $"Kept realesrgan-x4plus. Pick {ForgeRules.DefaultModel} on the Output tab to switch later.";
+            return;
+        }
+
+        Populate(switched);
+        await ApplyAsync().ConfigureAwait(true);
     }
 
     /// <summary>Releases event subscriptions and cancels a pending recount.</summary>
@@ -292,7 +355,11 @@ public sealed partial class RulesViewModel : ObservableObject, IDisposable, IUns
     [RelayCommand]
     private void AddGroup()
     {
-        var group = new RuleGroupViewModel(new GroupRule { Name = UniqueName("New group"), Model = AvailableModels.FirstOrDefault() ?? ForgeRules.DefaultModel });
+        // §9a: a new group starts on the default models (a withdrawn model is never offered).
+        string model = AvailableModels.Contains(ForgeRules.DefaultModel, StringComparer.OrdinalIgnoreCase)
+            ? ForgeRules.DefaultModel
+            : AvailableModels.FirstOrDefault(m => !ModelCatalog.IsWithdrawn(m)) ?? ForgeRules.DefaultModel;
+        var group = new RuleGroupViewModel(new GroupRule { Name = UniqueName("New group"), Model = model, NormalModel = ForgeRules.DefaultNormalModel });
         int index = SelectedGroup is { } selected ? Groups.IndexOf(selected) + 1 : Groups.Count;
         InsertGroup(index, group);
     }
@@ -538,6 +605,10 @@ public sealed partial class RulesViewModel : ObservableObject, IDisposable, IUns
     {
         MoveUpCommand.NotifyCanExecuteChanged();
         MoveDownCommand.NotifyCanExecuteChanged();
+        if (!_populating)
+        {
+            ScheduleRecompute();
+        }
     }
 
     partial void OnExclusionsTextChanged(string value) => OnEdited();
@@ -647,8 +718,9 @@ public sealed partial class RulesViewModel : ObservableObject, IDisposable, IUns
 
     private void LoadModels(ForgeRules rules)
     {
-        var names = new SortedSet<string>(_services.DiscoverModels(), StringComparer.OrdinalIgnoreCase);
-        names.UnionWith(rules.Groups.Select(g => g.Model).Where(m => !string.IsNullOrWhiteSpace(m)));
+        // Installed withdrawn models are not offered (§9a); a model the rules already use stays listed so its group shows it.
+        var names = new SortedSet<string>(_services.DiscoverModels().Where(m => !ModelCatalog.IsWithdrawn(m)), StringComparer.OrdinalIgnoreCase);
+        names.UnionWith(rules.Groups.SelectMany(g => new[] { g.Model, g.NormalModel }).Where(m => !string.IsNullOrWhiteSpace(m)).Select(m => m!));
         AvailableModels.Clear();
         foreach (string name in names)
         {
@@ -765,14 +837,51 @@ public sealed partial class RulesViewModel : ObservableObject, IDisposable, IUns
 
             var rows = _rows;
             var options = new RulesPreviewOptions { SecondsPerSourceMegapixel = _timings };
-            var preview = await Task.Run(() => RulesApplier.Preview(rows, rules, options, ct), ct).ConfigureAwait(true);
+            int selected = SelectedGroup is { } group ? Groups.IndexOf(group) : -1;
+            var (preview, quality) = await Task.Run(() => (RulesApplier.Preview(rows, rules, options, ct), QualityCost(rows, rules, selected, ct)), ct).ConfigureAwait(true);
             ct.ThrowIfCancellationRequested();
             ShowPreview(preview);
+            QualityCostText = quality;
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
             // A newer edit superseded this recount; it runs its own.
         }
+    }
+
+    /// <summary>
+    /// Describes the Quality toggle's time cost for group <paramref name="index"/> (§9a): its unfinished textures timed with TextureDAT2 and
+    /// with general-x4v3. Before TextureDAT2 is calibrated its time is estimated as <see cref="ModelDefaults.QualitySlowdownEstimate"/> × the
+    /// general-x4v3 time.
+    /// </summary>
+    private string? QualityCost(IReadOnlyList<JobRecord> rows, ForgeRules rules, int index, CancellationToken ct)
+    {
+        if (index < 0 || index >= rules.Groups.Count || _timings is not { } timings || timings(ForgeRules.DefaultModel) is not double fastSpm)
+        {
+            return null;
+        }
+
+        bool estimated = timings(ForgeRules.QualityModel) is null;
+        double qualitySpm = timings(ForgeRules.QualityModel) ?? fastSpm * ModelDefaults.QualitySlowdownEstimate;
+        var group = rules.Groups[index];
+        var fast = rules with { Groups = [.. rules.Groups.Select((g, i) => i == index ? g with { Model = ForgeRules.DefaultModel } : g)] };
+        var options = new RulesPreviewOptions
+        {
+            SecondsPerSourceMegapixel = model => string.Equals(model, ForgeRules.DefaultModel, StringComparison.OrdinalIgnoreCase) ? fastSpm : 0.0,
+        };
+        var preview = RulesApplier.Preview(rows, fast, options, ct);
+        double fastSeconds = preview.Groups[index].EstimatedSeconds ?? 0;
+        if (fastSeconds <= 0)
+        {
+            return null;
+        }
+
+        // Normal maps keep their own model, so only the colour (and other non-normal) textures change speed.
+        double qualitySeconds = fastSeconds / fastSpm * qualitySpm;
+        string note = estimated ? " (estimated; calibrate TextureDAT2 on the Models page)" : string.Empty;
+        return ModelDefaults.IsQualityModel(group.Model)
+            ? $"Quality: ≈ {FormatDuration(qualitySeconds)} for this group instead of ≈ {FormatDuration(fastSeconds)} with {ForgeRules.DefaultModel}{note}"
+            : $"Quality would take ≈ {FormatDuration(qualitySeconds)} for this group instead of ≈ {FormatDuration(fastSeconds)}{note}";
     }
 
     private void ShowPreview(RulesPreview preview)

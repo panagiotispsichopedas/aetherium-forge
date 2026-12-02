@@ -15,7 +15,8 @@ public sealed partial class RuleGroupViewModel : ObservableObject
 {
     private readonly bool _initialised;
 
-    private static readonly string[] _displayOnly = [nameof(Count), nameof(CountText), nameof(Error), nameof(HasError), nameof(LookSummary), nameof(PickedModel)];
+    private static readonly string[] _displayOnly =
+        [nameof(Count), nameof(CountText), nameof(Error), nameof(HasError), nameof(LookSummary), nameof(PickedModel), nameof(PickedNormalModel), nameof(IsQuality)];
 
     /// <summary>Initialises the editor from <paramref name="rule"/>.</summary>
     /// <param name="rule">The rule to edit.</param>
@@ -30,6 +31,7 @@ public sealed partial class RuleGroupViewModel : ObservableObject
         CapText = rule.Cap.ToString(CultureInfo.InvariantCulture);
         MaxFactorText = rule.MaxFactor.ToString(CultureInfo.InvariantCulture);
         Model = rule.Model;
+        NormalModel = rule.NormalModel ?? string.Empty;
         NormalStrengthText = rule.ScopeLook?.NormalStrength is double strength ? strength.ToString("0.###", CultureInfo.InvariantCulture) : string.Empty;
         Look = WithoutStrength(rule.ScopeLook);
         Kinds = [.. Enum.GetValues<TextureKind>().Select(k => new KindOption(k, rule.Kinds?.Contains(k) == true))];
@@ -73,6 +75,34 @@ public sealed partial class RuleGroupViewModel : ObservableObject
     /// <summary>Gets or sets the model name (free text; <see cref="PickedModel"/> fills it from the installed list).</summary>
     [ObservableProperty]
     public partial string Model { get; set; }
+
+    /// <summary>
+    /// Gets or sets the model for normal maps (§9a <c>normalModel</c>); empty uses <see cref="Model"/>. <see cref="PickedNormalModel"/> fills it
+    /// from the installed list.
+    /// </summary>
+    [ObservableProperty]
+    public partial string NormalModel { get; set; }
+
+    /// <summary>Gets or sets a normal-map model picked from the installed list; picking copies it into <see cref="NormalModel"/>.</summary>
+    [ObservableProperty]
+    public partial string? PickedNormalModel { get; set; }
+
+    /// <summary>
+    /// Gets or sets a value indicating whether the group's colour kinds use the Quality model, 4xTextureDAT2_otf (§9a, Style → Quality).
+    /// Turning it on sets <see cref="Model"/> to <see cref="ForgeRules.QualityModel"/>; turning it off sets the fast default,
+    /// <see cref="ForgeRules.DefaultModel"/>. Normal maps keep <see cref="NormalModel"/>.
+    /// </summary>
+    public bool IsQuality
+    {
+        get => ModelDefaults.IsQualityModel(Model);
+        set
+        {
+            if (value != IsQuality)
+            {
+                Model = value ? ForgeRules.QualityModel : ForgeRules.DefaultModel;
+            }
+        }
+    }
 
     /// <summary>Gets or sets the normal-map strength; empty inherits it from the All look (or neutral 1.0).</summary>
     [ObservableProperty]
@@ -219,6 +249,7 @@ public sealed partial class RuleGroupViewModel : ObservableObject
             Cap = cap,
             MaxFactor = maxFactor,
             Model = Model?.Trim() ?? string.Empty,
+            NormalModel = string.IsNullOrWhiteSpace(NormalModel) ? null : NormalModel.Trim(),
             NormalStrength = normalStrength ?? 1.0,
             Look = WithStrength(Look, normalStrength),
         };
@@ -299,6 +330,16 @@ public sealed partial class RuleGroupViewModel : ObservableObject
             Model = value;
         }
     }
+
+    partial void OnPickedNormalModelChanged(string? value)
+    {
+        if (!string.IsNullOrWhiteSpace(value))
+        {
+            NormalModel = value;
+        }
+    }
+
+    partial void OnModelChanged(string value) => OnPropertyChanged(nameof(IsQuality));
 
     private void OnEdited()
     {
