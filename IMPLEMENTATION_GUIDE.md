@@ -370,6 +370,147 @@ DXGI interop lives in a separate `AetheriumForge.Native` project that uses `Libr
 
 ---
 
+## 9a. Output quality (Q1–Q3)
+
+A measurement study on 2026-12-01 compared the output against vanilla on the reference GTX 1080, using the textures hay01, whroughcap, coffin01, doll_d and _byohstraw01. It found that realesrgan-x4plus works against us:
+
+- It darkens textures by about 4 %.
+- Local contrast drops to 0.82 of vanilla.
+- It flattens fine normal-map bumps.
+- At normal viewing distance the game shows a mip at about vanilla size. That mip keeps only 0.55 of vanilla's detail.
+
+Extra resolution is visible only within about 1 m of a surface. Q1–Q3 fix this. They are planned on `feature/quality` and run as parallel sessions, one PR each into `feature/quality`.
+
+### Quality metrics (shared, owned by Q2)
+
+All metrics are computed on luma, `0.2126 R + 0.7152 G + 0.0722 B`, on 0–1 floats. `V` is vanilla level 0 and `T` is the output level 0.
+
+| Metric | Definition | Target |
+|---|---|---|
+| Luma shift | `100 × (mean(luma T) / mean(luma V) − 1)` | within ±0.5 % |
+| Local contrast | `T` Lanczos-resized to the vanilla size; mean local std (7×7 box) ÷ the same for `V` | ≥ 0.95 |
+| Detail ÷ Lanczos | Laplacian variance at the vanilla size, inside 4×4 blocks only (so DXT block edges don't count): output ÷ a plain Lanczos upscale-then-downscale of `V` | ≥ 1.0 |
+| At distance | `T` box-halved down to the vanilla size (mip emulation); Laplacian variance ÷ `V`'s | ≥ 0.98 after Q3 (0.55 today) |
+| SSIM | Gaussian-window SSIM (σ 1.5) of `T` at the vanilla size against `V` | ≥ 0.98 |
+| Block grid | Mean horizontal gradient on source 4×4 block boundaries ÷ the gradient one source pixel inside | ≤ 1.2; higher means DXT staircase artefacts were sharpened |
+| New detail | Share of spectral power above the source Nyquist | reported, no target |
+
+- **Where it lives:** `AetheriumForge.Core` `Imaging/Quality/QualityMetrics`.
+- **Dev CLI:** `aetherium-forge quality <project> [--texture <path>]...` decodes the vanilla copy and the finished output and prints the table. It defaults to the five reference textures.
+- **Unit tests** use synthetic images only. Vanilla textures are Bethesda's and never go into the repository. Acceptance numbers come from the CLI on the reference PC.
+
+### Q1: model swap and GPU robustness
+
+**Model catalogue, `models-v2`.** Published assets are never replaced, so this is a new release.
+
+| Model | Role | Licence |
+|---|---|---|
+| realesr-general-x4v3 (+ fp16) | diffuse default (fast) | BSD-3-Clause |
+| 4xTextureDAT2_otf | diffuse "Quality" option (close-range groups) | CC-BY-4.0: attribution in `THIRD-PARTY-NOTICES.md`, the sidecar and the release notes |
+| 4x-Normal-RG0-BC1 | normal maps | CC0 |
+
+- **realesrgan-x4plus is withdrawn.** It is not in `models-v2`.
+  - Once `models-v2` is published and the app reads it, delete the `models-v1` release and its tag. The user approved this on 2026-12-02; there is no app release yet that depends on v1.
+  - The fallback URL in §9 changes to `models-v2`.
+- Convert with `tools/convert_model.py --validate` (opset 17, dynamic H/W). Publish FP16 only where it validates and is faster on the GTX 1080.
+- `models.json` stays at `schemaVersion` 1 and gains an optional `qualityTier` (`fast`/`quality`).
+
+**Defaults and rules**
+
+- New projects use `realesr-general-x4v3` for colour kinds in every group.
+- Rules gain a per-group `normalModel` (default `normal-rg0-bc1`). When it is missing, it falls back to `model`.
+- The Clutter default `normalStrength` goes from 1.4 to 1.0.
+- Style gets a per-group **Quality** toggle (diffuse model → TextureDAT2). The Live Estimate shows its time cost: on the GTX 1080 the full diffuse queue takes about 49 h, against about 1.5 h.
+- §9 step 6: both tiers recommend general-x4v3.
+- **Projects that reference x4plus:** on open, offer once to "Switch to the new default models". On confirm, finished jobs re-queue through the "Apply to finished textures?" flow.
+- An installed x4plus is listed under Settings → Models as "withdrawn", with a Delete button. It is never offered for new groups.
+
+**Normal-RG0-BC1:** use the model's R and G, set `B = sqrt(max(0, 1 − x² − y²))`, then apply the normal strength (§10 step 6). Alpha (specular) stays bicubic.
+
+**Tile calibration by time (§9 step 4)**
+
+- Grow the tile while the peak memory stays under about 80 % of the budget **and** one tile runs in ≤ 1.0 s (a setting). The Windows TDR watchdog resets the device at 2 s.
+- Store the time per tile in the profile, per model.
+
+**Device-hang recovery:** `887A0006` (DXGI_ERROR_DEVICE_HUNG), `887A0005` (DEVICE_REMOVED) and `887A0007` (DEVICE_RESET).
+
+- Dispose the session, wait about 2 s and recreate it. Halve the tile and retry the same texture.
+- Save the smaller tile to the profile and log the adapter, model, tile and texture.
+- After 3 hangs on one texture the job becomes `Failed` ("GPU hang") and the run continues.
+
+**Done when:**
+
+- a fresh project on the GTX 1080 defaults to general-x4v3 + Normal-RG0-BC1;
+- TextureDAT2 calibrates to a tile that never trips TDR on the reference textures;
+- an injected hang (a fake `IUpscaler`) retries at a smaller tile and the run finishes;
+- `models-v2` is published, `models-v1` is deleted, and the app downloads, verifies and loads all three models.
+
+### Q2: frequency-split merge (the new meaning of AI strength)
+
+This runs after the upscale and before the resize, at the model's output size.
+
+1. Take the model output `C` and `L` = the Lanczos upscale of the source to the same size.
+2. The radial frequency `r` is normalised to the source Nyquist, `max(|fx|/(w_src/2), |fy|/(h_src/2))`.
+3. `H` is a raised-cosine low-pass: 1 for `r ≤ 0.6`, 0 for `r ≥ 1.0`.
+4. `out = H·(a·L + (1−a)·C) + (1−H)·(s·C + (1−s)·L)`, where:
+   - `a` = **sourceAnchor**, "Keep original colour & tone", 0–1, default 1;
+   - `s` = **aiStrength**, now "New detail", 0–1, default 1.
+
+Details:
+
+- Implement it as a per-channel FFT on the padded image, or as an equivalent spatial low-pass pair, whichever is faster within tolerance. Images go up to 8192² at 4× of 2048.
+- Normal maps: apply it to XY before renormalising. Alpha is untouched.
+- The neutral look is now `a = 1, s = 1`, which no longer means plain model output.
+  - The look hash of every colour and normal job changes.
+  - Finished jobs re-queue only through the confirm flow.
+- The §8 order becomes: upscale → **frequency merge** → resize → sharpen → colour grading → normal strength → specular scale → merge alpha → encode.
+- The Style 2D and 3D previews render the same stage.
+- Q2 also delivers the quality metrics and the `quality` CLI command.
+
+**Done when:** on the reference textures, the luma shift is within ±0.5 %, local contrast is ≥ 0.95, detail ÷ Lanczos is ≥ 1.0 and SSIM is ≥ 0.98. The stage costs ≤ 15 % of the general-x4v3 upscale time.
+
+### Q3: mip splice
+
+The encode stage stops using `texconv -m 0` and builds the mip chain itself.
+
+**Levels larger than the source**
+
+- Box-downsample the processed image: in linear light for colour kinds, and renormalised vectors for normals.
+- Alpha-tested textures use coverage-preserving alpha scaling.
+
+**Levels at or below the source size**
+
+- Use the decoded vanilla mip chain. Generate from vanilla level 0 when vanilla has no mips.
+- Keep this source pluggable: Q6 (a 1× restoration pass) will feed a cleaned-up vanilla image here.
+
+**Encoding**
+
+- Encode with BC7 and assemble one DDS with the full chain. Prefer a single texconv call on an uncompressed DDS that already has its mips. Otherwise encode level by level and write the DDS in `RawDds`.
+- Follow texconv's layout exactly for non-square textures and for levels below 4×4.
+
+**Setting:** per-group `mipSplice`, shown as "Keep original detail at distance", default on. It is part of the output hash.
+
+**Done when:**
+
+- the at-distance metric is ≥ 0.98 on the reference textures;
+- alpha coverage at every mip is within 2 % of level 0 at the alpha-test threshold;
+- the BC7 encode time is within +20 % of today's;
+- in a live in-game check by the user (Windhelm and the hay bale, close and far), there is no shimmer, no mip pop and no thinning of alpha cutouts.
+
+### After Q1–Q3
+
+- One forge run of the reference set, then a live in-game check, then `feature/quality` → `develop`.
+- Later candidates:
+  - Q4: 2× caps for architecture and landscape, plus wrap-padded tiles;
+  - Q5: 1:1-texel and in-game-distance previews;
+  - Q6: 1× restoration (deblock) at native size;
+  - Q7: specular/gloss masks and surface detail for normal maps;
+  - Q8: height maps for parallax (Community Shaders/ENB, meshes patched by ParallaxGen);
+  - Q9: PBR material sets.
+
+
+---
+
 ## 10. Per-texture processing (reference: prototype `run.py`)
 
 1. **Extract** the DDS from its archive → `work\src\...`.
@@ -547,6 +688,9 @@ The app follows the workflow, not the build order. The left rail is a **stepper*
 | M5b | UI redesign (§14 Structure), in three phases after the M4/M5 merge: **A** design system, rail stepper, run and unsaved-changes guards; **B** Style workspace (Rules + Compare) and Forge workspace (Run + Queue + pre-flight); **C** accessibility, keyboard, wording, first-run walkthrough | A first-time user goes from launch to a running forge without leaving the stepper or hitting a dead end. No hex colours in views. Every icon button has an accessible name. |
 | M6 | Packaging: BSA/ESL/FOMOD/zip | The mod installs in Vortex, the game loads it, and xEdit opens the plugins cleanly |
 | M7 | Import from prototype (§12), rescan, settings, polish | The prototype's finished textures aren't redone: after `import`, the prototype's 5 finished textures are `Done` in the project, and a second import skips them as already done |
+| Q1 | Model swap (§9a): `models-v2` (general-x4v3, TextureDAT2, Normal-RG0-BC1), x4plus withdrawn and `models-v1` deleted, per-group `normalModel` and Quality toggle, time-based tile calibration, device-hang recovery | Fresh projects default to the new models; TextureDAT2 never trips TDR; an injected GPU hang retries at a smaller tile and the run finishes |
+| Q2 | Frequency-split merge and quality metrics (§9a), `quality` CLI | Luma shift within ±0.5 %, local contrast ≥ 0.95, detail ÷ Lanczos ≥ 1.0, SSIM ≥ 0.98 on the reference textures |
+| Q3 | Mip splice (§9a): own mip chain, vanilla pixels at and below source size, alpha coverage kept | At-distance detail ≥ 0.98 of vanilla; no shimmer, mip pop or thinning cutouts in game |
 
 ---
 
