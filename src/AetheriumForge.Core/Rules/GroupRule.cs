@@ -36,8 +36,23 @@ public sealed record GroupRule
     /// <summary>Gets the maximum scale factor applied to the source. Defaults to 4.</summary>
     public int MaxFactor { get; init; } = 4;
 
-    /// <summary>Gets the upscaling model identifier, for example <c>realesrgan-x4plus</c>.</summary>
+    /// <summary>Gets the upscaling model identifier for every kind except normal maps, for example <c>realesr-general-x4v3</c>.</summary>
     public required string Model { get; init; }
+
+    /// <summary>
+    /// Gets the upscaling model for tangent-space normal maps (IMPLEMENTATION_GUIDE §9a), for example <c>normal-rg0-bc1</c>, or
+    /// <see langword="null"/> to use <see cref="Model"/> (rules written before Q1 have no <c>normalModel</c>).
+    /// </summary>
+    public string? NormalModel { get; init; }
+
+    /// <summary>
+    /// Returns the model that upscales textures of <paramref name="kind"/>: <see cref="NormalModel"/> for normal maps when it is set,
+    /// otherwise <see cref="Model"/>.
+    /// </summary>
+    /// <param name="kind">The texture kind.</param>
+    /// <returns>The model name.</returns>
+    public string ModelFor(TextureKind kind) =>
+        kind == TextureKind.Normal && !string.IsNullOrWhiteSpace(NormalModel) ? NormalModel : Model;
 
     /// <summary>
     /// Gets the group-level normal-map strength. Defaults to 1.0. Kept as a compatibility alias of <see cref="LookOverrides.NormalStrength"/>:
@@ -82,6 +97,7 @@ public sealed record GroupRule
         && Cap == other.Cap
         && MaxFactor == other.MaxFactor
         && Model == other.Model
+        && NormalModel == other.NormalModel
         && NormalStrength.Equals(other.NormalStrength)
         && Equals(Look, other.Look);
 
@@ -101,6 +117,7 @@ public sealed record GroupRule
         hash.Add(Cap);
         hash.Add(MaxFactor);
         hash.Add(Model);
+        hash.Add(NormalModel);
         hash.Add(NormalStrength);
         hash.Add(Look);
         return hash.ToHashCode();

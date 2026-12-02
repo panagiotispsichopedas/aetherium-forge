@@ -21,7 +21,7 @@ public sealed class ModelsViewModelTests
     }
 
     [Fact]
-    public async Task RefreshAsync_MixedFolder_MapsEveryState()
+    public async Task RefreshAsync_MixedFolder_MapsEveryStateAndWithdrawn()
     {
         // Arrange
         using var fixture = new ModelsPageFixture();
@@ -34,8 +34,21 @@ public sealed class ModelsViewModelTests
 
         // Assert
         Assert.Equal(
-            ["Installed", "Update available", "Available", "Custom"],
+            ["Withdrawn", "Withdrawn", "Available", "Custom"],
             fixture.ViewModel.Models.Select(row => row.StateText));
+    }
+
+    [Fact]
+    public async Task RefreshAsync_WithdrawnModelNotInstalled_CannotBeDownloaded()
+    {
+        // Arrange
+        using var fixture = new ModelsPageFixture();
+
+        // Act
+        await fixture.Ui.RunAsync(() => fixture.ViewModel.RefreshAsync());
+
+        // Assert
+        Assert.Equal((false, true, true), (fixture.Row(ModelsPageFixture.X4Plus).CanDownload, fixture.Row(ModelsPageFixture.X4Plus).IsWithdrawn, fixture.Row(ModelsPageFixture.General).CanDownload));
     }
 
     [Fact]
@@ -353,7 +366,7 @@ public sealed class ModelsViewModelTests
     }
 
     [Theory]
-    [InlineData(8UL, false, GpuTier.Standard, ModelsPageFixture.X4Plus, 2)]
+    [InlineData(8UL, false, GpuTier.Standard, ModelsPageFixture.General, 1)]
     [InlineData(2UL, false, GpuTier.Low, ModelsPageFixture.General, 1)]
     [InlineData(0UL, true, GpuTier.Low, ModelsPageFixture.General, 1)]
     public async Task RunFirstRunCheckAsync_NoModelsInstalled_RecommendsFamilyForTier(ulong dedicatedGiB, bool integrated, GpuTier tier, string family, int variants)
@@ -407,13 +420,12 @@ public sealed class ModelsViewModelTests
 
         // Act
         await fixture.Ui.RunAsync(() => fixture.ViewModel.RunFirstRunCheckAsync());
-        await WaitForDownloadAsync(fixture, ModelsPageFixture.X4Plus);
-        await WaitForDownloadAsync(fixture, ModelsPageFixture.X4PlusFp16);
+        await WaitForDownloadAsync(fixture, ModelsPageFixture.General);
 
-        // Assert
+        // Assert (both tiers recommend general-x4v3 since §9a; the withdrawn x4plus is never downloaded)
         Assert.Equal(
-            (ModelState.Installed, ModelState.Installed, ModelState.NotInstalled, 0, ModelsPageFixture.X4Plus),
-            (fixture.Row(ModelsPageFixture.X4Plus).State, fixture.Row(ModelsPageFixture.X4PlusFp16).State, fixture.Row(ModelsPageFixture.General).State, fixture.Dialogs.DownloadConfirmations.Count, string.Join(',', fixture.Dialogs.CalibrationOffers)));
+            (ModelState.Installed, ModelState.NotInstalled, ModelState.NotInstalled, 0, ModelsPageFixture.General),
+            (fixture.Row(ModelsPageFixture.General).State, fixture.Row(ModelsPageFixture.X4Plus).State, fixture.Row(ModelsPageFixture.X4PlusFp16).State, fixture.Dialogs.DownloadConfirmations.Count, string.Join(',', fixture.Dialogs.CalibrationOffers)));
     }
 
     [Fact]

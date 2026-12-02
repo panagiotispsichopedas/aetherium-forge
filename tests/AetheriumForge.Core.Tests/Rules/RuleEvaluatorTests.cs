@@ -16,7 +16,7 @@ public sealed class RuleEvaluatorTests
         TextureDecision decision = _defaultEvaluator.Evaluate(@"textures\clutter\bucket01.dds", Header(512, 512));
 
         // Assert
-        Assert.Equal(new TextureDecision(SkipReason.None, TextureKind.Diffuse, "Clutter", 2048, 2048, "realesrgan-x4plus", 1.4, LookSettings.Neutral with { NormalStrength = 1.4 }), decision);
+        Assert.Equal(new TextureDecision(SkipReason.None, TextureKind.Diffuse, "Clutter", 2048, 2048, "realesr-general-x4v3", 1.0, LookSettings.Neutral), decision);
     }
 
     [Fact]
@@ -26,7 +26,7 @@ public sealed class RuleEvaluatorTests
         TextureDecision decision = _defaultEvaluator.Evaluate(@"textures\magic\runes\rune01_n.dds", Header(1024, 1024));
 
         // Assert
-        Assert.Equal(new TextureDecision(SkipReason.None, TextureKind.Normal, "Large", 4096, 4096, "realesrgan-x4plus", 1.0, LookSettings.Neutral), decision);
+        Assert.Equal(new TextureDecision(SkipReason.None, TextureKind.Normal, "Large", 4096, 4096, "normal-rg0-bc1", 1.0, LookSettings.Neutral), decision);
     }
 
     [Theory]
@@ -64,7 +64,11 @@ public sealed class RuleEvaluatorTests
     public void Evaluate_GlobalLook_IsResolvedIntoDecision()
     {
         // Arrange
-        var rules = ForgeRules.Default with { Look = new LookOverrides { Saturation = 1.3, NormalStrength = 2.0 } };
+        var rules = ForgeRules.Default with
+        {
+            Look = new LookOverrides { Saturation = 1.3, NormalStrength = 2.0 },
+            Groups = [.. ForgeRules.Default.Groups.Select(g => g.Name == "Clutter" ? g with { Look = new LookOverrides { NormalStrength = 1.4 } } : g)],
+        };
 
         // Act
         TextureDecision decision = new RuleEvaluator(rules).Evaluate(@"textures\clutter\bucket01_n.dds", Header(512, 512));

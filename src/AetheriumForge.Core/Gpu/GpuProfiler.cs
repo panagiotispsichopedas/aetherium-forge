@@ -32,8 +32,11 @@ public sealed partial class GpuProfiler
     /// <summary>The compact model family recommended for <see cref="GpuTier.Low"/>.</summary>
     public const string LowTierModelFamily = "realesr-general-x4v3";
 
-    /// <summary>The model family recommended for <see cref="GpuTier.Standard"/>.</summary>
-    public const string StandardTierModelFamily = "realesrgan-x4plus";
+    /// <summary>
+    /// The model family recommended for <see cref="GpuTier.Standard"/>. Since §9a both tiers recommend general-x4v3: realesrgan-x4plus is
+    /// withdrawn, and 4xTextureDAT2_otf is an opt-in Quality model (about 30 times slower).
+    /// </summary>
+    public const string StandardTierModelFamily = "realesr-general-x4v3";
 
     /// <summary>Dedicated video memory below which a discrete adapter is <see cref="GpuTier.Low"/>: 4 GiB.</summary>
     public const ulong LowTierMemoryThreshold = 4UL * 1024 * 1024 * 1024;
@@ -56,7 +59,6 @@ public sealed partial class GpuProfiler
     private const int TileGranularity = 64;
 
     private static readonly string[] _precisionSuffixes = ["-fp16", "_fp16", ".fp16", "-fp32", "_fp32", ".fp32"];
-    private static readonly string[] _deviceRemovedMarkers = ["887A0005", "887A0006", "DXGI_ERROR_DEVICE_REMOVED", "DXGI_ERROR_DEVICE_HUNG"];
 
     private readonly IGpuAdapterProvider _adapterProvider;
     private readonly Func<ModelInfo, OnnxRunnerOptions, IModelRunner> _runnerFactory;
@@ -288,17 +290,26 @@ public sealed partial class GpuProfiler
     /// </summary>
     /// <param name="exception">The exception to inspect, including inner exceptions.</param>
     /// <returns><see langword="true"/> for device removal.</returns>
-    internal static bool IsDeviceRemoved(Exception exception)
+    internal static bool IsDeviceRemoved(Exception exception) => DeviceLostErrors.IsDeviceLost(exception);
+
+    /// <summary>
+    /// Returns the largest tile whose run is predicted to take at most <see cref="CalibrationOptions.TileTimeSafety"/> ×
+    /// <see cref="CalibrationOptions.MaxTileTime"/> at <paramref name="secondsPerInputPixel"/> (IMPLEMENTATION_GUIDE §9a).
+    /// </summary>
+    /// <param name="secondsPerInputPixel">Measured seconds per model input pixel (tile plus overlap).</param>
+    /// <param name="options">The options.</param>
+    /// <returns>A tile size within the option bounds, a multiple of 64 when possible; the maximum when no time was measured.</returns>
+    internal static int TimeSafeTileSize(double secondsPerInputPixel, CalibrationOptions options)
     {
-        for (var current = exception; current is not null; current = current.InnerException)
+        if (!(secondsPerInputPixel > 0) || double.IsInfinity(secondsPerInputPixel))
         {
-            if (_deviceRemovedMarkers.Any(marker => current.Message.Contains(marker, StringComparison.OrdinalIgnoreCase)))
-            {
-                return true;
-            }
+            return options.MaxTileSize;
         }
 
-        return false;
+        var side = Math.Sqrt(options.MaxTileTime.TotalSeconds * options.TileTimeSafety / secondsPerInputPixel);
+        var core = side - (2.0 * options.Overlap);
+        var tile = core >= options.MaxTileSize ? options.MaxTileSize : (int)Math.Max(0, core);
+        return Math.Clamp(AlignDown(tile, options.MinTileSize), options.MinTileSize, options.MaxTileSize);
     }
 
     private static int AlignDown(int value, int minimum) => value >= TileGranularity ? value / TileGranularity * TileGranularity : Math.Max(value, minimum);
@@ -346,6 +357,14 @@ public sealed partial class GpuProfiler
         var reference = ChoosePrecision(run, fp32, fp16, estimate);
         var precision = string.Equals(reference.Model.Precision, Fp16, StringComparison.OrdinalIgnoreCase) ? Fp16 : Fp32;
 
+        // §9a: never start the tile search above the size the reference speed predicts to fit the per-tile time limit.
+        var timeSafe = TimeSafeTileSize(reference.SecondsPerInputPixel, options);
+        if (timeSafe < estimate)
+        {
+            LogTimeCapsEstimate(_logger, estimate, timeSafe, options.MaxTileTime.TotalSeconds);
+            estimate = Math.Max(timeSafe, options.MinTileSize);
+        }
+
         var (runner, tileSize, warmRuns) = FindTileSize(run, reference, estimate);
         double secondsPerTile;
         using (runner)
@@ -353,6 +372,11 @@ public sealed partial class GpuProfiler
             var warmups = Math.Max(0, options.WarmupRuns - warmRuns);
             var input = CreateInput(tileSize + (2 * options.Overlap));
             secondsPerTile = Benchmark(run, runner, input, warmups, ThroughputStep);
+        }
+
+        if (secondsPerTile > options.MaxTileTime.TotalSeconds)
+        {
+            LogTileOverTimeLimit(_logger, family, tileSize, secondsPerTile, options.MaxTileTime.TotalSeconds);
         }
 
         var secondsPerMegapixel = secondsPerTile / ((double)tileSize * tileSize / 1_000_000d);
@@ -373,6 +397,7 @@ public sealed partial class GpuProfiler
             VendorId = adapter.VendorId,
             DeviceId = adapter.DeviceId,
             IsProvisional = reference.Provisional,
+            SecondsPerTile = secondsPerTile,
         };
 
         var totalSeconds = run.Elapsed(_timeProvider).TotalSeconds;
@@ -395,11 +420,23 @@ public sealed partial class GpuProfiler
                 {
                     var only = fp32 ?? fp16!;
                     var seconds = BenchmarkModel(run, CreateRunner(run, only), input);
+                    if (SlowerThanTileLimit(run, tile, seconds, pixels) is { } smaller)
+                    {
+                        tile = smaller;
+                        continue;
+                    }
+
                     LogReference(_logger, tile, only.Precision, seconds * 1000);
                     return new Reference(only, tile, seconds / pixels, Provisional: false);
                 }
 
                 var fp32Seconds = BenchmarkModel(run, CreateRunner(run, fp32), input);
+                if (SlowerThanTileLimit(run, tile, fp32Seconds, pixels) is { } fp32Smaller)
+                {
+                    tile = fp32Smaller;
+                    continue;
+                }
+
                 IModelRunner fp16Runner;
                 try
                 {
@@ -433,6 +470,23 @@ public sealed partial class GpuProfiler
         }
     }
 
+    /// <summary>
+    /// Returns a smaller reference tile when a benchmark at <paramref name="tile"/> ran longer than <see cref="CalibrationOptions.MaxTileTime"/>
+    /// (§9a), or <see langword="null"/> when it is within the limit or already at the minimum.
+    /// </summary>
+    private int? SlowerThanTileLimit(CalibrationRun run, int tile, double seconds, double pixels)
+    {
+        var options = run.Options;
+        if (seconds <= options.MaxTileTime.TotalSeconds || tile <= options.MinTileSize)
+        {
+            return null;
+        }
+
+        var smaller = Math.Min(TimeSafeTileSize(seconds / pixels, options), Math.Max(options.MinTileSize, AlignDown(tile / 2, options.MinTileSize)));
+        LogReferenceOverTimeLimit(_logger, tile, seconds * 1000, options.MaxTileTime.TotalSeconds, smaller);
+        return smaller;
+    }
+
     private IModelRunner CreateRunner(CalibrationRun run, ModelInfo model)
     {
         run.CancellationToken.ThrowIfCancellationRequested();
@@ -455,8 +509,17 @@ public sealed partial class GpuProfiler
         for (var i = 0; i < warmups; i++)
         {
             run.CancellationToken.ThrowIfCancellationRequested();
+            var warmupStarted = _timeProvider.GetTimestamp();
             runner.Run(input);
+            var warmup = _timeProvider.GetElapsedTime(warmupStarted);
             run.Report(step, ++done, total);
+
+            // §9a: stop at once when a run is far over the per-tile limit (a first run also compiles shaders, so it gets twice the
+            // limit); every further run at this size risks the watchdog. The caller sees a time over the limit and shrinks the tile.
+            if (warmup > (i == 0 ? options.MaxTileTime * 2 : options.MaxTileTime))
+            {
+                return warmup.TotalSeconds;
+            }
         }
 
         var elapsed = TimeSpan.Zero;
@@ -535,6 +598,14 @@ public sealed partial class GpuProfiler
                     // Growing costs a new runner (load and warm-up), the probe, and the throughput runs (warm-ups after the probe and at
                     // least one timed run) at the next size, each about duration × (input area ratio).
                     var ratio = Math.Pow((next + (2.0 * options.Overlap)) / (fit + (2.0 * options.Overlap)), 2);
+
+                    // §9a: a tile predicted to run past the safe share of the time limit is not tried (a run past ~2 s resets the device).
+                    if (fitDuration.TotalSeconds * ratio > options.MaxTileTime.TotalSeconds * options.TileTimeSafety)
+                    {
+                        LogTileSearchTimeLimit(_logger, fit, next, fitDuration.TotalSeconds * ratio, options.MaxTileTime.TotalSeconds);
+                        break;
+                    }
+
                     var predicted = setupDuration + (fitDuration * ratio * (Math.Max(1, options.WarmupRuns) + 1));
                     if (run.Elapsed(_timeProvider) + predicted > options.TimeBudget)
                     {
@@ -544,6 +615,13 @@ public sealed partial class GpuProfiler
                 }
 
                 tile = next;
+            }
+
+            if (largestFit is null && lastFailure == ProbeOutcome.OverTime && smallestFailure == options.MinTileSize)
+            {
+                // Even the smallest tile runs longer than the limit: use it (smaller tiles are the only protection left) and warn.
+                largestFit = options.MinTileSize;
+                LogMinimumTileOverTime(_logger, options.MinTileSize, options.MaxTileTime.TotalSeconds);
             }
 
             if (largestFit is not { } chosen)
@@ -668,7 +746,9 @@ public sealed partial class GpuProfiler
         }
 
         var memory = used is null ? "video memory not reported" : "peak within the allowance";
-        if (Slowdown(run, tile, duration, reference) is not { } first || first <= options.MaxProbeSlowdown)
+        var firstOverTime = duration > options.MaxTileTime;
+        var firstSlowdown = Slowdown(run, tile, duration, reference);
+        if (!firstOverTime && (firstSlowdown is not { } first || first <= options.MaxProbeSlowdown))
         {
             LogProbeTrace(_logger, tile, baselineMiB, peakMiB, usedMiB, allowanceMiB, duration.TotalMilliseconds, ProbeOutcome.Fits, memory);
             return new ProbeResult(ProbeOutcome.Fits, duration, 1);
@@ -690,8 +770,16 @@ public sealed partial class GpuProfiler
         }
 
         var warmDuration = _timeProvider.GetElapsedTime(warmStarted);
+        if (warmDuration > options.MaxTileTime)
+        {
+            LogProbeTrace(
+                _logger, tile, baselineMiB, peakMiB, usedMiB, allowanceMiB, warmDuration.TotalMilliseconds, ProbeOutcome.OverTime,
+                "warm run over the per-tile time limit");
+            return new ProbeResult(ProbeOutcome.OverTime, warmDuration, 2);
+        }
+
         var warm = Slowdown(run, tile, warmDuration, reference) ?? 0;
-        var detail = $"{memory}; first run {first:0.00}× and warm run {warm:0.00}× slower per pixel than the reference (limit {options.MaxProbeSlowdown:0.00}×)";
+        var detail = $"{memory}; first run {firstSlowdown ?? 0:0.00}× and warm run {warm:0.00}× slower per pixel than the reference (limit {options.MaxProbeSlowdown:0.00}×)";
         if (warm > options.MaxProbeSlowdown)
         {
             LogProbeTooSlow(_logger, tile, warm, options.MaxProbeSlowdown);
@@ -751,6 +839,21 @@ public sealed partial class GpuProfiler
     [LoggerMessage(EventId = 16, Level = LogLevel.Information, Message = "Reference benchmark at tile {Tile} ({Precision}): {Ms:F1} ms")]
     private static partial void LogReference(ILogger logger, int tile, string precision, double ms);
 
+    [LoggerMessage(EventId = 18, Level = LogLevel.Information, Message = "First tile {Estimate} capped at {Tile} by the {Limit:0.##} s per-tile time limit")]
+    private static partial void LogTimeCapsEstimate(ILogger logger, int estimate, int tile, double limit);
+
+    [LoggerMessage(EventId = 19, Level = LogLevel.Information, Message = "Reference benchmark at tile {Tile} took {Ms:F0} ms per run, over the {Limit:0.##} s tile limit; retrying at {Smaller}")]
+    private static partial void LogReferenceOverTimeLimit(ILogger logger, int tile, double ms, double limit, int smaller);
+
+    [LoggerMessage(EventId = 20, Level = LogLevel.Information, Message = "Tile search stops at {Tile}: {Next} is predicted to take {Seconds:F2} s per tile (limit {Limit:0.##} s)")]
+    private static partial void LogTileSearchTimeLimit(ILogger logger, int tile, int next, double seconds, double limit);
+
+    [LoggerMessage(EventId = 21, Level = LogLevel.Warning, Message = "Even the smallest tile ({Tile}) runs longer than {Limit:0.##} s; using it anyway")]
+    private static partial void LogMinimumTileOverTime(ILogger logger, int tile, double limit);
+
+    [LoggerMessage(EventId = 22, Level = LogLevel.Warning, Message = "{Family}: tile {Tile} takes {Seconds:F2} s, over the {Limit:0.##} s tile limit")]
+    private static partial void LogTileOverTimeLimit(ILogger logger, string family, int tile, double seconds, double limit);
+
     [LoggerMessage(EventId = 17, Level = LogLevel.Information, Message = "Tile {Tile}: warm run {Slowdown:F2}× slower per pixel than the reference (limit {Limit:F2}×); treating it as too big")]
     private static partial void LogProbeTooSlow(ILogger logger, int tile, double slowdown, double limit);
 
@@ -760,6 +863,7 @@ public sealed partial class GpuProfiler
         OutOfMemory,
         OverBudget,
         TooSlow,
+        OverTime,
     }
 
     private sealed record CalibrationRun(

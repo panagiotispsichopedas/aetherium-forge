@@ -34,6 +34,17 @@ public sealed record GpuProfile(
     string RecommendedModelFamily,
     DateTimeOffset CalibratedAt)
 {
+    /// <summary>
+    /// Gets the measured seconds one tile of <see cref="TileSize"/> (plus overlap) takes, or <see langword="null"/> for profiles calibrated
+    /// before the time limit existed (IMPLEMENTATION_GUIDE §9a). It stays below <see cref="CalibrationOptions.MaxTileTime"/>.
+    /// </summary>
+    public double? SecondsPerTile { get; init; }
+
+    /// <summary>
+    /// Gets a value indicating whether <see cref="TileSize"/> was lowered at run time after the GPU hung (§9a, device-hang recovery).
+    /// </summary>
+    public bool ReducedAfterHang { get; init; }
+
     /// <summary>Gets the PCI vendor id of the adapter; part of the LUID-independent store key.</summary>
     public int VendorId { get; init; }
 

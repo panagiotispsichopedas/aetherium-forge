@@ -47,4 +47,14 @@ internal sealed record InstalledModelSidecar(
     long? Size,
     DateTime? LastWriteTimeUtc,
     string? Tier,
-    string? Family);
+    string? Family)
+{
+    /// <summary>Gets the normal-map channel encoding (<c>rg0</c>) copied from the manifest; read by <see cref="Imaging.ModelCatalog"/>.</summary>
+    public string? NormalEncoding { get; init; }
+
+    /// <summary>Gets the quality tier copied from the manifest; read by <see cref="Imaging.ModelCatalog"/>.</summary>
+    public string? QualityTier { get; init; }
+
+    /// <summary>Gets the attribution line copied from the manifest (CC-BY licences).</summary>
+    public string? Attribution { get; init; }
+}

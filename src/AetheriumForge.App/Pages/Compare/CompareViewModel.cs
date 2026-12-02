@@ -5,6 +5,7 @@ using AetheriumForge.Core.Imaging;
 using AetheriumForge.Core.Jobs;
 using AetheriumForge.Core.Pipeline;
 using AetheriumForge.Core.Rules;
+using AetheriumForge.Core.Textures;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Microsoft.Extensions.Logging;
@@ -61,6 +62,7 @@ public sealed partial class CompareViewModel : ObservableObject, IUnsavedChanges
     private PreviewRender? _render;
     private LookOverrides? _renderedOverrides;
     private ForgeRules? _rules;
+    private string? _groupNormalModel;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="CompareViewModel"/> class.
@@ -891,7 +893,7 @@ public sealed partial class CompareViewModel : ObservableObject, IUnsavedChanges
         if (value is not null)
         {
             Look.Kind = value.Kind;
-            Look.UsesModel = value.ToRequest(SelectedModel).UsesModel;
+            Look.UsesModel = value.ToRequest(ModelFor(value)).UsesModel;
         }
 
         _ = LoadSelectedAsync();
@@ -1010,9 +1012,17 @@ public sealed partial class CompareViewModel : ObservableObject, IUnsavedChanges
     private void LoadGroupModel()
     {
         var group = _rules?.Groups.FirstOrDefault(rule => string.Equals(rule.Name, SelectedGroup, StringComparison.OrdinalIgnoreCase));
+        _groupNormalModel = group?.NormalModel;
         GroupModel = group?.Model;
         SelectedModel = group?.Model;
     }
+
+    /// <summary>
+    /// Gets the model that previews <paramref name="sample"/>: the group's normal model for a normal map while the user previews the
+    /// group's own model (§9a), else <see cref="SelectedModel"/>.
+    /// </summary>
+    private string? ModelFor(CompareSampleViewModel sample) =>
+        sample.Kind == TextureKind.Normal && !IsModelDifferentFromGroup && !string.IsNullOrWhiteSpace(_groupNormalModel) ? _groupNormalModel : SelectedModel;
 
     private async Task LoadLayerAsync(LookScope scope)
     {
@@ -1046,7 +1056,7 @@ public sealed partial class CompareViewModel : ObservableObject, IUnsavedChanges
             {
                 var source = await _engine.GetSourceAsync(item.Job.Path, item.Job.Archive, CancellationToken.None);
                 item.Thumbnail = await Task.Run(() => MakeThumbnail(source));
-                item.IsCached = _engine.IsCached(item.ToRequest(SelectedModel));
+                item.IsCached = _engine.IsCached(item.ToRequest(ModelFor(item)));
             }
             catch (Exception ex) when (ex is IOException or InvalidOperationException or InvalidDataException or TexconvException)
             {
@@ -1072,7 +1082,7 @@ public sealed partial class CompareViewModel : ObservableObject, IUnsavedChanges
 
         var cancellation = new CancellationTokenSource();
         _loadCancellation = cancellation;
-        var request = item.ToRequest(SelectedModel);
+        var request = item.ToRequest(ModelFor(item));
         (TargetWidth, TargetHeight) = (request.TargetWidth, request.TargetHeight);
         Look.Kind = item.Kind;
         Look.UsesModel = request.UsesModel;

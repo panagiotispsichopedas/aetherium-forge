@@ -18,8 +18,14 @@ public sealed record ForgeRules
     /// <summary>The default minimum source max dimension.</summary>
     public const int DefaultMinSource = 128;
 
-    /// <summary>The model every default group uses.</summary>
-    public const string DefaultModel = "realesrgan-x4plus";
+    /// <summary>The model every default group uses for colour and data kinds (IMPLEMENTATION_GUIDE §9a): the fast general-x4v3.</summary>
+    public const string DefaultModel = "realesr-general-x4v3";
+
+    /// <summary>The model every default group uses for tangent-space normal maps (§9a).</summary>
+    public const string DefaultNormalModel = "normal-rg0-bc1";
+
+    /// <summary>The "Quality" model a group's colour kinds switch to (§9a, Style → Quality): 4xTextureDAT2_otf.</summary>
+    public const string QualityModel = "texturedat2";
 
     /// <summary>Gets the folders excluded by default (character actors, interface, LOD, terrain, effects, cube maps, DynDOLOD, tests).</summary>
     public static IReadOnlyList<string> DefaultExcludedFolders { get; } =
@@ -37,9 +43,9 @@ public sealed record ForgeRules
 
     /// <summary>
     /// Gets the default rules (§8 "Default groups"): Armor, Weapons, Clothes, Creatures, Architecture, Landscape, Clutter and the catch-all
-    /// Large, in that order. All use <see cref="DefaultModel"/> with max factor 4 and cap 4096, except Clutter (cap 2048, relief 1.4).
-    /// Every group has a neutral look except Clutter, whose look sets only the normal strength. Minimum source 128, default excluded
-    /// folders, no global look.
+    /// Large, in that order. All use <see cref="DefaultModel"/> (normal maps <see cref="DefaultNormalModel"/>) with max factor 4 and
+    /// cap 4096, except Clutter (cap 2048). Every group has a neutral look (Clutter's relief went from 1.4 to 1.0 in §9a: Normal-RG0-BC1
+    /// keeps more slope than x4plus did). Minimum source 128, default excluded folders, no global look.
     /// </summary>
     public static ForgeRules Default { get; } = new()
     {
@@ -51,7 +57,7 @@ public sealed record ForgeRules
             DefaultGroup("Creatures", @"textures\actors\*"),
             DefaultGroup("Architecture", @"*\architecture\*", @"*\dungeons\*"),
             DefaultGroup("Landscape", @"*\landscape\*", @"*\plants\*", @"*\trees\*"),
-            DefaultGroup("Clutter", @"*\clutter\*") with { Cap = 2048, NormalStrength = 1.4, Look = new LookOverrides { NormalStrength = 1.4 } },
+            DefaultGroup("Clutter", @"*\clutter\*") with { Cap = 2048 },
             DefaultGroup("Large", "*"),
         ],
         MinSource = DefaultMinSource,
@@ -180,7 +186,7 @@ public sealed record ForgeRules
     }
 
     private static GroupRule DefaultGroup(string name, params string[] match) =>
-        new() { Name = name, Match = match, Cap = 4096, MaxFactor = 4, Model = DefaultModel };
+        new() { Name = name, Match = match, Cap = 4096, MaxFactor = 4, Model = DefaultModel, NormalModel = DefaultNormalModel };
 
     /// <summary>Determines whether two rule sets have equal values, comparing lists element by element.</summary>
     /// <param name="other">The rule set to compare with.</param>
@@ -234,6 +240,11 @@ public sealed record ForgeRules
             if (string.IsNullOrWhiteSpace(group.Model))
             {
                 throw new JsonException($"{label}: 'model' is required.");
+            }
+
+            if (group.NormalModel is not null && string.IsNullOrWhiteSpace(group.NormalModel))
+            {
+                throw new JsonException($"{label}: 'normalModel' must not be empty; omit it to use 'model'.");
             }
 
             if (group.Match is null || group.Match.Count == 0 || group.Match.Any(string.IsNullOrWhiteSpace))

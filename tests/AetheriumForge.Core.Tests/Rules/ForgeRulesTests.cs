@@ -36,7 +36,7 @@ public sealed class ForgeRulesTests
 
         // Assert
         Assert.All(others, g => Assert.True(
-            g.Look is null && g.NormalStrength == 1.0 && g.Cap == 4096 && g.MaxFactor == 4 && g.Model == "realesrgan-x4plus",
+            g.Look is null && g.NormalStrength == 1.0 && g.Cap == 4096 && g.MaxFactor == 4 && g.Model == "realesr-general-x4v3" && g.NormalModel == "normal-rg0-bc1",
             g.Name));
     }
 
@@ -56,8 +56,7 @@ public sealed class ForgeRulesTests
         // Arrange
         var expected = new GroupRule
         {
-            Name = "Clutter", Match = [@"*\clutter\*"], Cap = 2048, MaxFactor = 4, Model = "realesrgan-x4plus", NormalStrength = 1.4,
-            Look = new LookOverrides { NormalStrength = 1.4 },
+            Name = "Clutter", Match = [@"*\clutter\*"], Cap = 2048, MaxFactor = 4, Model = "realesr-general-x4v3", NormalModel = "normal-rg0-bc1",
         };
 
         // Act
@@ -113,7 +112,7 @@ public sealed class ForgeRulesTests
         using JsonDocument doc = JsonDocument.Parse(json);
         JsonElement clutter = doc.RootElement.GetProperty("groups")[6];
         Assert.True(doc.RootElement.TryGetProperty("minSource", out _) && doc.RootElement.TryGetProperty("exclude", out _)
-            && clutter.TryGetProperty("maxFactor", out _) && clutter.GetProperty("look").TryGetProperty("normalStrength", out _) && !clutter.TryGetProperty("kinds", out _));
+            && clutter.TryGetProperty("maxFactor", out _) && clutter.TryGetProperty("normalModel", out _) && !clutter.TryGetProperty("kinds", out _));
     }
 
     [Fact]

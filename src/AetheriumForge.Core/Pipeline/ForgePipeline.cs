@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Threading.Channels;
 using AetheriumForge.Core.Common;
+using AetheriumForge.Core.Imaging;
 using AetheriumForge.Core.Jobs;
 using AetheriumForge.Core.Rules;
 using AetheriumForge.Core.Textures;
@@ -710,7 +711,8 @@ public sealed partial class ForgePipeline : IForgePipeline
             return;
         }
 
-        if (item.Attempt < _options.MaxAttempts)
+        // A GPU hang already retried the texture on fresh sessions at smaller tiles (§9a); another attempt would hang the device again.
+        if (item.Attempt < _options.MaxAttempts && exception is not GpuHangException)
         {
             LogJobRetry(exception, path, item.Attempt, _options.MaxAttempts, exception.Message);
             run.LastError = $"{path}: {exception.Message}";

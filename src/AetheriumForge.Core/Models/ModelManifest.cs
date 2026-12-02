@@ -243,7 +243,17 @@ public sealed record ManifestModel(
     string? Input,
     string? Output,
     int? Opset,
-    double? MaxAbsDiffVsPyTorch);
+    double? MaxAbsDiffVsPyTorch)
+{
+    /// <summary>Gets the optional quality tier (<c>fast</c> or <c>quality</c>, IMPLEMENTATION_GUIDE §9a); older manifests omit it.</summary>
+    public string? QualityTier { get; init; }
+
+    /// <summary>Gets the optional normal-map channel encoding (<c>rg0</c>, §9a); the downloaded sidecar carries the same value.</summary>
+    public string? NormalEncoding { get; init; }
+
+    /// <summary>Gets the optional attribution line required by the licence (for example CC-BY-4.0).</summary>
+    public string? Attribution { get; init; }
+}
 
 /// <summary>
 /// Where a <see cref="ModelManifest"/> came from.

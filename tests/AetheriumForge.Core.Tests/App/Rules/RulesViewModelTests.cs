@@ -878,4 +878,76 @@ public sealed class RulesViewModelTests : IAsyncLifetime
         // Assert
         Assert.Equal(["Delete the group 'Large'? Nothing is saved until you apply."], _services.Questions);
     }
+
+    [Fact]
+    public async Task LoadAsync_OfferModelSwitchAccepted_SwitchesWithdrawnModelsAndApplies()
+    {
+        // Arrange
+        _vm.OfferModelSwitch = true;
+        _services.ConfirmAnswer = true;
+
+        // Act
+        await _vm.LoadAsync();
+
+        // Assert
+        var stored = ForgeRules.FromJson((await _store.GetProjectValueAsync(RulesApplier.RulesProjectKey, Ct))!);
+        Assert.Equal(
+            [(ForgeRules.DefaultModel, ForgeRules.DefaultNormalModel), (ForgeRules.DefaultModel, ForgeRules.DefaultNormalModel)],
+            stored.Groups.Select(g => (g.Model, g.NormalModel)));
+    }
+
+    [Fact]
+    public async Task LoadAsync_OfferModelSwitch_AsksOncePerProject()
+    {
+        // Arrange
+        _vm.OfferModelSwitch = true;
+        _services.ConfirmAnswer = false;
+        await _vm.LoadAsync();
+
+        // Act
+        await _vm.LoadAsync();
+
+        // Assert
+        Assert.Single(_services.Questions, q => q.Contains("realesrgan-x4plus", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void AddGroup_InstalledModels_StartsOnDefaultNormalModelAndNeverOnWithdrawnModel()
+    {
+        // Act
+        _vm.AddGroupCommand.Execute(null);
+
+        // Assert
+        var group = _vm.SelectedGroup!;
+        Assert.Equal(("model-x", ForgeRules.DefaultNormalModel), (group.Model, group.NormalModel));
+    }
+
+    [Fact]
+    public void IsQuality_TurnedOn_SetsTextureDat2AndKeepsNormalModel()
+    {
+        // Arrange
+        var group = Group("Clutter");
+        group.NormalModel = "normal-rg0-bc1";
+
+        // Act
+        group.IsQuality = true;
+
+        // Assert
+        Assert.Equal((ForgeRules.QualityModel, "normal-rg0-bc1"), (group.Model, group.NormalModel));
+    }
+
+    [Fact]
+    public async Task QualityCostText_UncalibratedTextureDat2_EstimatesFromGeneralTimes()
+    {
+        // Arrange
+        _services.Timings = new Dictionary<string, double> { [ForgeRules.DefaultModel] = 2.0 };
+        await _vm.LoadAsync();
+        _vm.SelectedGroup = Group("Clutter");
+
+        // Act
+        await SettleAsync();
+
+        // Assert
+        Assert.Contains("estimated", _vm.QualityCostText, StringComparison.Ordinal);
+    }
 }

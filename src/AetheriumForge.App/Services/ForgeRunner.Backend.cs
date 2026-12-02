@@ -16,8 +16,10 @@ namespace AetheriumForge.App.Services;
 /// <param name="loggerFactory">Logger factory.</param>
 /// <param name="settings">The app settings (models folder, texconv); <see langword="null"/> uses the defaults.</param>
 /// <param name="modelsFolder">The models folder when <paramref name="settings"/> is <see langword="null"/>; defaults to <see cref="ModelCatalog.DefaultModelsFolder"/>.</param>
-internal sealed class ForgeRunBackend(GpuProfileStore profiles, ChildProcessTracker processes, ILoggerFactory loggerFactory, IForgeSettingsService? settings = null, string? modelsFolder = null) : IForgeRunBackend
+internal sealed partial class ForgeRunBackend(GpuProfileStore profiles, ChildProcessTracker processes, ILoggerFactory loggerFactory, IForgeSettingsService? settings = null, string? modelsFolder = null) : IForgeRunBackend
 {
+    private readonly ILogger _logger = loggerFactory.CreateLogger<ForgeRunBackend>();
+
     private readonly string _fixedModelsFolder = Path.GetFullPath(modelsFolder ?? ModelCatalog.DefaultModelsFolder);
 
     /// <inheritdoc />
@@ -62,6 +64,7 @@ internal sealed class ForgeRunBackend(GpuProfileStore profiles, ChildProcessTrac
                 if (!factories.TryGetValue((device, tile), out var factory))
                 {
                     factory = new UpscalerFactory(plan.InstalledModels, new OnnxRunnerOptions { DeviceId = device }, new TilingOptions { TileSize = tile, Overlap = plan.TileOverlap }, loggerFactory);
+                    factory.TileSizeReduced += (_, reduction) => PersistReducedTile(plan, reduction);
                     factories.Add((device, tile), factory);
                     resources.Add(factory);
                 }
@@ -107,12 +110,65 @@ internal sealed class ForgeRunBackend(GpuProfileStore profiles, ChildProcessTrac
         }
     }
 
+    /// <summary>
+    /// Returns the profiles to update after a GPU hang halved <paramref name="reduction"/>'s tile (IMPLEMENTATION_GUIDE §9a): the profile of
+    /// every planned model that runs that variant, with the smaller tile, its throughput scaled to the new tile and
+    /// <see cref="GpuProfile.ReducedAfterHang"/> set. A profile already at or below the new tile is left alone.
+    /// </summary>
+    /// <param name="plan">The run plan.</param>
+    /// <param name="reduction">The tile change.</param>
+    /// <returns>The updated profiles, one per model family.</returns>
+    internal static IReadOnlyList<GpuProfile> ReducedProfiles(ForgeRunPlan plan, TileSizeReduction reduction) =>
+        [.. plan.Models.Values
+            .Where(model => model.Profile is { } profile
+                && string.Equals(model.Variant, reduction.ModelName, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(GpuProfiler.GetModelFamily(model.Variant), profile.Model, StringComparison.OrdinalIgnoreCase)
+                && profile.TileSize > reduction.NewTileSize)
+            .Select(model => model.Profile!)
+            .DistinctBy(profile => profile.Model, StringComparer.OrdinalIgnoreCase)
+            .Select(profile => profile with
+            {
+                TileSize = reduction.NewTileSize,
+                SecondsPerTile = profile.SecondsPerTile is { } seconds ? seconds * Math.Pow((double)reduction.NewTileSize / profile.TileSize, 2) : null,
+                ReducedAfterHang = true,
+            })];
+
     /// <summary>Gets the normal strength of a rule group by name; 1.0 when the group no longer exists.</summary>
     /// <param name="rules">The project's rules.</param>
     /// <param name="group">The group name stored on the job.</param>
     /// <returns>The strength.</returns>
     internal static double NormalStrengthFor(ForgeRules rules, string group) =>
         rules.Groups.FirstOrDefault(g => string.Equals(g.Name, group, StringComparison.OrdinalIgnoreCase))?.NormalStrength ?? 1.0;
+
+    private void PersistReducedTile(ForgeRunPlan plan, TileSizeReduction reduction)
+    {
+        foreach (var profile in ReducedProfiles(plan, reduction))
+        {
+            LogTileReducedAfterHang(_logger, reduction.Error, profile.AdapterName, profile.DirectMLDeviceId, reduction.ModelName, reduction.OldTileSize, reduction.NewTileSize);
+            _ = SaveAsync(profile);
+        }
+    }
+
+    private async Task SaveAsync(GpuProfile profile)
+    {
+        try
+        {
+            await profiles.SaveAsync(profile, CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            LogProfileSaveFailed(_logger, exception, profile.Model, profile.AdapterName);
+        }
+    }
+
+    [LoggerMessage(
+        EventId = 1,
+        Level = LogLevel.Warning,
+        Message = "GPU hang on {Adapter} (device {DeviceId}) with {Model}: tile {OldTile} → {NewTile}, saved to the GPU profile")]
+    private static partial void LogTileReducedAfterHang(ILogger logger, Exception exception, string adapter, int deviceId, string model, int oldTile, int newTile);
+
+    [LoggerMessage(EventId = 2, Level = LogLevel.Warning, Message = "Could not save the reduced tile of {Model} on {Adapter} to the GPU profile")]
+    private static partial void LogProfileSaveFailed(ILogger logger, Exception exception, string model, string adapter);
 
     private sealed class Resources : IForgeRunResources
     {

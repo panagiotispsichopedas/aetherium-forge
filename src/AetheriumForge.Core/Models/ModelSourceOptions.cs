@@ -18,8 +18,8 @@ public sealed class ModelSourceOptions
     /// <summary>Gets or sets the GitHub repository name.</summary>
     public string Repo { get; set; } = "aetherium-forge";
 
-    /// <summary>Gets or sets the release tag used when the GitHub API cannot be used. Default <c>models-v1</c>.</summary>
-    public string FallbackTag { get; set; } = "models-v1";
+    /// <summary>Gets or sets the release tag used when the GitHub API cannot be used. Default <c>models-v2</c>.</summary>
+    public string FallbackTag { get; set; } = "models-v2";
 
     /// <summary>Gets or sets the models folder. Default <see cref="ModelCatalog.DefaultModelsFolder"/>.</summary>
     public string ModelsFolder { get; set; } = ModelCatalog.DefaultModelsFolder;

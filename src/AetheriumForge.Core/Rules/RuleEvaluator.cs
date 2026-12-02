@@ -86,7 +86,7 @@ public sealed class RuleEvaluator
         int width = Scale(header.Width, targetMax, sourceMax);
         int height = Scale(header.Height, targetMax, sourceMax);
         LookSettings look = LookResolver.Resolve(_rules, group.Name, null);
-        return new TextureDecision(SkipReason.None, kind, group.Name, width, height, group.Model, look.NormalStrength, look);
+        return new TextureDecision(SkipReason.None, kind, group.Name, width, height, group.ModelFor(kind), look.NormalStrength, look);
     }
 
     internal static Regex CompileGlobs(IEnumerable<string> patterns)

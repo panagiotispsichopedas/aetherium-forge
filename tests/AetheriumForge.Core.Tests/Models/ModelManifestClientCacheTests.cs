@@ -125,14 +125,14 @@ public sealed class ModelManifestClientCacheTests : IDisposable
                 return first;
             }
 
-            return IsManifest(request, "models-v1") ? ManifestFor("models-v1") : ModelTestData.Status(HttpStatusCode.NotFound);
+            return IsManifest(request, "models-v2") ? ManifestFor("models-v2") : ModelTestData.Status(HttpStatusCode.NotFound);
         });
 
         // Act
         var manifest = await Client(handler).GetLatestAsync(Ct);
 
         // Assert
-        Assert.Equal(("models-v1", false), (manifest.Release, handler.RequestedUrls.Any(url => url.Host == "evil.example")));
+        Assert.Equal(("models-v2", false), (manifest.Release, handler.RequestedUrls.Any(url => url.Host == "evil.example")));
     }
 
     [Fact]
@@ -160,13 +160,13 @@ public sealed class ModelManifestClientCacheTests : IDisposable
         // Arrange
         var handler = new FakeHttpHandler(request => request.RequestUri!.AbsolutePath == ReleasesPath
             ? throw (brokenCircuit ? new BrokenCircuitException() : new TimeoutRejectedException())
-            : IsManifest(request, "models-v1") ? ManifestFor("models-v1") : ModelTestData.Status(HttpStatusCode.NotFound));
+            : IsManifest(request, "models-v2") ? ManifestFor("models-v2") : ModelTestData.Status(HttpStatusCode.NotFound));
 
         // Act
         var manifest = await Client(handler).GetLatestAsync(Ct);
 
         // Assert
-        Assert.Equal("models-v1", manifest.Release);
+        Assert.Equal("models-v2", manifest.Release);
     }
 
     [Fact]
@@ -211,12 +211,12 @@ public sealed class ModelManifestClientCacheTests : IDisposable
         {
             if (request.RequestUri!.AbsolutePath == ReleasesPath)
             {
-                return ModelTestData.Json(Releases("models-v2"));
+                return ModelTestData.Json(Releases("models-v3"));
             }
 
-            if (IsManifest(request, "models-v2"))
+            if (IsManifest(request, "models-v3"))
             {
-                var redirected = ManifestFor("models-v2");
+                var redirected = ManifestFor("models-v3");
                 redirected.RequestMessage = new HttpRequestMessage(HttpMethod.Get, "https://evil.example/models.json");
                 return redirected;
             }

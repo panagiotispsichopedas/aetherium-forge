@@ -57,12 +57,31 @@ public static partial class ModelCatalog
                 sidecar?.Scale is >= 1 ? sidecar.Scale : null,
                 string.IsNullOrWhiteSpace(sidecar?.Precision) ? DefaultPrecision : sidecar.Precision.Trim().ToLowerInvariant(),
                 string.IsNullOrWhiteSpace(sidecar?.Licence) ? null : sidecar.Licence,
-                sidecar?.RecommendedFor?.Where(kind => !string.IsNullOrWhiteSpace(kind)).ToArray() ?? []));
+                sidecar?.RecommendedFor?.Where(kind => !string.IsNullOrWhiteSpace(kind)).ToArray() ?? [])
+            {
+                NormalEncoding = Normalize(sidecar?.NormalEncoding),
+                QualityTier = Normalize(sidecar?.QualityTier),
+            });
         }
 
         models.Sort((left, right) => StringComparer.OrdinalIgnoreCase.Compare(left.Name, right.Name));
         return models;
     }
+
+    /// <summary>
+    /// Returns <see langword="true"/> when <paramref name="modelName"/> belongs to a withdrawn model family (IMPLEMENTATION_GUIDE §9a):
+    /// an installed copy is listed as withdrawn with a Delete button and is never offered for new groups, but existing rules that name
+    /// it still run.
+    /// </summary>
+    /// <param name="modelName">A model name or family, with or without a precision suffix.</param>
+    /// <returns><see langword="true"/> for a withdrawn model.</returns>
+    public static bool IsWithdrawn(string? modelName) =>
+        !string.IsNullOrWhiteSpace(modelName) && WithdrawnFamilies.Contains(Gpu.GpuProfiler.GetModelFamily(modelName.Trim()));
+
+    /// <summary>Gets the withdrawn model families: <c>realesrgan-x4plus</c> (it darkens and flattens textures, §9a).</summary>
+    public static IReadOnlySet<string> WithdrawnFamilies { get; } = new HashSet<string>(["realesrgan-x4plus"], StringComparer.OrdinalIgnoreCase);
+
+    private static string? Normalize(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim().ToLowerInvariant();
 
     private static ModelSidecar? ReadSidecar(string sidecarPath, ILogger logger)
     {

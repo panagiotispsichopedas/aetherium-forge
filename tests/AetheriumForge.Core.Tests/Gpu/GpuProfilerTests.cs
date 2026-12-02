@@ -119,7 +119,7 @@ public sealed class GpuProfilerTests
 
     [Theory]
     [InlineData(GpuTier.Low, "realesr-general-x4v3")]
-    [InlineData(GpuTier.Standard, "realesrgan-x4plus")]
+    [InlineData(GpuTier.Standard, "realesr-general-x4v3")]
     public void RecommendModelFamily_Tier_ReturnsFamily(GpuTier tier, string expected)
     {
         // Arrange
@@ -593,8 +593,8 @@ public sealed class GpuProfilerTests
         };
         var profiler = gpu.CreateProfiler();
 
-        // Act
-        var profile = await profiler.CalibrateAsync(SimulatedGpu.Adapter, [_fp32], Options(), null, Ct);
+        // Act (the per-tile time limit is lifted: this test is about memory; 448 runs 1.3 s per tile here)
+        var profile = await profiler.CalibrateAsync(SimulatedGpu.Adapter, [_fp32], Options() with { MaxTileTime = TimeSpan.FromSeconds(10) }, null, Ct);
 
         // Assert
         Assert.Equal(448, profile.TileSize);
@@ -746,7 +746,7 @@ public sealed class GpuProfilerTests
 
         // Assert
         Assert.Equal(
-            (adapter.Luid, adapter.Name, adapter.DriverVersion, adapter.DirectMLDeviceId, adapter.VendorId, adapter.DeviceId, GpuTier.Standard, "realesrgan-x4plus", true),
+            (adapter.Luid, adapter.Name, adapter.DriverVersion, adapter.DirectMLDeviceId, adapter.VendorId, adapter.DeviceId, GpuTier.Standard, "realesr-general-x4v3", true),
             (profile.AdapterLuid, profile.AdapterName, profile.DriverVersion, profile.DirectMLDeviceId, profile.VendorId, profile.DeviceId, profile.Tier, profile.RecommendedModelFamily, profile.CalibratedAt > ManualTimeProvider.Start.AddMinutes(5)));
     }
 
