@@ -283,10 +283,11 @@ Also skip cubemaps (caps2 `0x200`).
 
 ### Look (artistic direction per group)
 
-Each group can carry an optional `look` block that steers how the output looks. Every value defaults to neutral, which gives the plain model output (current behaviour).
+Each group can carry an optional `look` block that steers how the output looks. Every value defaults to neutral. The neutral look runs the frequency-split merge (§9a, Q2): the source's own band comes from the source, the detail above the source Nyquist from the model. `sourceAnchor` 0 with everything else neutral gives the plain model output.
 
 ```json
 "look": {
+  "sourceAnchor": 1.0,
   "aiStrength": 1.0,
   "sharpen": { "amount": 0.0, "radius": 1.0 },
   "denoise": null,
@@ -298,16 +299,17 @@ Each group can carry an optional `look` block that steers how the output looks. 
 
 | Control | Applies to | Effect |
 |---|---|---|
-| `aiStrength` (0–1) | all kinds that use the model | Blends the AI output with a plain Lanczos upscale of the source. Below 1, it tames over-sharpened, "painted" AI detail. |
+| `sourceAnchor` (0–1), "Keep original colour & tone" | all kinds that use the model (XY only for normal maps) | Frequency merge `a` (§9a): how much of the band the source can represent comes from a Lanczos upscale of the source instead of the model. 1 keeps the original's colour, tone and local contrast. |
+| `aiStrength` (0–1), "New detail" | all kinds that use the model (XY only for normal maps) | Frequency merge `s` (§9a): how much of the band above the source Nyquist comes from the model. Below 1, it tames over-sharpened, "painted" AI detail; 0 gives a plain upscale. |
 | `sharpen.amount` (0–5), `sharpen.radius` (0.1–10, Gaussian sigma in pixels) | diffuse, glow, backlight | Unsharp mask after resizing. 0 = off. |
 | `denoise` (0–1 or null) | models that support it | Denoise strength for models published with a denoise variant (for example `realesr-general-wdn-x4v3`, blended by weight interpolation at load time). Null = the model's default. |
 | `brightness` (−1–1), `contrast` (0.5–2), `gamma` (0.5–2), `saturation` (0–2), `temperature` (−1–1, cool to warm) | diffuse, glow, backlight only | Colour grading in linear light after resizing. Never applied to normal, specular, mask or parallax maps, which encode data, not colour. |
 | `normalStrength` (0–4) | normal maps | "How 3D": scales the XY of tangent-space normals before renormalising (§10 step 6). Replaces the group-level `normalStrength`, which stays as an alias for compatibility: a `look` without `normalStrength` takes the group value, and when both are present `look.normalStrength` wins. Both are range-checked. |
 | `specularScale` (0–2) | specular maps and the specular alpha of normal maps | "How shiny": scales specular intensity, clamped to 0–1. |
 
-Order in §10: upscale → AI-strength blend → resize → sharpen → colour grading (colour kinds) → normal strength (normals) → specular scale → merge alpha → encode.
+Order in §10: upscale → frequency merge → resize → sharpen → colour grading (colour kinds) → normal strength (normals) → specular scale → merge alpha → encode.
 
-The look block is part of the rules JSON, so it is saved with the project and exported with the rules. Values outside these ranges are rejected when the rules are loaded. The job store records a hash of the effective look per job, covering only the controls that apply to the job's kind (and not `denoise` while it is not rendered), so editing one control does not mark unrelated kinds as changed. Changing a group's look re-queues its finished jobs only when the user confirms ("Apply to finished textures?").
+The look block is part of the rules JSON, so it is saved with the project and exported with the rules. Values outside these ranges are rejected when the rules are loaded. The job store records a hash of the effective look per job, covering only the controls that apply to the job's kind (and not `denoise` while it is not rendered; `sourceAnchor` and `aiStrength` for every kind except parallax), so editing one control does not mark unrelated kinds as changed. Changing a group's look re-queues its finished jobs only when the user confirms ("Apply to finished textures?").
 
 ---
 
@@ -459,6 +461,19 @@ This runs after the upscale and before the resize, at the model's output size.
 Details:
 
 - Implement it as a per-channel FFT on the padded image, or as an equivalent spatial low-pass pair, whichever is faster within tolerance. Images go up to 8192² at 4× of 2048.
+  - **As built** (`Imaging/FrequencyMerge`): it is computed as `out = C + (1−s)·D + (a+s−1)·H(D)` with `D = L − C`, so each channel needs one low-pass.
+  - For integer scales it uses the spatial pair (`Imaging/PolyphaseLowPass`): decimate to the source grid with a `√H` filter and interpolate back with `√H`, separably. That gives `H(rx)·H(ry)`, which matches the FFT form within 0.25/255 RMS away from the edges.
+  - The low band of `L` comes straight from the source, through a source-rate kernel equal to "Lanczos up, then decimate". So `L` is built at full size only when `s < 1`.
+  - Other scales use the exact FFT. Its padding mirrors to the next power of two; power-of-two sizes wrap.
+  - Benchmark on the reference 5950X, with `s = 1`:
+
+    | Scale | FFT (L given) | Spatial pair (L given) | Spatial pair from the source |
+    |---|---|---|---|
+    | 1024 → 4096 | 0.41 s | 0.14 s | 0.16 s |
+    | 2048 → 8192 | 2.2 s | 0.90 s | 0.69 s |
+
+    A plain Lanczos upscale costs another 0.06 s at 4096² and 0.12 s at 8192².
+  - The Style preview runs the same Core stage through `LookRenderer`, on the planes it already resized to the target. Frequencies are in cycles per image, so the result is the same up to resize rounding: within 0.5 of an 8-bit level in the tests.
 - Normal maps: apply it to XY before renormalising. Alpha is untouched.
 - The neutral look is now `a = 1, s = 1`, which no longer means plain model output.
   - The look hash of every colour and normal job changes.
@@ -518,8 +533,9 @@ The encode stage stops using `texconv -m 0` and builds the mip chain itself.
 3. **Split:** RGB → model input. Keep alpha only if `min(alpha) < 255`.
 4. **Upscale** RGB with the group's model (tiled, DirectML).
 5. **Resize** to the target size (Lanczos/Mitchell) and keep the aspect ratio.
+4a. **Frequency merge** (§9a, Q2) at the model's output size: the source band from a Lanczos upscale of the source, the band above the source Nyquist from the model, weighted by the look's `sourceAnchor` and `aiStrength`. Normal maps merge XY only.
 6. **Normal maps:** convert RGB to a vector `v = rgb/127.5 − 1`, multiply XY by the group's normal strength, clamp Z to at least 0.05, normalise, and convert back. Never feed alpha (specular) through the AI; upscale it with bicubic.
-   - **Look** (§8): apply the group's look controls in the order given there (AI-strength blend, sharpen, colour grading, specular scale). With the neutral defaults this step changes nothing.
+   - **Look** (§8): apply the group's other look controls in the order given there (sharpen, colour grading, specular scale). With their neutral defaults this step changes nothing.
 7. **Merge alpha** (resized with bicubic) if it was kept.
 8. **Encode:** `texconv -nologo -y -f BC7_UNORM -m 0 -o <tmpOut> <file.png>` (BC7 is GPU-accelerated by default; `-gpu N` selects the adapter, `-nogpu` is the fallback).
 9. **Commit atomically:** move the finished DDS from `tmpOut` to `output\textures\...`, then mark the job **Done** in the database. **Only this step makes an item count as finished.**
